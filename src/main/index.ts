@@ -45,13 +45,20 @@ if (!app.requestSingleInstanceLock()) {
     const sessionDataReady = redirectSessionData();
     app.whenReady()
         .then(async () => {
-            // 开库前先确定数据目录：无指针弹首次引导，指针失效走恢复流程（可能重启/退出）
-            await resolveDataDirOnBoot();
-            // 指针是这次启动才写下的：sessionData 还没指过去，重启一次让它从第一帧起就生效
-            if (!sessionDataReady) {
-                app.relaunch();
-                app.exit(0);
+            if (!(await resolveDataDirOnBoot())) {
+                app.exit(1);
                 return;
+            }
+            // 指针是这次才写下的。生产版重启一次，确保 Chromium 启动前就设置好 sessionData。
+            // electron-vite 会随旧进程退出而关闭开发服务器，开发态在首次打开会话之前就地切换。
+            if (!sessionDataReady) {
+                if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
+                    redirectSessionData();
+                } else {
+                    app.relaunch();
+                    app.exit(0);
+                    return;
+                }
             }
             // 目录已定，此刻才加载会开库的模块
             (await import("./app")).startApp();

@@ -2,43 +2,38 @@ import { app } from "electron";
 import { join } from "node:path";
 
 // ── 开机自启 ──
-// v1 的三平台手工实现（注册表+VBS / LaunchAgent / XDG desktop）全部退役，
-// 统一交给 Electron 的 app.setLoginItemSettings（Windows 写 HKCU Run，
-// macOS 写 SMAppService，Linux 写 autostart desktop）。
+// 交给 Electron 注册登录项：Windows 写 HKCU Run，macOS 13+ 走 SMAppService。
 
 export type AutostartStatus = { supported: boolean; enabled: boolean };
-export type AutostartResult = { ok: boolean; error?: string };
 
-// 自启以 --hidden 启动：只进托盘不弹窗（呼出靠热键）。
-// 当前打的是目录版（dir 目标），process.execPath 就是真实 exe，直接注册即可；
-// 保留 portable 分支作为兜底：若改回单文件 exe，其运行时先解压到 %TEMP%，
-// process.execPath 指向临时目录——注册它毫无意义，必须用 portable 运行时
-// 注入的 PORTABLE_EXECUTABLE_DIR/FILE 还原原始 exe 路径。
-//
-// 实测注意：setLoginItemSettings / getLoginItemSettings 的匹配是
-// path + args 两者都参与的——读写必须用完全相同的组合，否则状态读回 false。
-function loginItemOpts(): { path: string; args: [string] } {
+const HIDDEN_ARG = "--hidden";
+
+export function shouldStartHidden(): boolean {
+    // macOS 的主应用登录项不传命令行参数，由系统提供本次启动来源。
+    return (
+        process.argv.includes(HIDDEN_ARG) ||
+        (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin)
+    );
+}
+
+function loginItemOpts(): Electron.LoginItemSettingsOptions {
+    if (process.platform !== "win32") return {};
+    // Windows 的 path 和 args 参与状态匹配；便携版注册固定路径，避免指向临时解压目录。
     const dir = process.env.PORTABLE_EXECUTABLE_DIR;
     const file = process.env.PORTABLE_EXECUTABLE_FILE;
     const path = dir && file ? join(dir, file) : process.execPath;
-    return { path, args: ["--hidden"] };
+    return { path, args: [HIDDEN_ARG] };
 }
 
 export function autostartStatus(): AutostartStatus {
-    const { path, args } = loginItemOpts();
-    const cur = app.getLoginItemSettings({ path, args });
-    return { supported: true, enabled: cur.openAtLogin };
+    // macOS 开发环境注册的会是通用 Electron.app，无法在登录时带上项目路径。
+    const supported = process.platform === "win32" || (process.platform === "darwin" && app.isPackaged);
+    return { supported, enabled: supported && app.getLoginItemSettings(loginItemOpts()).openAtLogin };
 }
 
-export function enableAutostart(): AutostartResult {
-    const { path, args } = loginItemOpts();
-    app.setLoginItemSettings({ openAtLogin: true, path, args });
-    // setLoginItemSettings 不返回成败——写后读一次验证
-    return autostartStatus().enabled ? { ok: true } : { ok: false, error: "failed" };
-}
-
-export function disableAutostart(): AutostartResult {
-    const { path, args } = loginItemOpts();
-    app.setLoginItemSettings({ openAtLogin: false, path, args });
-    return { ok: true };
+export function setAutostart(enabled: boolean): boolean {
+    if (!autostartStatus().supported) return false;
+    app.setLoginItemSettings({ ...loginItemOpts(), openAtLogin: enabled });
+    // Electron 不返回成败，开关都要读回，避免把系统拒绝当成功。
+    return autostartStatus().enabled === enabled;
 }

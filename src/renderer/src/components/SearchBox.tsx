@@ -61,6 +61,7 @@ function candidateIcon(c: Candidate, dirIds: ReadonlySet<number>, light: boolean
 }
 
 type Props = {
+    platform: string;
     /** 全部条目（含工作区里的）：归属的区分在组件内做，排序与匹配规则不同 */
     items: Item[];
     /** 普通工作区：工作区条目的候选行尾要写所属工作区名（选中会切过去，得让人看得出去哪） */
@@ -89,16 +90,19 @@ function sniffTop(src: string): ToolId | null {
     }
 }
 
-/** 输入形如本地绝对路径（Windows 盘符 / UNC 开头）才值得发 IPC 探测；返回剥引号后的串。
- *  相对路径会落到 Electron 启动目录，语义无意义；资源管理器「复制文件地址」常带成对英文引号，先剥再判 */
-function asLocalAbsolutePath(src: string): string | null {
+/** 相对路径会落到 Electron 启动目录；文件管理器复制的完整路径可能带成对引号。 */
+function asLocalAbsolutePath(src: string, platform: string): string | null {
     const s = /^".*"$/.test(src) ? src.slice(1, -1) : src;
-    return /^[A-Za-z]:[\\/]|^\\\\/.test(s) ? s : null;
+    if (platform === "win32") return /^[A-Za-z]:[\\/]|^\\\\/.test(s) ? s : null;
+    return platform && s.startsWith("/") ? s : null;
 }
 
 /** 文件输入的「前往文件夹」目标 = 所在目录（保留末尾分隔符）；形状判定已保证分隔符存在 */
-function parentDir(p: string): string {
-    return p.match(/^.*[\\/]/)?.[0] ?? p;
+function parentDir(p: string, platform: string): string {
+    // macOS 文件名可以含反斜杠，只有 Windows 把它当目录分隔符。
+    const slash = p.lastIndexOf("/");
+    const sep = platform === "win32" ? Math.max(slash, p.lastIndexOf("\\")) : slash;
+    return p.slice(0, sep + 1);
 }
 
 /** 条目所属工作区的名字；全局条目（或工作区已不在列表里）返回 undefined */
@@ -119,6 +123,7 @@ function chipLabel(text: string): string {
 }
 
 export function SearchBox({
+    platform,
     items,
     workspaces,
     dirIds,
@@ -210,34 +215,35 @@ export function SearchBox({
     // ── 本地路径直达：输入像绝对路径才探测；防抖把连续击键压成一次 IPC stat ──
     // 竞态用 alive 标记丢弃晚归结果——快速输入时旧路径的「存在」不能污染新输入
     const [pathHit, setPathHit] = useState<{ path: string; isDir: boolean } | null>(null);
+    const localPath = asLocalAbsolutePath((clip ?? query).trim(), platform);
     useEffect(() => {
-        const p = asLocalAbsolutePath((clip ?? query).trim());
-        if (!p) {
+        if (!localPath) {
             setPathHit(null);
             return;
         }
         let alive = true;
         const timer = setTimeout(() => {
-            void api.statPath(p).then((r) => {
+            void api.statPath(localPath).then((r) => {
                 if (!alive) return;
-                setPathHit(r.ok ? { path: p, isDir: r.data.isDir } : null);
+                setPathHit(r.ok ? { path: localPath, isDir: r.data.isDir } : null);
             });
         }, PATH_PROBE_DEBOUNCE_MS);
         return () => {
             alive = false;
             clearTimeout(timer);
         };
-    }, [query, clip]);
+    }, [localPath]);
 
     // 路径直达动作行：文件夹只有前往；文件打开放前——纯手打时 Enter 默认就是打开文件
-    const pathRows: Candidate[] = !pathHit
-        ? []
-        : pathHit.isDir
-          ? [{ kind: "path", label: "goto", target: pathHit.path }]
-          : [
-                { kind: "path", label: "open", target: pathHit.path },
-                { kind: "path", label: "goto", target: parentDir(pathHit.path) },
-            ];
+    const pathRows: Candidate[] =
+        !pathHit || pathHit.path !== localPath
+            ? []
+            : pathHit.isDir
+              ? [{ kind: "path", label: "goto", target: pathHit.path }]
+              : [
+                    { kind: "path", label: "open", target: pathHit.path },
+                    { kind: "path", label: "goto", target: parentDir(pathHit.path, platform) },
+                ];
 
     const { candidates, pathStart, recStart } = useMemo(() => {
         const rec: Candidate[] = recTools.map((tool) => ({

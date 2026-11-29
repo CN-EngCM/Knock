@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 // 出厂数据播种（专家、临时工作区）：模块加载时各执行一次（幂等），比放 db.ts 干净——db.ts 调 util/settings 会循环依赖
 import { ensureSeeded } from "./experts";
 import { ensureSeeded as ensureWorkspacesSeeded } from "./workspaces";
-import { autostartStatus, disableAutostart, enableAutostart } from "./autostart";
+import { autostartStatus, setAutostart } from "./autostart";
 import { searchEverything, type FileHit, type FileSearchOptions } from "./everything";
 import { searchSpotlight } from "./spotlight";
 import { listDir, type DirEntry } from "./fileTree";
@@ -568,9 +568,8 @@ export const apiHandlers: ApiHandlers = {
     getAutostart: async () => ({ ok: true, data: autostartStatus() }),
     setAutostart: async (enabled) => {
         if (typeof enabled !== "boolean") return badRequest;
-        const result = enabled ? enableAutostart() : disableAutostart();
-        if (!result.ok) return { ok: false, error: { kind: "conflict" } };
-        return { ok: true, data: { enabled: autostartStatus().enabled } };
+        if (!setAutostart(enabled)) return { ok: false, error: { kind: "conflict" } };
+        return { ok: true, data: { enabled } };
     },
 
     // ── 呼出热键（double-ctrl 等 5 个预设，见 schemas.HOTKEY_IDS）──

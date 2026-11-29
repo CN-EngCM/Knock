@@ -108,7 +108,7 @@ async function promptAccessibility(): Promise<void> {
  * 应用一个热键预设。失败（组合键被其他程序占用）时不改变现有热键。
  * 启动时与设置页改键（PUT /api/hotkey）都走这里。
  */
-export function applyHotkey(id: HotkeyId): HotkeyResult {
+export function applyHotkey(id: HotkeyId, promptForPermission = true): HotkeyResult {
     const isDouble = id in DOUBLE_KEYS;
     const acc = COMBO_ACCELERATORS[id];
     if (!isDouble && !acc) return { ok: false, error: "unknown" };
@@ -116,7 +116,7 @@ export function applyHotkey(id: HotkeyId): HotkeyResult {
     // macOS 硬前提：键盘钩子要「辅助功能」授权，未授权时启动会失败/静默失效——
     // 先检测再启动，弹原生引导并报 unauthorized（不覆盖已保存的偏好）
     if (isDouble && process.platform === "darwin" && !systemPreferences.isTrustedAccessibilityClient(false)) {
-        void promptAccessibility();
+        if (promptForPermission) void promptAccessibility();
         return { ok: false, error: "unauthorized" };
     }
 
@@ -141,14 +141,14 @@ export function applyHotkey(id: HotkeyId): HotkeyResult {
 }
 
 /** 进程启动时调用一次：注入呼出动作并应用已保存的热键 */
-export function initHotkey(toggle: () => void): void {
+export function initHotkey(toggle: () => void, promptForPermission: boolean): void {
     onToggle = toggle;
     const saved = getSetting("hotkey", DEFAULT_HOTKEY) as HotkeyId;
-    const r = applyHotkey(saved);
+    const r = applyHotkey(saved, promptForPermission);
     // 仅「被占用」才回退默认（保证呼出永远可用）；unauthorized（mac 未授权辅助功能）
     // 时回退也会失败，且不能覆盖用户保存的偏好——等授权重启后自然生效
     if (!r.ok && r.error === "conflict") {
-        applyHotkey(DEFAULT_HOTKEY);
+        applyHotkey(DEFAULT_HOTKEY, promptForPermission);
         setSetting("hotkey", DEFAULT_HOTKEY);
     }
 }

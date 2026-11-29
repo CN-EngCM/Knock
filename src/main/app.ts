@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { nativeDialogOpen } from "./server/util/nativeDialog";
 import { getSetting } from "./server/util/settings";
 import { apiHandlers } from "./server/api";
+import { shouldStartHidden } from "./server/autostart";
 import { killAllSessions, setPtySink } from "./server/pty";
 import { setAiSink } from "./server/ai";
 import { setWifiSink, shutdownWifi } from "./server/wifi";
@@ -24,8 +25,7 @@ import { guardWebviews, initWebView } from "./webView";
 
 // 开发服务器端口由构建工具传入，端口被占用时也能加载实际地址。
 const DEV_URL = process.env.ELECTRON_RENDERER_URL;
-// 便携版/自启场景：带 --hidden 启动则只进托盘不弹窗
-const startHidden = process.argv.includes("--hidden");
+const startHidden = shouldStartHidden();
 
 let win: BrowserWindow | null = null;
 let quitting = false; // 托盘「退出」时置位：此时关闭窗口才真正退出
@@ -150,7 +150,7 @@ export function startApp(): void {
         toggleWindow,
         showWindow,
     );
-    initHotkey(toggleByHotkey);
+    initHotkey(toggleByHotkey, !startHidden);
 
     app.on("before-quit", () => {
         quitting = true;
@@ -183,8 +183,13 @@ function createWindow(): BrowserWindow {
         },
     });
     guardWebviews(w.webContents);
-    if (st.maximized) w.maximize();
-    trackWindowState(w);
+    const restoreMaximized = () => {
+        if (st.maximized) w.maximize();
+        trackWindowState(w);
+    };
+    // maximize() 会把隐藏窗口显示出来；等用户呼出后再恢复和保存状态。
+    if (startHidden) w.once("show", restoreMaximized);
+    else restoreMaximized();
 
     // 关闭按钮 = 隐藏（程序继续常驻托盘）；真正的退出只走托盘菜单
     w.on("close", (e) => {

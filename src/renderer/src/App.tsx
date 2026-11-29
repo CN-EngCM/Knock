@@ -1029,6 +1029,7 @@ export default function App() {
                            再矮会挤到素材 chip（约 20px，井上下内边距各 4px） */
                         <TitlebarWell className="relative h-[28px] flex-row px-2.5 overflow-visible">
                             <SearchBox
+                                platform={platform}
                                 items={items}
                                 workspaces={workspaceTargets}
                                 dirIds={dirIds}

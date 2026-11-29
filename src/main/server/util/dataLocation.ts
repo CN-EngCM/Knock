@@ -156,7 +156,7 @@ export function canAcceptAsDataDir(dir: string): boolean {
 /**
  * 目录间的整体搬迁（纯 fs，调用方保证此刻 db 尚未打开或已关闭）：
  * 复制 db+wal+shm+favicons → 校验文件齐全且 db 大小一致 → 写指针 → 删源目录处的
- * 旧数据（只删具名文件）。任何一步失败抛异常，由调用方清理残留并兜底。
+ * 旧数据（只删具名文件）。指针写入前的失败由调用方清理残留并兜底。
  */
 export function migrateDataFiles(from: string, target: string): void {
     const dbFiles: [string, string][] = [];
@@ -190,8 +190,12 @@ export function migrateDataFiles(from: string, target: string): void {
 
     writePointer(target);
 
-    // 删源目录处的旧数据；只删具名文件，指针文件与其他内容不受影响
-    removeDbArtifacts(from);
+    // 指针已指向副本，源库也可能已删了一部分；清理失败不能再让调用方回滚副本。
+    try {
+        removeDbArtifacts(from);
+    } catch (e) {
+        console.error("[dataLocation] old data cleanup failed:", e);
+    }
 }
 
 /**
