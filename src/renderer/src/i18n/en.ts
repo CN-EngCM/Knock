@@ -309,7 +309,7 @@ export const en: Record<MessageKey, string> = {
     "qr.saved": "saved",
     "qr.empty": "type something to generate",
 
-    "scan.drop": "drop an image, or Ctrl+V to paste",
+    "scan.drop": "Drop an image or paste with {shortcut}",
     "scan.pick": "choose file…",
     "scan.results": "results",
     "scan.none": "none yet",
@@ -318,7 +318,7 @@ export const en: Record<MessageKey, string> = {
     "scan.fail": "decode failed: no barcode found",
 
     "tool.files.name": "files",
-    "tool.files.desc": "Search files via Everything",
+    "tool.files.desc": "Search local files and folders",
     "files.placeholder": "Search all local files (Everything syntax works, e.g. ext:pdf dm:yesterday)…",
     "files.placeholderMac": "Search all files by name (Spotlight index)…",
     "files.filter.all": "All",

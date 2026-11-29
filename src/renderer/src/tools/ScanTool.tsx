@@ -5,13 +5,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Marker } from "@/components/ui/marker";
 import { useI18n } from "@/i18n/useI18n";
+import { useShortcutText } from "@/lib/shortcut";
 
 // 条形码 / 二维码识别：@zxing/library（纯 JS）随本 chunk 懒加载。
-// 输入三通道：拖拽图片文件 / Ctrl+V 粘贴截图 / 文件选择器。
 type ScanResult = { text: string; format: string };
 
 export default function ScanTool() {
     const { t } = useI18n();
+    const pasteShortcut = useShortcutText("mod+v");
     const [results, setResults] = useState<ScanResult[]>([]);
     const [dragOver, setDragOver] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null);
@@ -77,7 +78,9 @@ export default function ScanTool() {
                     dragOver ? "border-border bg-(--state-selected)" : "border-line"
                 }`}
             >
-                <span className="text-[14px] text-muted-foreground">{t("scan.drop")}</span>
+                <span className="text-[14px] text-muted-foreground">
+                    {t("scan.drop").replace("{shortcut}", pasteShortcut)}
+                </span>
                 <Button appearance="standard" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
                     {t("scan.pick")}
                 </Button>

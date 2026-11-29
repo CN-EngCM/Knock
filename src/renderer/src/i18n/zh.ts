@@ -302,7 +302,7 @@ export const zh = {
     "qr.saved": "已保存",
     "qr.empty": "输入内容后自动生成",
 
-    "scan.drop": "拖入图片，或 Ctrl+V 粘贴截图",
+    "scan.drop": "拖入图片，或按 {shortcut} 粘贴",
     "scan.pick": "选择图片…",
     "scan.results": "识别结果",
     "scan.none": "暂无",
@@ -311,7 +311,7 @@ export const zh = {
     "scan.fail": "识别失败：图片中没有条码",
 
     "tool.files.name": "files",
-    "tool.files.desc": "Everything 全盘文件搜索",
+    "tool.files.desc": "搜索本机文件和文件夹",
     "files.placeholder": "搜索全盘文件（支持 Everything 语法，如 ext:pdf dm:yesterday）…",
     "files.placeholderMac": "按文件名搜索全盘（Spotlight 索引）…",
     "files.filter.all": "全部",
