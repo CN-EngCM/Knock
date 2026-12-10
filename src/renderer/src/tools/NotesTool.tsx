@@ -163,7 +163,7 @@ export default function NotesTool() {
             onDragLeave={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
             }}
-            // 捕获阶段先复位高亮：落在输入区上时子层 stopPropagation，根的 onDrop 收不到（同图库）
+            // 捕获阶段先复位高亮：落在输入区上时子层 stopPropagation，根的 onDrop 收不到
             onDropCapture={() => setDragOver(false)}
             onDrop={(e) => {
                 if (!Array.from(e.dataTransfer.types).includes("Files")) return;

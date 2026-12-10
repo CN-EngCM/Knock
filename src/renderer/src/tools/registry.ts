@@ -7,7 +7,6 @@ import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 import bracesIcon from "@/assets/icons/braces.svg";
 import fileSearchIcon from "@/assets/icons/file-search.svg";
 import globeIcon from "@/assets/icons/globe.svg";
-import imagesIcon from "@/assets/icons/images.svg";
 import languageIcon from "@/assets/icons/language.svg";
 import notesIcon from "@/assets/icons/notes.svg";
 import qrCodeIcon from "@/assets/icons/qr-code.svg";
@@ -81,14 +80,6 @@ export const TOOLS: readonly ToolMeta[] = [
         // 不标 acceptsText（2026-08 用户决策）：ai 不以工具行进推荐区，推荐位只留给专家行；
         // 素材注入不受影响——专家行走 onOpenTool("ai", text, expertId)，不经此标记。
         Component: lazy(() => import("./AiTool")),
-    },
-    {
-        id: "gallery",
-        nameKey: "tool.gallery.name",
-        descKey: "tool.gallery.desc",
-        icon: imagesIcon,
-        // 不标 acceptsText：图库不吃文本素材（素材入口是文件拖拽/剪贴板图片）
-        Component: lazy(() => import("./GalleryTool")),
     },
     {
         id: "terminal",

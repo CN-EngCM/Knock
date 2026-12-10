@@ -566,7 +566,7 @@ export default function App() {
     runShortcutRef.current = runShortcut;
     useEffect(() => {
         function onKeyDown(e: KeyboardEvent) {
-            // 别人（弹层、图库查看器……）已经处理过的按键不再管；输入法选词中的按键更不能碰
+            // 弹层已经处理过的按键不再管；输入法选词中的按键更不能碰
             if (e.defaultPrevented || e.isComposing) return;
             if (e.key === "Escape") {
                 if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;

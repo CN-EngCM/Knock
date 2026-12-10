@@ -6,7 +6,7 @@ import {
     defaultDataRoot,
     migrateDataFiles,
     readPointer,
-    removeDbArtifacts,
+    removeDataFiles,
     samePath,
     targetIsEmpty,
     upgradeLegacyData,
@@ -119,7 +119,7 @@ async function firstBoot(zh: boolean): Promise<void> {
                 // 兜底也是默认根），应用照常可用
                 console.error("[dataBoot] migrate failed, fallback to default:", e);
                 try {
-                    removeDbArtifacts(target);
+                    removeDataFiles(target);
                     writePointer(root);
                 } catch (e2) {
                     console.error("[dataBoot] fallback cleanup failed:", e2);

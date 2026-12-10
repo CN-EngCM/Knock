@@ -13,12 +13,7 @@ import { DB_NAME, readPointer, settleBrowserData } from "./server/util/dataLocat
 // 指针文件决定，开库前可能还要弹首次引导 / 恢复对话框（dataBoot.ts）。所以 app.ts 必须
 // 推迟到 whenReady 且数据目录引导完成后才加载，它内部再用普通静态 import 即可。
 
-// 图库图片按 id 直读（主进程 serveImage 从数据目录取字节），不经 IPC 传字节；
-// 注册自定义 scheme 必须赶在 app ready 之前（所以留在这里，处理器见 app.ts），
-// standard+stream 是 <img> 正常加载的最低要求，
-// supportFetchAPI 供查看器「复制到剪贴板」用 fetch 取原图字节；
-// corsEnabled 让页面（file:// 或开发服务器 origin）与缩略图 Worker 能跨源 fetch 它——
-// 不开的话 fetch("mpimg://…") 直接 TypeError，响应还要带 access-control-allow-origin 才算数
+// 自定义协议在应用就绪前注册，便签的 <img> 与复制图片时的跨源 fetch 共用它。
 protocol.registerSchemesAsPrivileged([
     { scheme: "mpimg", privileges: { standard: true, stream: true, supportFetchAPI: true, corsEnabled: true } },
 ]);

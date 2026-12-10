@@ -18,7 +18,6 @@ import { BasicSection } from "./settings/BasicSection";
 import { ToolsSection } from "./settings/ToolsSection";
 import { TranslateSection } from "./settings/TranslateSection";
 import { AiSection } from "./settings/AiSection";
-import { GallerySection } from "./settings/GallerySection";
 import { ShortcutsSection } from "./settings/ShortcutsSection";
 
 type Props = {
@@ -54,7 +53,6 @@ const SECTION_DEFS = [
     { id: "tools", labelKey: "settings.tools" },
     { id: "translate", labelKey: "settings.translate" },
     { id: "ai", labelKey: "settings.ai" },
-    { id: "gallery", labelKey: "settings.gallery" },
 ] as const;
 export type SectionId = (typeof SECTION_DEFS)[number]["id"];
 
@@ -144,9 +142,6 @@ export function SettingsDialog({
                         </TabsContent>
                         <TabsContent value="ai" forceMount className="grid content-start gap-3">
                             <AiSection />
-                        </TabsContent>
-                        <TabsContent value="gallery" forceMount className="grid content-start gap-3">
-                            <GallerySection />
                         </TabsContent>
                     </div>
                 </Tabs>

@@ -3,11 +3,10 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { shell } from "electron";
 import db from "./db";
-import { sniffFormat } from "./gallery";
 import { dataDir } from "./util/dataDir";
 import { NOTES_NAME } from "./util/dataLocation";
-import { NOTE_FORMATS, NOTE_MAX_IMAGES, type Note, type NoteImage } from "./schemas";
-// type-only import 编译期擦除，不构成运行时循环依赖（同 gallery.ts）
+import { NOTE_MAX_IMAGES, type Note, type NoteImage } from "./schemas";
+// type-only import 编译期擦除，不构成运行时循环依赖
 import type { ApiResult } from "./api";
 
 // ── 便签（工具 notes 的后端）──
@@ -27,7 +26,7 @@ const notFound = { ok: false, error: { kind: "not-found" } } as const;
 const badRequest = { ok: false, error: { kind: "bad-request" } } as const;
 const failed = { ok: false, error: { kind: "failed", path: "" } } as const;
 
-// 数据目录运行期不变，目录只算一次、只 mkdir 一次（同图库）
+// 数据目录运行期不变，目录只算一次、只 mkdir 一次
 let notesDirCache: string | undefined;
 function notesDir(): string {
     if (!notesDirCache) {
@@ -46,10 +45,16 @@ export async function removeNoteFiles(images: NoteImage[]): Promise<void> {
     for (const image of images) await rm(imagePath(image), { force: true }).catch(() => {});
 }
 
-/** 文件头判定格式；认不出或不在白名单（svg 等）返回 null */
+/** 按文件头识别便签支持的格式，避免依赖扩展名或剪贴板提供的类型。 */
 function formatOf(bytes: Uint8Array): string | null {
-    const f = sniffFormat(Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.length, 512)));
-    return (NOTE_FORMATS as readonly string[]).includes(f) ? f : null;
+    if (bytes.length < 12) return null;
+    const header = Buffer.from(bytes.buffer, bytes.byteOffset, 12);
+    if (header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) return "jpg";
+    if (header.readUInt32BE(0) === 0x89504e47 && header.readUInt32BE(4) === 0x0d0a1a0a) return "png";
+    if (header.toString("latin1", 0, 4) === "RIFF" && header.toString("latin1", 8, 12) === "WEBP") return "webp";
+    if (header.toString("latin1", 0, 3) === "GIF") return "gif";
+    if (header.toString("latin1", 0, 2) === "BM") return "bmp";
+    return null;
 }
 
 // better-sqlite3 的 .all()/.get() 返回 unknown[]，在 SQL 边界断言成行类型（同 api.ts 约定）

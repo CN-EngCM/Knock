@@ -18,12 +18,10 @@ import { withNativeDialog } from "./util/nativeDialog";
 import {
     DB_NAME,
     FAVICONS_NAME,
-    GALLERY_NAME,
     NOTES_NAME,
     canAcceptAsDataDir,
     defaultDataRoot,
     removeDataFiles,
-    removeDbArtifacts,
     samePath,
     writePointer,
 } from "./util/dataLocation";
@@ -42,41 +40,6 @@ import {
     workspaceFolder,
 } from "./workspaces";
 import { countNotes, createNote, deleteNote, listNotes, openImage as noteOpenImage, updateNote } from "./notes";
-import {
-    addTagsToImages as galleryAddTagsToImages,
-    allTags as galleryAllTags,
-    collectReset as galleryCollectReset,
-    createGroup as galleryCreateGroup,
-    deleteGroup as galleryDeleteGroup,
-    deleteImages as galleryDeleteImages,
-    downloadCandidates as galleryDownloadCandidates,
-    importCandidates as galleryImportCandidates,
-    importFiles as galleryImport,
-    importFolder as galleryImportFolder,
-    moveImages as galleryMove,
-    overview as galleryOverview,
-    probeUrl as galleryProbeUrl,
-    renderPage as galleryRenderPage,
-    passwordState as galleryPasswordState,
-    pasteFromClipboard as galleryPaste,
-    pickFiles as galleryPickFiles,
-    openImage as galleryOpenImage,
-    queryImages as galleryQuery,
-    renameGroup as galleryRenameGroup,
-    setImageFavorite as gallerySetImageFavorite,
-    setImageTags as gallerySetImageTags,
-    setGroupPrivate as gallerySetGroupPrivate,
-    setLibraryPassword as gallerySetPassword,
-    deleteTag as galleryDeleteTag,
-    revealImage as galleryRevealImage,
-    saveThumb as gallerySaveThumb,
-    unlockLibrary as galleryUnlock,
-} from "./gallery";
-import {
-    chromeClear as galleryChromeClear,
-    chromeLogin as galleryChromeLogin,
-    chromeSync as galleryChromeSync,
-} from "./chromeLogin";
 import { youdaoTranslate, type TranslateResult } from "./youdao";
 import { app, clipboard, dialog, shell } from "electron";
 import * as wifi from "./wifi";
@@ -85,7 +48,7 @@ import { wifiSaveSchema } from "./schemas";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { cp, stat } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
     aiChatSchema,
     aiChatStopSchema,
@@ -101,20 +64,6 @@ import {
     noteIdArgSchema,
     noteUpdateSchema,
     noteWorkspaceSchema,
-    galleryFavoriteSchema,
-    galleryGroupSchema,
-    galleryIdsSchema,
-    galleryImportSchema,
-    galleryImportFolderSchema,
-    galleryDownloadSchema,
-    galleryImportCandidatesSchema,
-    galleryPageSchema,
-    galleryOptionalPasswordSchema,
-    galleryPasswordSchema,
-    galleryQuerySchema,
-    gallerySaveThumbSchema,
-    galleryTagSchema,
-    galleryTagsSchema,
     fileSearchSchema,
     fontPatchSchema,
     moveItemSchema,
@@ -145,14 +94,6 @@ import {
     type Expert,
     type FontConfig,
     type FontPatch,
-    type GalleryCandidate,
-    type GalleryDownloadInput,
-    type GalleryImage,
-    type GalleryImportCandidatesInput,
-    type GalleryImportStats,
-    type GalleryOverview,
-    type GalleryPageResult,
-    type GalleryQueryInput,
     type HotkeyId,
     type Item,
     type CreateItemInput,
@@ -190,8 +131,6 @@ export type ApiError =
     | { kind: "youdao"; code: string } // 有道接口错误：code 为官方 errorCode，或 network（连不上/超时/响应异常）
     | { kind: "ai"; status?: number } // LLM 上游错误：status=HTTP 状态码，缺省=网络层失败或首字节超时
     | { kind: "not-configured" } // 翻译密钥未配置（settings 表缺 youdaoAppKey/youdaoAppSecret）
-    | { kind: "gallery"; code: "no-image" | "fetch" | "locked" | "wrong-password" | "no-chrome" | "chrome" | "rm" } // 图库：剪贴板无图；抓页失败；查询私密分组未携有效密码；解锁密码不匹配；未装 Chrome；专用 Chrome 拉起/CDP 失败；登录态 profile 删不掉（Chrome 未关净）
-    | { kind: "gallery-folder"; code: "empty" | "noImages" | "duplicates" | "unreadable" | "invalidName" } // 文件夹扫描或导入未得到新图片
     | { kind: "data-dir"; reason: "same" | "occupied" | "failed" }; // 数据目录迁移：same=与当前相同；occupied=目标非空；failed=备份/校验失败（旧数据未动，可重试）
 
 /** 统一返回形状：可预期错误走 error 分支（判别联合），不靠抛异常 */
@@ -320,62 +259,6 @@ export interface MpApi {
     /** 对话增量走 mp:ai-event 事件下行（照 pty 模式），此契约只交付 streamId；模型 id 未命中按 not-found */
     aiChat(input: AiChatInput): Promise<ApiResult<{ streamId: number }>>;
     aiChatStop(streamId: number): Promise<ApiResult<null>>;
-    // ── 图库（工具 gallery）：图片字节级复制进数据目录 gallery/，sha256 全库去重；
-    //    图片经 mpimg:// 协议按 id 直读（注册见 src/main/app.ts），不经 IPC 传字节 ──
-    galleryCreateGroup(name: string): Promise<ApiResult<{ id: number }>>;
-    galleryRenameGroup(id: number, name: string): Promise<ApiResult<null>>;
-    galleryDeleteGroup(id: number): Promise<ApiResult<null>>;
-    /** 分组标记/取消私密（私密生效前提：已设图库密码） */
-    gallerySetGroupPrivate(id: number, isPrivate: boolean): Promise<ApiResult<null>>;
-    /** 图库密码（工具级一个，明文本地存 settings 表）：是否已设（锁定开关显隐的依据） */
-    galleryPasswordState(): Promise<ApiResult<{ has: boolean }>>;
-    /** 设置（非 null）/清除（null）图库密码；改密不校验旧密码（明文威胁模型，见 gallery.ts） */
-    gallerySetPassword(password: string | null): Promise<ApiResult<null>>;
-    /** 解锁校验，密码不匹配返回 wrong-password */
-    galleryUnlock(password: string): Promise<ApiResult<null>>;
-    galleryImages(input: GalleryQueryInput): Promise<ApiResult<{ total: number; items: GalleryImage[] }>>;
-    /** 保存图片的收藏状态，修改私密分组内的图片时需要图库密码。 */
-    gallerySetImageFavorite(id: number, favorite: boolean, password?: string): Promise<ApiResult<null>>;
-    /** 标签池：全量（私密只隔离图片内容，不隔离标签词——共用标签不消失） */
-    galleryAllTags(): Promise<ApiResult<string[]>>;
-    /** 侧栏一次取全：分组、标签池和密码设置状态 */
-    galleryOverview(password?: string): Promise<ApiResult<GalleryOverview>>;
-    /** 保存渲染端生成的缩略图字节（≤5MB）：行不存在 not-found，svg 不生成缩略图 bad-request */
-    gallerySaveThumb(id: number, bytes: Uint8Array): Promise<ApiResult<null>>;
-    galleryImport(files: string[], groupId: number): Promise<ApiResult<GalleryImportStats>>;
-    /** 扫描本地文件夹的第一层，返回导入成功的新分组编号和图片计数。 */
-    galleryImportFolder(folder: string): Promise<ApiResult<GalleryImportStats & { groupId: number }>>;
-    galleryPaste(groupId: number): Promise<ApiResult<GalleryImportStats>>;
-    gallerySetImageTags(id: number, tags: string[]): Promise<ApiResult<null>>;
-    /** 批量给多张图添加标签（并集幂等，单事务）；单张整体替换用 gallerySetImageTags */
-    galleryAddTagsToImages(ids: number[], tags: string[]): Promise<ApiResult<null>>;
-    /** 词级删除：从所有图片移除该标签（渲染端配确认框） */
-    galleryDeleteTag(tag: string): Promise<ApiResult<null>>;
-    galleryMoveImages(ids: number[], groupId: number): Promise<ApiResult<null>>;
-    galleryDeleteImages(ids: number[]): Promise<ApiResult<null>>;
-    galleryPickFiles(): Promise<ApiResult<string[]>>;
-    /** 系统默认程序打开 / 资源管理器定位：磁盘路径不出主进程，按 id 代劳 */
-    galleryOpenImage(id: number): Promise<ApiResult<null>>;
-    galleryRevealImage(id: number): Promise<ApiResult<null>>;
-    // ── 从网址导入：渲染端驱动翻页/分批下载（进度与取消自然落在渲染端循环里），
-    //    主进程只维护一个暂存会话（候选字节在 os.tmpdir，入库才进 gallery/）──
-    /** 会话清场：清暂存并销毁隐藏窗口（开始前、关闭、取消、入库完成都调） */
-    galleryCollectReset(): Promise<ApiResult<null>>;
-    /** 探测 URL 本身是不是图片直链（只看响应头）；探测失败不算错，调用方继续走渲染收集 */
-    galleryProbeUrl(url: string): Promise<ApiResult<{ isImage: boolean }>>;
-    /** 渲染收集：隐藏窗口真实加载后从 DOM 收图片 URL 全集、显示尺寸和下一页地址。
-     *  SPA 站（pixiv 等）作品图靠 JS 插入，静态 HTML 里没有 */
-    galleryRenderPage(url: string): Promise<ApiResult<GalleryPageResult>>;
-    galleryDownloadCandidates(input: GalleryDownloadInput): Promise<ApiResult<{ items: GalleryCandidate[] }>>;
-    galleryImportCandidates(input: GalleryImportCandidatesInput): Promise<ApiResult<GalleryImportStats>>;
-    // ── 受限站登录态：专用 Chrome 实例（独立持久 profile）+ CDP 同步 cookie，见 server/chromeLogin.ts ──
-    /** 拉起（或复用在跑的）专用 Chrome 打开该页，用户在其中登录 */
-    galleryChromeLogin(url: string): Promise<ApiResult<null>>;
-    /** 把专用 Chrome 里「访问该 URL 会带的 cookie」同步进抓取分区，返回写入条数 */
-    galleryChromeSync(url: string): Promise<ApiResult<{ count: number }>>;
-    /** 清除登录态：关专用 Chrome、删其 profile、清抓取分区 cookie */
-    galleryChromeClear(): Promise<ApiResult<null>>;
-
     // ── 便签（工具 notes）：按工作区隔离；图片字节落数据目录 notes/，经 mpimg://note/<图片id> 读取 ──
     /** 该工作区全部便签（创建时间倒序，含图片列表，不分页） */
     notesList(workspaceId: number): Promise<ApiResult<Note[]>>;
@@ -834,10 +717,6 @@ export const apiHandlers: ApiHandlers = {
             if (existsSync(join(oldDir, FAVICONS_NAME))) {
                 await cp(join(oldDir, FAVICONS_NAME), join(dest, FAVICONS_NAME), { recursive: true });
             }
-            // 图库目录同款跟进：图片是字节级复制进数据目录的，不搬走等于全丢
-            if (existsSync(join(oldDir, GALLERY_NAME))) {
-                await cp(join(oldDir, GALLERY_NAME), join(dest, GALLERY_NAME), { recursive: true });
-            }
             // 便签图片同款：行在 db 里跟着走，文件不搬就全成了裂图
             if (existsSync(join(oldDir, NOTES_NAME))) {
                 await cp(join(oldDir, NOTES_NAME), join(dest, NOTES_NAME), { recursive: true });
@@ -859,7 +738,7 @@ export const apiHandlers: ApiHandlers = {
             }
 
             // 副本验证通过才写指针：此刻起新目录成为唯一事实来源。
-            // 旧目录里的 browser-data 与 chrome-profile 正被进程占着（cookie 文件独占，实测关掉所有
+            // 旧目录里的 browser-data 正被进程占着（cookie 文件独占，实测关掉所有
             // 网页也不放），当场复制必败，所以只记下来源，重启后在 Chromium 起来之前搬（settleBrowserData）
             writePointer(dest, oldDir);
         } catch (e) {
@@ -867,7 +746,7 @@ export const apiHandlers: ApiHandlers = {
             // 旧库未动 → 前端解除 pending 后原样重试即可；失败原因落主进程日志
             console.error("[changeDataDir] migrate failed:", e);
             try {
-                removeDbArtifacts(dest);
+                removeDataFiles(dest);
             } catch {
                 /* 清理本身失败也按 failed 返回：不挡重试 */
             }
@@ -973,148 +852,6 @@ export const apiHandlers: ApiHandlers = {
         if (!v) return badRequest;
         return stopChat(v.streamId);
     },
-
-    // ── 图库：业务全在 server/gallery.ts，
-    //    这里只做入口校验与转发；id 形参做 Number.isInteger 兜底（对齐 deleteExpert 先例）──
-    galleryCreateGroup: async (name) => {
-        const v = guard(galleryGroupSchema, { name });
-        if (!v) return badRequest;
-        return galleryCreateGroup(v.name);
-    },
-    galleryRenameGroup: async (id, name) => {
-        if (!Number.isInteger(id) || id <= 0) return badRequest;
-        const v = guard(galleryGroupSchema, { name });
-        if (!v) return badRequest;
-        return galleryRenameGroup(id, v.name);
-    },
-    galleryDeleteGroup: async (id) => {
-        if (!Number.isInteger(id) || id <= 0) return badRequest;
-        return galleryDeleteGroup(id);
-    },
-    gallerySetGroupPrivate: async (id, isPrivate) => {
-        if (!Number.isInteger(id) || id <= 0) return badRequest;
-        if (typeof isPrivate !== "boolean") return badRequest;
-        return gallerySetGroupPrivate(id, isPrivate);
-    },
-    galleryPasswordState: async () => galleryPasswordState(),
-    gallerySetPassword: async (password) => {
-        if (password == null) return gallerySetPassword(null); // null = 清除密码，无需校验
-        const v = guard(galleryPasswordSchema, { password });
-        if (!v) return badRequest;
-        return gallerySetPassword(v.password);
-    },
-    galleryUnlock: async (password) => {
-        const v = guard(galleryPasswordSchema, { password });
-        if (!v) return badRequest;
-        return galleryUnlock(v.password);
-    },
-    galleryImages: async (input) => {
-        const v = guard(galleryQuerySchema, input);
-        if (!v) return badRequest;
-        return galleryQuery(v);
-    },
-    gallerySetImageFavorite: async (id, favorite, password) => {
-        const v = guard(galleryFavoriteSchema, { id, favorite, password });
-        if (!v) return badRequest;
-        return gallerySetImageFavorite(v.id, v.favorite, v.password);
-    },
-    galleryAllTags: async () => galleryAllTags(),
-    galleryOverview: async (password) => {
-        const v = guard(galleryOptionalPasswordSchema, { password });
-        if (!v) return badRequest;
-        return galleryOverview(v.password);
-    },
-    gallerySaveThumb: async (id, bytes) => {
-        const v = guard(gallerySaveThumbSchema, { id, bytes });
-        if (!v) return badRequest;
-        return gallerySaveThumb(v.id, v.bytes);
-    },
-    galleryImport: async (files, groupId) => {
-        const v = guard(galleryImportSchema, { files, groupId });
-        if (!v) return badRequest;
-        return galleryImport(v.files, v.groupId);
-    },
-    galleryImportFolder: async (folder) => {
-        const v = guard(galleryImportFolderSchema, { folder });
-        if (!v || !isAbsolute(v.folder)) return badRequest;
-        return galleryImportFolder(v.folder);
-    },
-    galleryPaste: async (groupId) => {
-        if (!Number.isInteger(groupId) || groupId <= 0) return badRequest;
-        return galleryPaste(groupId);
-    },
-    gallerySetImageTags: async (id, tags) => {
-        if (!Number.isInteger(id) || id <= 0) return badRequest;
-        const v = guard(galleryTagsSchema, { tags });
-        if (!v) return badRequest;
-        return gallerySetImageTags(id, v.tags);
-    },
-    galleryAddTagsToImages: async (ids, tags) => {
-        const vi = guard(galleryIdsSchema, { ids });
-        if (!vi) return badRequest;
-        const vt = guard(galleryTagsSchema, { tags });
-        if (!vt) return badRequest;
-        return galleryAddTagsToImages(vi.ids, vt.tags);
-    },
-    galleryDeleteTag: async (tag) => {
-        const v = guard(galleryTagSchema, { tag });
-        if (!v) return badRequest;
-        return galleryDeleteTag(v.tag);
-    },
-    galleryMoveImages: async (ids, groupId) => {
-        const v = guard(galleryIdsSchema, { ids });
-        if (!v) return badRequest;
-        if (!Number.isInteger(groupId) || groupId <= 0) return badRequest;
-        return galleryMove(v.ids, groupId);
-    },
-    galleryDeleteImages: async (ids) => {
-        const v = guard(galleryIdsSchema, { ids });
-        if (!v) return badRequest;
-        return galleryDeleteImages(v.ids);
-    },
-    galleryPickFiles: async () => galleryPickFiles(),
-    galleryOpenImage: async (id) => {
-        if (!Number.isInteger(id) || id <= 0) return badRequest;
-        return galleryOpenImage(id);
-    },
-    galleryRevealImage: async (id) => {
-        if (!Number.isInteger(id) || id <= 0) return badRequest;
-        return galleryRevealImage(id);
-    },
-    // ── 从网址导入：同样只做入口校验与转发（业务见 server/gallery.ts 的「从网址导入」一节）──
-    galleryCollectReset: async () => galleryCollectReset(),
-    galleryProbeUrl: async (url) => {
-        const v = guard(galleryPageSchema, { url });
-        if (!v) return badRequest;
-        return galleryProbeUrl(v.url);
-    },
-    galleryRenderPage: async (url) => {
-        const v = guard(galleryPageSchema, { url });
-        if (!v) return badRequest;
-        return galleryRenderPage(v.url);
-    },
-    galleryDownloadCandidates: async (input) => {
-        const v = guard(galleryDownloadSchema, input);
-        if (!v) return badRequest;
-        return galleryDownloadCandidates(v);
-    },
-    galleryImportCandidates: async (input) => {
-        const v = guard(galleryImportCandidatesSchema, input);
-        if (!v) return badRequest;
-        return galleryImportCandidates(v);
-    },
-    // 三个登录态入口共用抓页的 httpUrl 校验（拒绝非 http(s) 的奇怪输入）
-    galleryChromeLogin: async (url) => {
-        const v = guard(galleryPageSchema, { url });
-        if (!v) return badRequest;
-        return galleryChromeLogin(v.url);
-    },
-    galleryChromeSync: async (url) => {
-        const v = guard(galleryPageSchema, { url });
-        if (!v) return badRequest;
-        return galleryChromeSync(v.url);
-    },
-    galleryChromeClear: async () => galleryChromeClear(),
 
     // ── 便签：入口只做 zod 校验与转发，业务在 server/notes.ts ──
     notesList: async (workspaceId) => {

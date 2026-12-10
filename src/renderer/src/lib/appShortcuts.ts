@@ -14,8 +14,7 @@ export function shortcutOf(e: KeyboardEvent): AppShortcut | null {
     return null;
 }
 
-/** 有弹窗、菜单、下拉这类浮层开着：Esc 该先留给它们，切换键也不该在弹窗后面悄悄生效。
- *  图库的键盘处理用的是同一个判断（role=dialog） */
+/** 有弹窗、菜单、下拉这类浮层开着：Esc 该先留给它们，切换键也不该在弹窗后面悄悄生效。 */
 export function overlayOpen(): boolean {
     return (
         document.querySelector(

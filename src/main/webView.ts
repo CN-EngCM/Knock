@@ -1,5 +1,4 @@
 import { app, session, type WebContents } from "electron";
-import { IMPORT_PARTITION } from "./server/chromeLogin";
 import type { AppShortcut } from "./server/schemas";
 import { withNativeDialog } from "./server/util/nativeDialog";
 
@@ -91,10 +90,6 @@ export function guardWebviews(host: WebContents): void {
 
 /** 把会话数据刷盘：cookie 默认攒一阵才写，app.exit 不等。改数据目录重启前必须调用，否则搬过去的是旧登录态 */
 export async function flushBrowserData(): Promise<void> {
-    const sessions = [
-        session.defaultSession,
-        session.fromPartition(WEB_PARTITION),
-        session.fromPartition(IMPORT_PARTITION),
-    ];
+    const sessions = [session.defaultSession, session.fromPartition(WEB_PARTITION)];
     await Promise.allSettled(sessions.flatMap((s) => [s.cookies.flushStore(), s.flushStorageData()]));
 }

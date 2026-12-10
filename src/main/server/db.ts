@@ -6,7 +6,7 @@ import { dataDir } from "./util/dataDir";
 // WAL 模式提升读写并发表现，对单用户应用无副作用。
 const db = new Database(join(dataDir(), "mypage.db"));
 db.pragma("journal_mode = WAL");
-// 开启外键约束（SQLite 默认关闭）：删除图库分组/图片时级联删除其附属行
+// 开启外键约束，删除工作区时才能级联清理便签和快捷启动项。
 db.pragma("foreign_keys = ON");
 
 // 建表语句（幂等）。
@@ -62,42 +62,10 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_workspaces_pos ON workspaces(position);
 
-  -- 图库（工具 gallery）：gallery_ 前缀避开启动器既有的 items 表。
-  -- 图片字节级复制进数据目录 gallery/<组文件夹>/（server/gallery.ts），行里只存元数据；
-  -- 图片经 mpimg:// 协议按 id 直读（注册见 src/main/app.ts），不经 IPC 传字节
-  CREATE TABLE IF NOT EXISTS gallery_groups (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    name       TEXT    NOT NULL,
-    private    INTEGER NOT NULL DEFAULT 0,   -- 1 = 私密分组：图库锁定（未携有效密码）时不随列表下发
-    created_at INTEGER NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS gallery_images (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    group_id    INTEGER NOT NULL REFERENCES gallery_groups(id) ON DELETE CASCADE,
-    title       TEXT    NOT NULL,            -- 原文件名（显示/搜索）
-    file        TEXT    NOT NULL UNIQUE,     -- gallery/ 内相对路径「组文件夹/文件名」（撞名加序号后）
-    sha256      TEXT    NOT NULL UNIQUE,     -- 内容去重：同内容全库只收一份
-    bytes       INTEGER NOT NULL,
-    width       INTEGER NOT NULL DEFAULT 0,  -- svg 解不出尺寸存 0
-    height      INTEGER NOT NULL DEFAULT 0,
-    format      TEXT    NOT NULL,            -- 归一小写；jpeg 归一为 jpg
-    source_path TEXT    NOT NULL DEFAULT '', -- 导入来源路径（图片信息展示用）
-    created_at  INTEGER NOT NULL,            -- 导入时间戳 ms
-    favorite    INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1))
-  );
-  CREATE INDEX IF NOT EXISTS idx_gallery_images_group ON gallery_images(group_id, id);
-  CREATE INDEX IF NOT EXISTS idx_gallery_images_created ON gallery_images(created_at);
-
-  CREATE TABLE IF NOT EXISTS gallery_tags (
-    image_id INTEGER NOT NULL REFERENCES gallery_images(id) ON DELETE CASCADE,
-    tag      TEXT    NOT NULL,
-    PRIMARY KEY (image_id, tag)
-  );
-  CREATE INDEX IF NOT EXISTS idx_gallery_tags_tag ON gallery_tags(tag);
+  -- 旧图库表留在原库中，由数据目录迁移随整个数据库复制。
 
   -- 便签（工具 notes）：每个工作区一份，删工作区时外键级联删行（图片文件由 server/notes.ts 另行清理）。
-  -- 图片文件在数据目录 notes/<图片id>.<format>，与图库完全分开，经 mpimg://note/<图片id> 读取。
+  -- 图片文件在数据目录 notes/<图片id>.<format>，经 mpimg://note/<图片id> 读取。
   -- 按 workspace_id 的索引不在这里建：老库的 notes 可能没有这一列，建索引会直接报错、
   -- 让整个启动中断，改放到下面补列迁移之后
   CREATE TABLE IF NOT EXISTS notes (
@@ -115,9 +83,6 @@ db.exec(`
     position INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_note_images_note ON note_images(note_id, position);
-
-  -- 分组级 tag 已随功能移除：旧库顺手清表（幂等），新库不再创建
-  DROP TABLE IF EXISTS gallery_group_tags;
 `);
 
 // 存量库幂等迁移：folder 列是后加的，CREATE IF NOT EXISTS 对已存在的表不补列，
@@ -138,41 +103,6 @@ const expertCols = db.prepare("PRAGMA table_info(experts)").all() as { name: str
 if (!expertCols.some((c) => c.name === "effort")) {
     db.exec("ALTER TABLE experts ADD COLUMN effort TEXT NOT NULL DEFAULT 'default'");
 }
-
-// 存量库幂等迁移：gallery_groups 的 private 列是后加的（私密分组），PRAGMA 探测后
-// ALTER 补列。同时把未发布旧方案遗留在库里的 password 列（非空 = 私密组）迁成
-// private 标记后废弃——图库密码已统一存 settings 表，分组行不再存密码。
-const galleryGroupCols = db.prepare("PRAGMA table_info(gallery_groups)").all() as { name: string }[];
-if (!galleryGroupCols.some((c) => c.name === "private")) {
-    db.exec("ALTER TABLE gallery_groups ADD COLUMN private INTEGER NOT NULL DEFAULT 0");
-    if (galleryGroupCols.some((c) => c.name === "password")) {
-        db.exec(`
-          UPDATE gallery_groups SET private = 1 WHERE password IS NOT NULL;
-          ALTER TABLE gallery_groups DROP COLUMN password;
-        `);
-    }
-}
-
-// 默认值让原有图片在补列后直接视为未收藏，无需逐条更新。
-const galleryImageCols = db.prepare("PRAGMA table_info(gallery_images)").all() as { name: string }[];
-if (!galleryImageCols.some((c) => c.name === "favorite")) {
-    db.exec("ALTER TABLE gallery_images ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1))");
-}
-
-db.transaction(() => {
-    db.exec("DROP TABLE IF EXISTS gallery_wall");
-    if (galleryGroupCols.some((c) => c.name === "inbox")) {
-        // 只清理空收件箱；有图的保留分组编号和文件路径，避免触发图片外键级联。
-        db.exec(`
-          DELETE FROM gallery_groups WHERE inbox = 1 AND NOT EXISTS (
-            SELECT 1 FROM gallery_images WHERE group_id = gallery_groups.id
-          );
-          UPDATE gallery_groups SET name = '待整理' WHERE inbox = 1;
-          DROP INDEX IF EXISTS idx_gallery_groups_inbox;
-          ALTER TABLE gallery_groups DROP COLUMN inbox;
-        `);
-    }
-})();
 
 // 存量库幂等迁移：启动器条目从「分组 → 条目」两层结构改成扁平列表，items 不再有
 // group_id/position 两列。SQLite 删列要重建表（标准做法：建新表 → 拷数据 → 删旧表 →

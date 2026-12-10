@@ -20,7 +20,7 @@ function fmtTime(ms: number): string {
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** 复制原图：经 canvas 转 PNG 规避剪贴板对源格式的挑剔，GIF 只会得到静态图（同图库查看器） */
+/** 复制原图：经 canvas 转 PNG 规避剪贴板对源格式的挑剔，GIF 只会得到静态图 */
 async function copyImageToClipboard(imageId: number): Promise<void> {
     const blob = await (await fetch(`mpimg://note/${imageId}`)).blob();
     const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });

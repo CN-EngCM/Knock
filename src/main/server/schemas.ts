@@ -184,18 +184,7 @@ export type FontConfig = { uiFont: string; monoFont: string };
 // ── 内置工具别名（v2.3）──
 // id 集合是前后端共享词汇（同 HOTKEY_IDS/SHELL_IDS 的「唯一事实来源」模式）：
 // 渲染端工具注册表（src/renderer/src/tools/registry.ts）的 ToolId 以此为约束。
-export const TOOL_IDS = [
-    "json",
-    "qr",
-    "scan",
-    "files",
-    "translate",
-    "ai",
-    "gallery",
-    "terminal",
-    "notes",
-    "browser",
-] as const;
+export const TOOL_IDS = ["json", "qr", "scan", "files", "translate", "ai", "terminal", "notes", "browser"] as const;
 export type ToolId = (typeof TOOL_IDS)[number];
 
 // 别名是「空格/逗号分隔的多值字符串」，渲染端自行拆分参与搜索匹配
@@ -345,119 +334,6 @@ export type AiChatInput = z.infer<typeof aiChatSchema>;
 
 export const aiChatStopSchema = z.object({ streamId: z.number().int().positive() });
 
-// ── 图库（工具 gallery）──
-// 支持的图片格式词汇（前后端共享的「唯一事实来源」模式；渲染端手工复制一份）。
-// 存库与磁盘归一小写，jpeg 归一为 jpg（见 server/gallery.ts 的 normalizeExt）。
-export const GALLERY_FORMATS = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"] as const;
-
-// 分组名：创建与改名共用一套
-export const GALLERY_GROUP_NAME_MAX = 50;
-export const galleryGroupSchema = z.object({ name: z.string().trim().min(1).max(GALLERY_GROUP_NAME_MAX) });
-
-// 标签集合：图片与分组通用，单个 1–32 字符，一次最多 50 个
-export const galleryTagsSchema = z.object({ tags: z.array(z.string().trim().min(1).max(32)).max(50) });
-
-// 单个标签词（词级删除用，约束同集合里的单条）
-export const galleryTagSchema = z.object({ tag: z.string().trim().min(1).max(32) });
-
-// 图片查询：group 数字 = 限定分组，"all" = 全部非私密图片。
-// tags 命中图片自身的标签。password 是图库密码（工具级一个，明文存 settings 表）：
-// 解锁时由渲染端随查询携带，携带正确密码即可查看私密分组内容。
-export const galleryQuerySchema = z.object({
-    group: z.union([z.number().int().positive(), z.literal("all")]),
-    tags: z.array(z.string().trim().min(1).max(32)).max(20),
-    search: z.string().trim().max(200),
-    sort: z.enum(["time", "name", "size"]),
-    favoriteOnly: z.boolean().optional(),
-    limit: z.number().int().min(1).max(200),
-    offset: z.number().int().min(0),
-    password: z.string().min(1).max(64).optional(),
-});
-export type GalleryQueryInput = z.infer<typeof galleryQuerySchema>;
-
-export const galleryFavoriteSchema = z.object({
-    id: z.number().int().positive(),
-    favorite: z.boolean(),
-    password: z.string().min(1).max(64).optional(),
-});
-
-// 渲染端 Worker 生成的缩略图字节：上限 5MB（320px 长边的缩略图通常几十 KB，这是不信任前端的硬兜底），
-// 空字节拒绝（写成 0 字节文件会让该图的缩略图永远 200 但显示不出来）
-export const GALLERY_THUMB_MAX_BYTES = 5 * 1024 * 1024;
-export const gallerySaveThumbSchema = z.object({
-    id: z.number().int().positive(),
-    bytes: z.instanceof(Uint8Array).refine((b) => b.length > 0 && b.length <= GALLERY_THUMB_MAX_BYTES),
-});
-
-// 图库密码本体（明文本地存储）：设置/修改/解锁共用；不 trim——设什么存什么，解锁输一样即可
-export const galleryPasswordSchema = z.object({ password: z.string().min(1).max(64) });
-
-// 列表/标签池请求可携带的密码（缺省 = 锁定视角：私密分组不下发）
-export const galleryOptionalPasswordSchema = z.object({
-    password: z.string().min(1).max(64).optional(),
-});
-
-// 导入：单次上限 64 个文件（渲染端按 ≤16 一批分次调用，这里是不信任前端的硬兜底）
-export const galleryImportSchema = z.object({
-    files: z.array(z.string().trim().min(1).max(1000)).min(1).max(64),
-    groupId: z.number().int().positive(),
-});
-export const galleryImportFolderSchema = z.object({ folder: z.string().min(1) });
-
-// 批量 id（删除/移动共用）；移动另带 groupId，处理器追加 Number.isInteger 兜底
-export const galleryIdsSchema = z.object({ ids: z.array(z.number().int().positive()).min(1).max(500) });
-
-// ── 从网址导入：渲染端驱动翻页/分批下载（进度与取消自然落在渲染端循环里），主进程单次请求无状态 ──
-
-// 只认 http(s)：data: / javascript: / file: 等一律拒绝
-const httpUrl = z
-    .string()
-    .trim()
-    .min(1)
-    .max(2000)
-    .refine((u) => /^https?:\/\//i.test(u));
-
-export const galleryPageSchema = z.object({ url: httpUrl });
-
-// 下载一批候选：referer 为防盗链来源（会话首页地址，直链场景传空串）
-export const galleryDownloadSchema = z.object({
-    referer: z.string().trim().max(2000),
-    urls: z.array(httpUrl).min(1).max(50),
-    maxBytes: z.number().int().min(1).max(2_000_000_000),
-    concurrency: z.number().int().min(1).max(16),
-    timeoutMs: z.number().int().min(3000).max(120000),
-});
-export type GalleryDownloadInput = z.infer<typeof galleryDownloadSchema>;
-
-// 候选入库：indices 为暂存编号（渲染端按 ≤16 一批分次调用，与 galleryImport 同哲学）
-export const galleryImportCandidatesSchema = z.object({
-    indices: z.array(z.number().int().positive()).min(1).max(64),
-    groupId: z.number().int().positive(),
-});
-export type GalleryImportCandidatesInput = z.infer<typeof galleryImportCandidatesSchema>;
-
-// 渲染收集结果：当前页的图片地址与下一页地址
-export type GalleryPageResult = {
-    imageUrls: string[];
-    nextUrl: string | null;
-};
-
-// 候选条目：ok=false 为失败占位（下载失败/超时/超体积），无暂存编号不可入库
-export type GalleryCandidate =
-    | {
-          ok: true;
-          index: number; // 暂存编号：导入与 mpimg://cand/<n> 缩略图寻址共用
-          url: string;
-          format: string;
-          width: number; // 文件真实宽（解不出=0，渲染端尺寸过滤自然视为不达标）
-          height: number;
-          bytes: number;
-          displayW: number; // 页面上的显示宽（隐藏窗口渲染探得；0 = 未知，显示过滤时视为不达标）
-          displayH: number;
-          inLibrary: boolean; // sha256 已在库：导入必跳过，渲染端标徽标默认不勾
-      }
-    | { ok: false; url: string; reason: "fetch" | "too-large" | "not-image" };
-
 // ── 呼出热键预设 ──
 // id 是前后端唯一事实来源：前端下拉框、zod 校验、src/main/hotkey.ts 的
 // 机制分发（double-* 走 uiohook 双击检测，其余走 globalShortcut）共用这一份。
@@ -532,7 +408,6 @@ export type Expert = {
 
 // ── 便签（工具 notes）──
 // 上限常量渲染端手工复制一份（src/renderer/src/tools/notes/limits.ts）；这里是主进程的硬兜底。
-export const NOTE_FORMATS = ["jpg", "png", "gif", "webp", "bmp"] as const;
 export const NOTE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 export const NOTE_MAX_IMAGES = 20;
 export const NOTE_TEXT_MAX_CHARS = 100_000;
@@ -554,44 +429,6 @@ export const noteUpdateSchema = z.object({
     newImages: z.array(noteImageBytesSchema).max(NOTE_MAX_IMAGES),
 });
 export const noteIdArgSchema = z.object({ id: noteIdSchema });
-
-// ── 图库行类型（与 SQLite 查询结果/SQL 别名一一对应，前端经类型化 RPC 复用）──
-
-export type GalleryGroup = {
-    id: number;
-    name: string;
-    /** 私密分组：图库锁定（未携有效密码）时整行不下发——渲染端无需自行过滤 */
-    private: boolean;
-    count: number;
-};
-
-export type GalleryImage = {
-    id: number;
-    groupId: number;
-    title: string;
-    bytes: number;
-    /** svg 解不出尺寸存 0 */
-    width: number;
-    height: number;
-    /** 归一小写；jpeg 归一为 jpg */
-    format: string;
-    /** 导入来源路径（图片信息展示用；剪贴板粘贴的为空串） */
-    sourcePath: string;
-    /** 导入时间戳 ms */
-    createdAt: number;
-    /** 当前图片是否已收藏 */
-    favorite: boolean;
-    tags: string[];
-};
-
-export type GalleryImportStats = { imported: number; skipped: number };
-
-/** 图库侧栏一次取全：分组（按密码视角过滤）、标签池和密码设置状态 */
-export type GalleryOverview = {
-    groups: GalleryGroup[];
-    tags: string[];
-    hasPassword: boolean;
-};
 
 // ── 便签行类型 ──
 

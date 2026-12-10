@@ -20,14 +20,11 @@ import { join, resolve } from "node:path";
 // 而 db 在 import 链上同步开库，反向依赖会把开库时机拖回模块求值期，
 // 启动引导（src/main/dataBoot.ts）就再也没机会在开库前弹对话框了。
 
-/** 业务数据文件名：db 主库 / WAL / SHM、图标缓存目录、图库目录与 Chrome 专用 profile，迁移与清理都围绕它们 */
+/** 数据目录迁移涉及的数据库和子目录名称 */
 export const DB_NAME = "mypage.db";
 export const FAVICONS_NAME = "favicons";
-export const GALLERY_NAME = "gallery";
 // 便签图片目录（server/notes.ts）
 export const NOTES_NAME = "notes";
-// 受限站登录态（专用 Chrome 实例的持久 profile，见 server/chromeLogin.ts）
-export const CHROME_PROFILE_NAME = "chrome-profile";
 // Chromium 会话数据（缓存、cookie、localStorage 和网页分区），经 app.setPath("sessionData") 收进数据目录
 export const BROWSER_DATA_NAME = "browser-data";
 
@@ -99,7 +96,7 @@ function legacyPointerPath(): string {
 }
 
 /** 写指针（只在引导 / 迁移的成功路径上调用）；默认根必须存在才能放下指针文件。
- *  moveFrom 只在改数据目录时传：旧目录里的 browser-data 与 chrome-profile 此刻被进程占着搬不动，
+ *  moveFrom 只在改数据目录时传：旧目录里的 browser-data 此刻被进程占着搬不动，
  *  记下来，等下次启动在 Chromium 起来之前搬（见 settleBrowserData） */
 export function writePointer(dir: string, moveFrom?: string): void {
     mkdirSync(defaultDataRoot(), { recursive: true });
@@ -155,7 +152,7 @@ export function canAcceptAsDataDir(dir: string): boolean {
 
 /**
  * 目录间的整体搬迁（纯 fs，调用方保证此刻 db 尚未打开或已关闭）：
- * 复制 db+wal+shm+favicons → 校验文件齐全且 db 大小一致 → 写指针 → 删源目录处的
+ * 复制数据库、图标缓存和便签图片 → 校验文件齐全且 db 大小一致 → 写指针 → 删源目录处的
  * 旧数据（只删具名文件）。指针写入前的失败由调用方清理残留并兜底。
  */
 export function migrateDataFiles(from: string, target: string): void {
@@ -166,19 +163,13 @@ export function migrateDataFiles(from: string, target: string): void {
     }
     const faviconsSrc = join(from, FAVICONS_NAME);
     const hasFavicons = existsSync(faviconsSrc);
-    const gallerySrc = join(from, GALLERY_NAME);
-    const hasGallery = existsSync(gallerySrc);
     const notesSrc = join(from, NOTES_NAME);
     const hasNotes = existsSync(notesSrc);
-    const chromeSrc = join(from, CHROME_PROFILE_NAME);
-    const hasChrome = existsSync(chromeSrc);
 
     mkdirSync(target, { recursive: true });
     for (const [src, dst] of dbFiles) cpSync(src, dst);
     if (hasFavicons) cpSync(faviconsSrc, join(target, FAVICONS_NAME), { recursive: true });
-    if (hasGallery) cpSync(gallerySrc, join(target, GALLERY_NAME), { recursive: true });
     if (hasNotes) cpSync(notesSrc, join(target, NOTES_NAME), { recursive: true });
-    if (hasChrome) cpSync(chromeSrc, join(target, CHROME_PROFILE_NAME), { recursive: true });
 
     // 校验：复制的文件齐全，且主库大小与源一致（不一致 = 复制中途出错，库不完整）
     for (const [, dst] of dbFiles) {
@@ -192,7 +183,7 @@ export function migrateDataFiles(from: string, target: string): void {
 
     // 指针已指向副本，源库也可能已删了一部分；清理失败不能再让调用方回滚副本。
     try {
-        removeDbArtifacts(from);
+        removeDataFiles(from);
     } catch (e) {
         console.error("[dataLocation] old data cleanup failed:", e);
     }
@@ -222,7 +213,7 @@ export function upgradeLegacyData(): boolean {
             console.error("[dataLocation] legacy upgrade failed, stay on legacy root:", e);
             // 清掉本次搬到新根的残留再兜底指回旧根，避免下次「恢复默认」被半成品挡住
             try {
-                removeDbArtifacts(defaultDataRoot());
+                removeDataFiles(defaultDataRoot());
             } catch {
                 /* 清理失败只剩垃圾文件，不挡兜底 */
             }
@@ -253,7 +244,7 @@ function moveEntry(src: string, dst: string): void {
 
 /**
  * 启动最早期调用（app ready 之前，此刻本进程还没有 Chromium 存储占着文件）：
- *  1. 改数据目录后的待搬：把旧目录的 browser-data 与 chrome-profile 搬进新目录，之后清掉指针里的标记
+ *  1. 改数据目录后的待搬：把旧目录的 browser-data 搬进新目录，之后清掉指针里的标记
  *     （不管搬没搬成都清，不反复重试；搬失败只写日志，网页数据从空开始）；
  *  2. 否则若 browser-data 还不存在：把旧版本散在默认根里的 Chromium 文件搬进来。
  * 返回 browser-data 的路径，调用方拿去 app.setPath("sessionData")。
@@ -263,17 +254,13 @@ export function settleBrowserData(dir: string): string {
     const target = join(dir, BROWSER_DATA_NAME);
     const from = readMoveFrom();
     if (from) {
-        if (!samePath(from, dir)) {
-            for (const name of [BROWSER_DATA_NAME, CHROME_PROFILE_NAME]) {
-                const src = join(from, name);
-                const dst = join(dir, name);
-                // 目标已有数据时不覆盖：宁可旧的留着，也不把新的冲掉
-                if (!existsSync(src) || existsSync(dst)) continue;
-                try {
-                    moveEntry(src, dst);
-                } catch (e) {
-                    console.error(`[dataLocation] move ${name} failed:`, e);
-                }
+        const src = join(from, BROWSER_DATA_NAME);
+        // 目标已有会话数据时，保留两边各自的内容。
+        if (!samePath(from, dir) && existsSync(src) && !existsSync(target)) {
+            try {
+                moveEntry(src, target);
+            } catch (e) {
+                console.error(`[dataLocation] move ${BROWSER_DATA_NAME} failed:`, e);
             }
         }
         writePointer(dir);
@@ -294,25 +281,11 @@ export function settleBrowserData(dir: string): string {
     return target;
 }
 
-/** 删某目录下的库文件、图标缓存、图库与便签图片（只删具名路径，目录里其他东西一概不碰）。
- *  不含 chrome-profile 与 browser-data：改数据目录时它们要留给下次启动搬走 */
+/** 迁移时只清理库文件、图标缓存和便签图片。图库文件留在原目录，浏览器数据在重启时搬迁。 */
 export function removeDataFiles(dir: string): void {
     for (const name of [DB_NAME, `${DB_NAME}-wal`, `${DB_NAME}-shm`]) {
         rmSync(join(dir, name), { force: true });
     }
     rmSync(join(dir, FAVICONS_NAME), { recursive: true, force: true });
-    rmSync(join(dir, GALLERY_NAME), { recursive: true, force: true });
     rmSync(join(dir, NOTES_NAME), { recursive: true, force: true });
-}
-
-/** removeDataFiles 加上 Chrome 专用 profile：用于「数据已复制走 / 迁移失败清残留」的收尾 */
-export function removeDbArtifacts(dir: string): void {
-    removeDataFiles(dir);
-    // Chrome profile 可能正被专用实例锁着（迁移前用户没关）：残留不挡迁移，
-    // 下次 chromeClear 或手动清理；其余具名数据此刻没有进程持有
-    try {
-        rmSync(join(dir, CHROME_PROFILE_NAME), { recursive: true, force: true });
-    } catch {
-        /* 见上 */
-    }
 }
