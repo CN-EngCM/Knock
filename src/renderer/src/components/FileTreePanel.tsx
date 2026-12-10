@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { RefreshCw, X } from "lucide-react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import {
     ContextMenu,
@@ -56,6 +56,7 @@ export default function FileTreePanel({
     onChangeFolder,
 }: Props) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const [status, setStatus] = useState<Status>({ kind: "loading" });
     const [nodes, setNodes] = useState<TreeNode[]>([]);
     const [expanded, setExpanded] = useState<string[]>([]);
@@ -226,13 +227,13 @@ export default function FileTreePanel({
 
     async function reveal(path: string) {
         const r = await api.revealPath(path).catch(() => null);
-        if (!r?.ok) toast.error(t("toast.error"));
+        if (!r?.ok) toast({ title: t("toast.error"), variant: "error" });
     }
 
     async function copyPath(path: string) {
         const r = await api.clipboardWrite(path).catch(() => null);
-        if (r?.ok) toast.success(t("ft.copied"));
-        else toast.error(t("toast.error"));
+        if (r?.ok) toast({ title: t("ft.copied"), variant: "success" });
+        else toast({ title: t("toast.error"), variant: "error" });
     }
 
     const folderName =

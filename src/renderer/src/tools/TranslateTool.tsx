@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeftRight } from "lucide-react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { OptionCombobox } from "@/components/OptionCombobox";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusBar, StatusBarItem } from "@/components/ui/statusbar";
 import { Textarea } from "@/components/ui/textarea";
@@ -61,6 +61,7 @@ export default function TranslateTool({
     openSettings?: () => void;
 }) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const { text, setText } = useToolInput("translate", initialInput);
     const [from, setFrom] = useState<FromId>(() => loadLang(LS_FROM, "auto", true) as FromId);
     const [to, setTo] = useState<YoudaoLangId>(() => loadLang(LS_TO, "en", false) as YoudaoLangId);
@@ -147,9 +148,9 @@ export default function TranslateTool({
         if (!result?.text) return;
         try {
             await navigator.clipboard.writeText(result.text);
-            toast.success(t("json.copied"));
+            toast({ title: t("json.copied"), variant: "success" });
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         }
     }
 
@@ -162,19 +163,16 @@ export default function TranslateTool({
             {/* 语言栏：源/目标选择 + 交换方向，工具条吃满宽度 */}
             <Toolbar className="gan-no-drag gap-2 px-3.5">
                 <ToolbarGroup>
-                    <Select value={from} onValueChange={(v) => pickFrom(v as FromId)}>
-                        <SelectTrigger className="w-36">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="auto">{t("translate.lang.auto")}</SelectItem>
-                            {LANGS.map((l) => (
-                                <SelectItem key={l} value={l}>
-                                    {t(`translate.lang.${l}`)}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
+                    <OptionCombobox
+                        className="w-36"
+                        aria-label={t("translate.from")}
+                        value={from}
+                        onValueChange={pickFrom}
+                        options={[
+                            { value: "auto", label: t("translate.lang.auto") },
+                            ...LANGS.map((id) => ({ value: id, label: t(`translate.lang.${id}`) })),
+                        ]}
+                    />
                 </ToolbarGroup>
                 <ToolbarSeparator />
                 <TipButton
@@ -191,18 +189,13 @@ export default function TranslateTool({
                 </TipButton>
                 <ToolbarSeparator />
                 <ToolbarGroup>
-                    <Select value={to} onValueChange={(v) => pickTo(v as YoudaoLangId)}>
-                        <SelectTrigger className="w-36">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {LANGS.map((l) => (
-                                <SelectItem key={l} value={l}>
-                                    {t(`translate.lang.${l}`)}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
+                    <OptionCombobox
+                        className="w-36"
+                        aria-label={t("translate.to")}
+                        value={to}
+                        onValueChange={pickTo}
+                        options={LANGS.map((id) => ({ value: id, label: t(`translate.lang.${id}`) }))}
+                    />
                 </ToolbarGroup>
             </Toolbar>
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -59,6 +59,7 @@ function dirOf(h: FileHit): string {
 
 export default function FileSearchTool({ initialInput }: { initialInput?: string | null }) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const { text: query, setText: setQuery } = useToolInput("files", initialInput);
     const [only, setOnly] = useState<Only>("all");
     const [exts, setExts] = useState<string[]>([]);
@@ -116,12 +117,12 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
                     } else {
                         setHits([]);
                         setStatus("done");
-                        toast.error(t("toast.error"));
+                        toast({ title: t("toast.error"), variant: "error" });
                     }
                 });
         }, DEBOUNCE_MS);
         return () => clearTimeout(timer);
-    }, [query, only, exts, sortKey, ascending, retryTick, t]);
+    }, [query, only, exts, sortKey, ascending, retryTick, t, toast]);
 
     // 键盘选中行滚进可视区（block:nearest 只在出界时滚动）
     useEffect(() => {
@@ -142,7 +143,7 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
     }
 
     function errToast(kind: string) {
-        toast.error(kind === "missing" ? t("launch.missing") : t("toast.error"));
+        toast({ title: kind === "missing" ? t("launch.missing") : t("toast.error"), variant: "error" });
     }
 
     async function openHit(h: FileHit) {
@@ -158,9 +159,9 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
     async function copyPath(h: FileHit) {
         try {
             await navigator.clipboard.writeText(h.path);
-            toast.success(t("json.copied"));
+            toast({ title: t("json.copied"), variant: "success" });
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         }
     }
 

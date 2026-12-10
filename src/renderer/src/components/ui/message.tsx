@@ -44,22 +44,24 @@ function MessageContent({ className, ...props }: React.ComponentProps<"div">) {
   />
 }
 
-function MessageHeader({ className, ...props }: React.ComponentProps<"div">) {
+function MessageHeader({ className, children, ...props }: React.ComponentProps<"div">) {
   return <div
     data-slot="message-header"
     className={cn(
-      "flex max-w-full min-w-0 items-center gap-2 px-3 text-small leading-[15px] font-medium text-muted-foreground group-data-[side=end]/message:justify-end",
+      "flex max-w-full min-w-0 items-center gap-2 px-3 text-small leading-[15px] font-medium text-foreground group-data-[side=end]/message:justify-end",
       className,
     )}
     {...props}
-  />
+  >
+    {typeof children === "string" ? <span className="min-w-0 truncate" title={props.title ?? children}>{children}</span> : children}
+  </div>
 }
 
 function MessageFooter({ className, ...props }: React.ComponentProps<"div">) {
   return <div
     data-slot="message-footer"
     className={cn(
-      "flex max-w-full min-w-0 items-center gap-2 px-3 text-small leading-[15px] font-medium text-muted-foreground group-data-[side=end]/message:justify-end",
+      "flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 text-small leading-[15px] text-muted-foreground tabular-nums group-data-[side=end]/message:justify-end",
       className,
     )}
     {...props}

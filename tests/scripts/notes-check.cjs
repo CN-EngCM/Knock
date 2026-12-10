@@ -68,6 +68,17 @@ function check(name, ok, detail = "") {
     const c = await connect();
     const visible = (sel) =>
         `[...document.querySelectorAll(${JSON.stringify(sel)})].filter(e => e.offsetParent !== null)`;
+    const waitFor = async (expr, description) => {
+        const deadline = Date.now() + 10000;
+        do {
+            if (await c.eval(expr)) return;
+            await c.sleep(50);
+        } while (Date.now() < deadline);
+        throw new Error(`等待超时：${description}`);
+    };
+    const editor = `${visible("textarea")}[0]`;
+    const notesMenuItem = `${visible("[role=menuitem]")}.find(e => e.innerText.startsWith("便签"))`;
+    const selectedRow = `document.querySelector('[data-search-candidate][class~="bg-(--state-selected)"]')`;
     const rows = () =>
         c.eval(
             `[...document.querySelectorAll('.drop-anim button')].map(b => b.innerText.split(String.fromCharCode(10))[0])`,
@@ -76,21 +87,34 @@ function check(name, ok, detail = "") {
         await c.eval(`(() => { const s = document.getElementById("search"); s.focus(); s.select(); })()`);
         await c.key("Backspace");
         await c.type(text);
-        await c.sleep(300);
+        await waitFor(
+            `document.activeElement === document.getElementById("search")
+                && document.activeElement.value === ${JSON.stringify(text)}
+                && Boolean(document.querySelector("[data-search-candidate]"))`,
+            "搜索候选出现",
+        );
     };
-    const draft = () => c.eval(`${visible("textarea")}[0]?.value`);
+    const enterNotesRecommendation = async () => {
+        await c.key("ArrowDown");
+        // 等高亮落到便签行再确认，模拟使用者看见选中项后按回车。
+        await waitFor(`${selectedRow}?.innerText.split(String.fromCharCode(10))[0] === "便签"`, "便签推荐项高亮");
+        await c.key("Enter");
+    };
+    const clearDraft = async () => {
+        await c.eval(`(() => { const el = ${editor}; el.focus(); el.select(); })()`);
+        await c.key("Backspace");
+    };
+    const draft = () => c.eval(`${editor}?.value`);
     const noteCount = () => c.eval(`${visible("div.rounded-md.border.border-line.bg-background")}.length`);
 
+    await waitFor(`Boolean(document.querySelector('[aria-label="工具集"]'))`, "主窗口就绪");
     await c.eval(`window.knock.setPinned(true)`);
-    // 先确保便签面板开着且草稿是空的（上一次跑剩下的草稿会干扰判断）
+    // 便签面板按需加载，等输入框挂载后再清理上一次留下的草稿。
     await c.eval(`document.querySelector('[aria-label="工具集"]').click()`);
-    await c.sleep(300);
-    await c.eval(
-        `[...document.querySelectorAll('[role=menuitem]')].find(e => e.innerText.startsWith('便签'))?.click()`,
-    );
-    await c.sleep(1000);
-    await c.eval(`${visible("textarea")}[0].select()`);
-    await c.key("Backspace");
+    await waitFor(`Boolean(${notesMenuItem})`, "工具集中的便签菜单项出现");
+    await c.eval(`${notesMenuItem}.click()`);
+    await waitFor(`Boolean(${editor})`, "便签输入框就绪");
+    await clearDraft();
 
     // 推荐区基础顺序与嗅探置顶
     await search("hello world");
@@ -136,6 +160,7 @@ function check(name, ok, detail = "") {
     // 没有任何命中：显示「无匹配」、不预选行，Enter 不做事，手打的字不会进便签
     await search("zzqq无命中");
     check("无命中：显示「无匹配」", await c.eval(`document.querySelector('.drop-anim').innerText.includes('无匹配')`));
+    check("无命中：不预选推荐项", await c.eval(`!${selectedRow}`));
     await c.key("Enter");
     await c.sleep(500);
     check("无命中：Enter 不带入便签", (await draft()) === "", JSON.stringify(await draft()));
@@ -143,8 +168,7 @@ function check(name, ok, detail = "") {
     // 普通文字：无命中时先 ↓ 选推荐行再 Enter，带入便签输入框，不自动保存，焦点在输入框
     const before = await noteCount();
     await search("检查文字");
-    await c.key("ArrowDown");
-    await c.key("Enter");
+    await enterNotesRecommendation();
     await c.sleep(800);
     check("普通文字带入输入框", (await draft()) === "检查文字");
     check("焦点在输入框", await c.eval(`document.activeElement === ${visible("textarea")}[0]`));
@@ -152,14 +176,13 @@ function check(name, ok, detail = "") {
 
     // 再带入一次：已有草稿时换行追加
     await search("第二段");
-    await c.key("ArrowDown");
-    await c.key("Enter");
+    await enterNotesRecommendation();
     await c.sleep(800);
     check("已有草稿时换行追加", (await draft()) === "检查文字\n第二段", JSON.stringify(await draft()));
 
     // 回车换行，Ctrl+回车保存，保存后清空且焦点留在输入框
     await c.eval(
-        `(() => { const ta = ${visible("textarea")}[0]; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); })()`,
+        `(() => { const ta = ${editor}; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); })()`,
     );
     await c.key("Enter");
     await c.type("第三行");
@@ -171,8 +194,7 @@ function check(name, ok, detail = "") {
     await c.key("Enter", true);
     await c.sleep(400);
     check("全空白不保存", (await noteCount()) === before + 1);
-    await c.eval(`${visible("textarea")}[0].select()`);
-    await c.key("Backspace");
+    await clearDraft();
 
     // 编辑：Esc 取消不改动
     await c.eval(`${visible('button[aria-label="编辑"]')}[0].click()`);
@@ -192,7 +214,7 @@ function check(name, ok, detail = "") {
     await c.sleep(300);
     check("删除后整条立刻消失", (await noteCount()) === before);
     await c.eval(
-        `[...document.querySelectorAll('[data-sonner-toast] button')].find(b => b.innerText === '撤销')?.click()`,
+        `[...document.querySelectorAll('[data-slot="toast-action"]')].find(b => b.innerText === '撤销')?.click()`,
     );
     await c.sleep(300);
     check("撤销后恢复", (await noteCount()) === before + 1);

@@ -1,4 +1,5 @@
 import * as React from "react"
+import { Collapsible as CollapsiblePrimitive } from "radix-ui"
 import { ChevronRight, RotateCcw } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { inputSurface } from "@/components/ui/input"
@@ -6,8 +7,8 @@ import { useDirection } from "@/components/ui/direction"
 import { getPlatform } from "@/lib/platform"
 import { useVirtualRows } from "@/hooks/use-virtual-rows"
 import { useSizeToken } from "@/hooks/use-size-token"
-import { DragProvider, useDragHandle, useDropTarget, DragPreview, type DragEndEvent, type Insertion, type UseDragHandleResult, type UseDropTargetResult } from "@/components/ui/drag"
-import type { KeyboardCoordinateGetter } from "@dnd-kit/core"
+import { DragProvider, getDropInsertion, useDragHandle, useDropTarget, DragPreview, type DragEndEvent, type Insertion, type UseDragHandleResult, type UseDropTargetResult } from "@/components/ui/drag"
+import { getClientRect, type KeyboardCoordinateGetter } from "@dnd-kit/core"
 import { Spinner } from "@/components/ui/spinner"
 
 export interface TreeNode {
@@ -85,17 +86,17 @@ export interface TreeProps {
   selectionMode?: TreeSelectionMode
   activeId?: string | null
   onActiveChange?: (id: string | null) => void
-  /** 叶子行上按 Enter 或无修饰键双击时触发；有子节点的行上 Enter 与双击都只切换展开，不触发。 */
+  /** 叶子行单击或按 Enter 时触发；分组行只切换展开。多选时带 Shift 或平台修饰键的点击只选择，双击只执行一次。 */
   onActivate?: (node: TreeNode) => void
   loadChildren?: (node: TreeNode) => Promise<TreeNode[]>
   onLoadError?: (node: TreeNode, error: unknown) => void
-  /** 重命名只走 F2 或 `commandRef.startRename`（双击用于激活/展开）。 */
+  /** 重命名只走 F2 或 `commandRef.startRename`。 */
   rename?: TreeRenameOptions
   commandRef?: React.Ref<TreeHandle>
   dnd?: TreeDndOptions
   virtual?: boolean | { estimateRowHeight?: number; overscan?: number }
   indentGuides?: boolean
-  /** 行高（px）。省略时跟随密度档（令牌 `--size-tree-row`：compact 20 / regular 22 / comfortable 26）；传数值则固定为该值，不随密度变化。 */
+  /** 行高（px）。省略时跟随密度档（令牌 `--size-tree-row`：紧凑 20 / 标准 24 / 宽松 26）；传数值则固定为该值，不随密度变化。 */
   rowHeight?: number
   indent?: number
   renderRow?: (context: TreeRowContext) => React.ReactNode
@@ -117,6 +118,9 @@ interface FlatRow {
 // 焦点常驻容器（outline-none），键盘光标靠活动行的内缩环表示：只在容器 :focus-visible 时出现，
 // 鼠标点击后不画。行紧贴容器，向外偏移会被 overflow 裁掉，所以用负偏移。
 const activeRing = "group-focus-visible/tree:data-active:outline-[1.5px] group-focus-visible/tree:data-active:outline-solid group-focus-visible/tree:data-active:outline-(--ring) group-focus-visible/tree:data-active:outline-offset-[-1.5px]"
+
+// 虚拟行用 transform 固定位置，拖放测量需要保留这段位移。
+const virtualRowMeasuring = { draggable: { measure: getClientRect }, droppable: { measure: getClientRect } }
 
 function textOf(label: React.ReactNode): string {
   return typeof label === "string" ? label : ""
@@ -153,10 +157,10 @@ function useStableLabels(labels: Partial<TreeLabels> | undefined): TreeLabels {
 }
 
 /**
- * 树视图：扁平行 + aria-activedescendant（不用 roving tabindex、不渲染嵌套 role="group"）。
- * 这是虚拟化与懒加载下唯一自洽的结构：焦点常驻容器，行被回收/折叠不丢焦点；层级靠
- * aria-level/aria-posinset/aria-setsize 表达。长期约定见 docs/design.md「关键尺寸与行为」。
- * 分组行上 Enter/双击只切换展开，叶子行上 Enter/双击触发 onActivate；选中跟随键盘光标；
+ * 树视图：可见行列表 + aria-activedescendant（不用 roving tabindex、不渲染嵌套 role="group"）。
+ * 普通树按分支裁出展开高度，虚拟树按行定位；焦点常驻容器，行被回收/折叠不丢焦点；层级靠
+ * aria-level/aria-posinset/aria-setsize 表达。
+ * 分组行上 Enter/单击只切换展开，叶子行上 Enter/单击触发 onActivate；选中跟随键盘光标；
  * 重命名走 F2 或 commandRef.startRename。
  */
 function Tree({
@@ -191,9 +195,10 @@ function Tree({
   const treeId = React.useId()
   const containerRef = React.useRef<HTMLDivElement>(null)
   // 行高默认读 --size-tree-row 的计算值：行样式与虚拟化估算用同一个数，密度变化后一起更新。
-  const tokenRowHeight = useSizeToken(containerRef, "--size-tree-row", 22)
+  const tokenRowHeight = useSizeToken(containerRef, "--size-tree-row", 24)
   const rowHeight = rowHeightProp ?? tokenRowHeight
   const rowNodesRef = React.useRef(new Map<string, HTMLElement>())
+  const dragging = React.useRef<TreeNode | null>(null)
 
   const [internalExpanded, setInternalExpanded] = React.useState<string[]>(() => defaultExpandedIds ?? [])
   const [internalSelected, setInternalSelected] = React.useState<string[]>(() => defaultSelectedIds ?? [])
@@ -203,6 +208,7 @@ function Tree({
   const [renamingId, setRenamingId] = React.useState<string | null>(null)
   const [renameValue, setRenameValue] = React.useState("")
   const [renameError, setRenameError] = React.useState<string | null>(null)
+  const [keyboardMotion, setKeyboardMotion] = React.useState(false)
 
   const expandedArray = expandedIds ?? internalExpanded
   const expandedSet = React.useMemo(() => new Set(expandedArray), [expandedArray])
@@ -228,6 +234,7 @@ function Tree({
   loadChildrenRef.current = loadChildren
   const onLoadErrorRef = React.useRef(onLoadError)
   onLoadErrorRef.current = onLoadError
+  const pendingLoads = React.useRef(new Set<string>())
   const anchorRef = React.useRef<string | null>(null)
 
   function commitExpanded(next: Set<string>) {
@@ -246,9 +253,10 @@ function Tree({
     onActiveChange?.(id)
   }
 
-  async function loadNode(node: TreeNode) {
+  const loadNode = React.useCallback(async (node: TreeNode) => {
     const loader = loadChildrenRef.current
-    if (!loader) return
+    if (!loader || pendingLoads.current.has(node.id)) return
+    pendingLoads.current.add(node.id)
     setLoadState(state => ({ ...state, [node.id]: "loading" }))
     try {
       const children = await loader(node)
@@ -257,8 +265,24 @@ function Tree({
     } catch (error) {
       setLoadState(state => ({ ...state, [node.id]: { error } }))
       onLoadErrorRef.current?.(node, error)
+    } finally {
+      pendingLoads.current.delete(node.id)
     }
-  }
+  }, [])
+
+  const expandedLazyIds = React.useRef(new Set<string>())
+  const hasLoader = !!loadChildren
+  React.useEffect(() => {
+    if (!hasLoader) { expandedLazyIds.current.clear(); return }
+    const next = new Set<string>()
+    for (const { node, expanded } of flatRows) {
+      if (!expanded || !node.hasChildren || childrenOf(node, loadedChildren)) continue
+      next.add(node.id)
+      // 失败的节点保持重试入口，折叠并重新展开时可以再次请求。
+      if (!expandedLazyIds.current.has(node.id)) void loadNode(node)
+    }
+    expandedLazyIds.current = next
+  }, [flatRows, loadedChildren, hasLoader, loadNode])
 
   function setExpanded(id: string, expand: boolean) {
     setExpandedMany([id], expand)
@@ -272,12 +296,6 @@ function Tree({
       if (expand) next.add(id); else next.delete(id)
     }
     commitExpanded(next)
-    if (!expand) return
-    for (const id of ids) {
-      // 展开只会发生在可见行上（点击箭头、键盘、拖拽悬停、"*"），rowsById 已够用。
-      const node = rowsById.get(id)?.node
-      if (node && !childrenOf(node, loadedChildren) && node.hasChildren && loadState[id] !== "loading") void loadNode(node)
-    }
   }
 
   function toggleExpanded(row: FlatRow) {
@@ -341,19 +359,15 @@ function Tree({
   }
 
   function handleRowClick(row: FlatRow, event: React.MouseEvent) {
-    if (row.node.disabled) return
+    // 双击的第二次点击不重复选择、展开或激活。
+    if (row.node.disabled || event.detail > 1) return
     setActive(row.node.id)
     if (selectionMode === "multiple" && event.shiftKey && anchorRef.current) selectRange(anchorRef.current, row.node.id)
     else if (selectionMode === "multiple" && isModPressed(event)) { toggleSelected(row.node.id); anchorRef.current = row.node.id }
     else { commitSelected([row.node.id]); anchorRef.current = row.node.id }
     scrollRowIntoView(row.node.id)
-  }
-
-  function handleRowDoubleClick(row: FlatRow, event: React.MouseEvent) {
-    if (row.node.disabled) return
-    // 多选下带 Shift/mod 的两次点击已经在做选择，不当作“打开”。
+    // 多选时修饰键只用于选择，不展开分组或打开叶子。
     if (selectionMode === "multiple" && (event.shiftKey || isModPressed(event))) return
-    // 分组行的双击只负责展开/折叠；叶子行没有展开可做，双击才是“打开”。
     if (row.hasChildren) toggleExpanded(row)
     else onActivate?.(row.node)
   }
@@ -422,11 +436,9 @@ function Tree({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (renamingId) return
-    // A drag handle inside the row handles its own Space/Enter/Arrow keys (dnd-kit's
-    // KeyboardSensor) and calls preventDefault when it does; skip tree navigation/selection
-    // for that same bubbled event so picking up or dropping a row doesn't also move the cursor.
-    if (event.defaultPrevented) return
+    // 拖动期间由键盘传感器处理方向键，避免树的活动行跟着移动。
+    if (renamingId || dragging.current || event.defaultPrevented) return
+    setKeyboardMotion(true)
     const activeIndex = flatRows.findIndex(row => row.node.id === resolvedActiveId)
     const activeRow = activeIndex >= 0 ? flatRows[activeIndex] : undefined
     const forward = rtl ? "ArrowLeft" : "ArrowRight"
@@ -454,7 +466,7 @@ function Tree({
     if (event.key === "*") { event.preventDefault(); if (activeRow) expandSiblings(activeRow); return }
     if (event.key === "Enter") {
       event.preventDefault()
-      // 与双击一致：分组行只切换展开，叶子行才“打开”。
+      // 与单击一致：分组行只切换展开，叶子行才“打开”。
       if (activeRow && !activeRow.node.disabled) { if (activeRow.hasChildren) toggleExpanded(activeRow); else onActivate?.(activeRow.node) }
       return
     }
@@ -471,12 +483,13 @@ function Tree({
 
   const virtualConfig = typeof virtual === "object" ? virtual : undefined
   const virtualEnabled = !!virtual
+  const getRowKey = React.useCallback((index: number) => flatRows[index]?.node.id ?? index, [flatRows])
   const virtualRows = useVirtualRows({
     count: virtualEnabled ? flatRows.length : 0,
     getScrollElement: () => containerRef.current,
     estimateRowHeight: virtualConfig?.estimateRowHeight ?? rowHeight,
     overscan: virtualConfig?.overscan ?? 8,
-    getItemKey: index => flatRows[index]?.node.id ?? index,
+    getItemKey: getRowKey,
   })
 
   // A caller driving `activeId` externally can point it at a row outside the currently rendered/
@@ -491,26 +504,20 @@ function Tree({
 
   const flatRowsRef = React.useRef(flatRows)
   flatRowsRef.current = flatRows
-  // dnd-kit's own `sortableKeyboardCoordinates` picks a direction by filtering every registered
-  // droppable's rect against the dragged row's current rect, then guesses among survivors with
-  // closestCorners — at a 22px row height that guess and the DndContext's own closestCenter
-  // collision pass (which actually decides `over`) can disagree, intermittently landing back on
-  // the drag source itself. Tree already has an authoritative visible-row order (flatRows), so
-  // just jump straight to the previous/next row's own measured rect instead of guessing from pixels.
+  // 从当前命中的行继续移动，拖动中的活动节点始终是起点。
   const treeCoordinateGetter = React.useCallback<KeyboardCoordinateGetter>((event, { active, context }) => {
     if (event.code !== "ArrowUp" && event.code !== "ArrowDown") return undefined
     const rows = flatRowsRef.current
-    const activeIndex = rows.findIndex(row => row.node.id === active)
+    const activeIndex = rows.findIndex(row => row.node.id === (context.over?.id ?? active))
     if (activeIndex < 0) return undefined
     const targetRow = rows[event.code === "ArrowUp" ? activeIndex - 1 : activeIndex + 1]
     if (!targetRow) return undefined
-    // context.droppableRects is dnd-kit's own measurement cache, refreshed on drag start — a key
-    // press landing before that pass finishes (easy to hit with no natural pause between pickup
-    // and the first move) would find it empty. Reading the DOM node directly has no such lag.
+    // 拾起后的首次测量可能尚未完成，此时直接读取行节点。
     const rect = context.droppableRects.get(targetRow.node.id) ?? rowNodesRef.current.get(targetRow.node.id)?.getBoundingClientRect()
     if (!rect) return undefined
     event.preventDefault()
-    return { x: rect.left, y: rect.top }
+    const height = context.collisionRect?.height ?? rect.height
+    return { x: rect.left, y: rect.top + (rect.height - height) / 2 }
   }, [])
 
   const dndEnabled = !!dnd
@@ -520,8 +527,6 @@ function Tree({
     if (dnd?.moveInto) positions.push("inside")
     return positions.length ? positions : ["inside"]
   }, [dnd?.reorder, dnd?.moveInto])
-  const insertionMapRef = React.useRef(new Map<string, Insertion | null>())
-
   function isDropForbidden(dragId: string, targetId: string) {
     if (dragId === targetId) return true
     let cursor = rowsById.get(targetId)
@@ -533,12 +538,14 @@ function Tree({
   }
 
   function handleDragEnd(event: DragEndEvent) {
+    const dragNode = dragging.current
+    dragging.current = null
     const overId = event.over?.id
-    const dragNode = (event.active.data.current as { node?: TreeNode } | undefined)?.node
     if (!dragNode || typeof overId !== "string") return
     const targetRow = rowsById.get(overId)
     if (!targetRow || isDropForbidden(dragNode.id, overId)) return
-    const position = insertionMapRef.current.get(overId) ?? "inside"
+    const position = getDropInsertion(event, dndPositions)
+    if (!position) return
     if (dnd?.canDrop && !dnd.canDrop(dragNode, targetRow.node, position)) return
     dnd?.onMove(dragNode, targetRow.node, position)
   }
@@ -550,17 +557,17 @@ function Tree({
     click: (id, event) => { const row = rowsById.get(id); if (row) handleRowClick(row, event) },
     toggleExpand: id => { const row = rowsById.get(id); if (row) toggleExpanded(row) },
     retry: id => { const row = rowsById.get(id); if (row) retryLoad(row.node) },
-    doubleClick: (id, event) => { const row = rowsById.get(id); if (row) handleRowDoubleClick(row, event) },
     contextMenu: id => { const row = rowsById.get(id); if (row) handleRowContextMenu(row) },
     startRenameById,
     commitRename: id => { const row = rowsById.get(id); if (row) commitRename(row) },
     cancelRename,
     autoExpand: id => { const row = rowsById.get(id); if (row?.hasChildren && !row.expanded) setExpanded(id, true) },
-    canAcceptDrop: (dragNode, target) => {
-      if (isDropForbidden(dragNode.id, target.id)) return false
+    canAcceptDrop: (target, position) => {
+      const dragNode = dragging.current
+      if (!dragNode || isDropForbidden(dragNode.id, target.id)) return false
       const canDrop = dnd?.canDrop
       if (!canDrop) return true
-      return dndPositions.some(position => canDrop(dragNode, target, position))
+      return canDrop(dragNode, target, position)
     },
   }
   React.useImperativeHandle(commandRef, () => ({
@@ -571,13 +578,11 @@ function Tree({
     onClick: (id, event) => rowHandlersRef.current.click(id, event),
     onToggleExpand: id => rowHandlersRef.current.toggleExpand(id),
     onRetry: id => rowHandlersRef.current.retry(id),
-    onDoubleClick: (id, event) => rowHandlersRef.current.doubleClick(id, event),
     onContextMenu: id => rowHandlersRef.current.contextMenu(id),
     onRenameCommit: id => rowHandlersRef.current.commitRename(id),
     onRenameCancel: () => rowHandlersRef.current.cancelRename(),
     onAutoExpand: id => rowHandlersRef.current.autoExpand(id),
-    canAcceptDrop: (dragNode, target) => rowHandlersRef.current.canAcceptDrop(dragNode, target),
-    onInsertionChange: (id, insertion) => { insertionMapRef.current.set(id, insertion) },
+    canAcceptDrop: (target, position) => rowHandlersRef.current.canAcceptDrop(target, position),
     registerNode: (id, node) => { if (node) rowNodesRef.current.set(id, node); else rowNodesRef.current.delete(id) },
   }), [])
 
@@ -617,13 +622,15 @@ function Tree({
       id={treeId}
       role="tree"
       dir={dir}
+      data-motion={keyboardMotion ? "instant" : undefined}
       aria-label={label}
       aria-multiselectable={selectionMode === "multiple" || undefined}
       tabIndex={flatRows.length ? 0 : -1}
       aria-activedescendant={resolvedActiveId ? `${treeId}-${resolvedActiveId}` : undefined}
       onKeyDown={handleKeyDown}
+      onPointerDownCapture={() => setKeyboardMotion(false)}
       onFocus={event => { if (renamingId && event.target === event.currentTarget) refocusRenameInput() }}
-      className={cn("group/tree relative overflow-auto text-xs outline-none", className)}
+      className={cn("group/tree relative overflow-auto text-xs outline-none", keyboardMotion && "[--motion-quick-in:0ms]", className)}
       style={virtualEnabled ? { maxHeight: 320 } : undefined}
     >
       {virtualEnabled ? (
@@ -633,7 +640,7 @@ function Tree({
             return row ? renderRowItem(row, item) : null
           })}
         </div>
-      ) : flatRows.map(row => renderRowItem(row))}
+      ) : <TreeBranchRows nodes={nodes} rowsById={rowsById} expanded={expandedSet} loaded={loadedChildren} depth={0} parentId={null} renderRow={renderRowItem} />}
     </div>
   )
 
@@ -641,19 +648,61 @@ function Tree({
   // 挂载都会向 DndContext 派发注册；所以只有传了 dnd 才包 DragProvider 并渲染可拖拽行，
   // 否则就是不带任何 dnd-kit 开销的普通行。
   if (!dndEnabled) return treeNode
-  return <DragProvider onDragEnd={handleDragEnd} coordinateGetter={treeCoordinateGetter}>
+  return <DragProvider onDragStart={({ active }) => { dragging.current = rowsById.get(String(active.id))?.node ?? null }}
+    onDragCancel={() => { dragging.current = null }} onDragEnd={handleDragEnd} coordinateGetter={treeCoordinateGetter}
+    measuring={virtualEnabled ? virtualRowMeasuring : undefined}>
     {treeNode}
-    <DragPreview>{active => {
-      const node = (active.data.current as { node?: TreeNode } | undefined)?.node
+    <DragPreview>{() => {
+      const node = dragging.current
       return node ? <>{node.icon}<span>{node.label}</span></> : null
     }}</DragPreview>
   </DragProvider>
 }
 
+interface TreeBranchRowsProps {
+  /** 当前分支的直接子节点。 */
+  nodes: TreeNode[]
+  /** 当前可见行；收起期间保留的后代按节点数据补齐。 */
+  rowsById: Map<string, FlatRow>
+  /** 已展开节点的标识集合。 */
+  expanded: Set<string>
+  /** 懒加载返回的子节点。 */
+  loaded: Record<string, TreeNode[] | undefined>
+  /** 当前层级，从零开始。 */
+  depth: number
+  /** 当前分支的父节点标识。 */
+  parentId: string | null
+  /** 接收一条行记录，返回行界面。 */
+  renderRow: (row: FlatRow) => React.ReactNode
+}
+
+/** 返回当前分支的行；折叠内容只在展开和退出期间挂载，收起时立即退出交互与无障碍树。 */
+function TreeBranchRows({ nodes, rowsById, expanded, loaded, depth, parentId, renderRow }: TreeBranchRowsProps) {
+  return nodes.map((node, index) => {
+    const row = rowsById.get(node.id) ?? {
+      node, depth, parentId, posinset: index + 1, setsize: nodes.length,
+      hasChildren: hasChildrenOf(node, loaded), expanded: expanded.has(node.id),
+    }
+    if (!row.hasChildren) return renderRow(row)
+    return <CollapsiblePrimitive.Root key={node.id} open={row.expanded} data-slot="tree-branch">
+      {renderRow(row)}
+      {/* 空分支也保留网格盒，首次展开才能从零高度过渡。 */}
+      <div data-slot="tree-children" className={cn(
+        "gan-fold [--motion-standard-in:120ms] [--motion-standard-out:80ms]",
+        "motion-reduce:[--motion-standard-in:0ms] motion-reduce:[--motion-standard-out:0ms]",
+        "group-data-[motion=instant]/tree:[--motion-standard-in:0ms] group-data-[motion=instant]/tree:[--motion-standard-out:0ms]",
+      )} style={{ display: "grid" }}>
+        <CollapsiblePrimitive.Content aria-hidden={!row.expanded} inert={!row.expanded} className="min-h-0 overflow-hidden">
+          <TreeBranchRows nodes={childrenOf(node, loaded) ?? []} rowsById={rowsById} expanded={expanded} loaded={loaded} depth={depth + 1} parentId={node.id} renderRow={renderRow} />
+        </CollapsiblePrimitive.Content>
+      </div>
+    </CollapsiblePrimitive.Root>
+  })
+}
+
 /** 传给行的稳定回调集合（行 id 作参数），整个 Tree 生命周期内引用不变。 */
 interface RowActions {
   onClick: (id: string, event: React.MouseEvent) => void
-  onDoubleClick: (id: string, event: React.MouseEvent) => void
   onContextMenu: (id: string) => void
   onToggleExpand: (id: string) => void
   onRetry: (id: string) => void
@@ -661,14 +710,12 @@ interface RowActions {
   onRenameCancel: () => void
   onAutoExpand: (id: string) => void
   /** 拖拽项能否放到目标行上（含禁止落入自身/后代与 canDrop 判定）。 */
-  canAcceptDrop: (dragNode: TreeNode, target: TreeNode) => boolean
-  onInsertionChange: (id: string, insertion: Insertion | null) => void
+  canAcceptDrop: (target: TreeNode, position: Insertion) => boolean
   registerNode: (id: string, node: HTMLElement | null) => void
 }
 
 interface RowHandlers {
   click: (id: string, event: React.MouseEvent) => void
-  doubleClick: (id: string, event: React.MouseEvent) => void
   contextMenu: (id: string) => void
   toggleExpand: (id: string) => void
   retry: (id: string) => void
@@ -676,7 +723,7 @@ interface RowHandlers {
   commitRename: (id: string) => void
   cancelRename: () => void
   autoExpand: (id: string) => void
-  canAcceptDrop: (dragNode: TreeNode, target: TreeNode) => boolean
+  canAcceptDrop: (target: TreeNode, position: Insertion) => boolean
 }
 
 interface TreeRowProps {
@@ -727,7 +774,7 @@ function PlainTreeRow(props: TreeRowProps) {
 function DraggableTreeRow(props: TreeRowProps) {
   const { row, dndPositions, actions } = props
   const { node, hasChildren, expanded } = row
-  const { registerNode, onInsertionChange, onAutoExpand, canAcceptDrop } = actions
+  const { registerNode, onAutoExpand, canAcceptDrop } = actions
   const autoExpandTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const dragHandle = useDragHandle({ id: node.id, data: { node }, disabled: node.disabled })
@@ -735,13 +782,8 @@ function DraggableTreeRow(props: TreeRowProps) {
     id: node.id,
     data: { node },
     positions: dndPositions,
-    accepts: dragged => {
-      const dragNode = (dragged.data.current as { node?: TreeNode } | undefined)?.node
-      return !!dragNode && canAcceptDrop(dragNode, node)
-    },
+    accepts: (_, position) => canAcceptDrop(node, position),
   })
-
-  React.useEffect(() => { onInsertionChange(node.id, dropTarget.insertion) }, [dropTarget.insertion, onInsertionChange, node.id])
 
   React.useEffect(() => {
     if (dropTarget.isOver && !dropTarget.isInvalid && hasChildren && !expanded) {
@@ -772,7 +814,7 @@ function TreeRowView({
   renaming, renameValue, renameError, onRenameValueChange, actions, copy, renderRow, setNodeRef, dnd,
 }: TreeRowProps & { setNodeRef: (element: HTMLElement | null) => void; dnd?: RowDnd }) {
   const { node, depth, hasChildren, expanded, posinset, setsize } = row
-  const { onClick, onDoubleClick, onContextMenu, onToggleExpand, onRetry, onRenameCommit, onRenameCancel } = actions
+  const { onClick, onContextMenu, onToggleExpand, onRetry, onRenameCommit, onRenameCancel } = actions
   const renameInputRef = React.useRef<HTMLInputElement>(null)
 
   React.useEffect(() => { if (renaming) { renameInputRef.current?.focus(); renameInputRef.current?.select() } }, [renaming])
@@ -800,13 +842,14 @@ function TreeRowView({
     {...dnd?.dropProps}
     style={{ height: rowHeight, paddingInlineStart: inset, ...virtualStyle }}
     className={cn(
-      "group/tree-row relative flex cursor-default select-none items-center gap-(--space-xs) rounded-sm pe-(--space-md) text-foreground",
-      selected ? "bg-(--state-selected) text-(--state-selected-foreground)" : "hover:bg-(--state-hover)",
+      "group/tree-row relative flex cursor-default select-none items-center gap-(--space-xs) pe-(--space-md) text-foreground",
+      // 选中贯通整行、不加圆角，并在逻辑起始边留一条 2px 标记，与 Table 选中行同一套语言。
+      "before:pointer-events-none before:absolute before:inset-y-0 before:start-0 before:w-[2px] before:content-['']",
+      selected ? "bg-(--state-selected) text-(--state-selected-foreground) before:bg-(--state-selected-marker)" : "hover:bg-(--state-hover)",
       activeRing,
       node.disabled && "pointer-events-none opacity-(--state-disabled-opacity)",
     )}
     onClick={event => onClick(node.id, event)}
-    onDoubleClick={event => onDoubleClick(node.id, event)}
     onContextMenu={() => onContextMenu(node.id)}
   >
 
@@ -817,7 +860,7 @@ function TreeRowView({
     {dnd && <button
       type="button"
       aria-label={copy.dragHandle(textOf(node.label))}
-      className="flex size-3.5 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground/0 group-hover/tree-row:text-muted-foreground/60 active:cursor-grabbing"
+      className="flex size-3.5 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground/0 group-hover/tree-row:text-muted-foreground focus-visible:text-foreground active:cursor-grabbing"
       ref={dnd.setActivatorNodeRef}
       {...dnd.attributes}
       {...dnd.listeners}
@@ -834,12 +877,12 @@ function TreeRowView({
         onClick={event => { event.stopPropagation(); onToggleExpand(node.id) }}
         onDoubleClick={event => event.stopPropagation()}
         className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground"
-      ><ChevronRight aria-hidden="true" className={cn("size-3 transition-transform duration-(--motion-quick-in) ease-(--motion-ease)", expanded && "rotate-90", rtl && !expanded && "rotate-180")} /></button>
+      ><ChevronRight aria-hidden="true" className={cn("size-3 transition-transform duration-(--motion-quick-in) ease-(--motion-ease) motion-reduce:transition-none", expanded && "rotate-90", rtl && !expanded && "rotate-180")} /></button>
     ) : <span className="size-3.5 shrink-0" aria-hidden="true" />}
 
     {loadError !== undefined ? (
       <span className="flex min-w-0 flex-1 items-center gap-(--space-sm)">
-        {node.icon && <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-3.5">{node.icon}</span>}
+        {node.icon && <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground group-aria-selected/tree-row:text-(--state-selected-foreground) [&_svg]:size-3.5">{node.icon}</span>}
         <span className="min-w-0 flex-1 truncate">{node.label}</span>
         <span className="shrink-0 truncate text-destructive">{copy.loadError}</span>
         <button type="button" onClick={event => { event.stopPropagation(); onRetry(node.id) }} onDoubleClick={event => event.stopPropagation()} className="inline-flex shrink-0 items-center gap-1 text-destructive underline underline-offset-2"><RotateCcw aria-hidden="true" className="size-3" />{copy.retry}</button>
@@ -868,7 +911,7 @@ function TreeRowView({
         {renameError && <span role="alert" className="mt-0.5 text-caption text-destructive">{renameError}</span>}
       </span>
     ) : renderRow ? renderRow(context) : <>
-      {node.icon && <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-3.5">{node.icon}</span>}
+      {node.icon && <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground group-aria-selected/tree-row:text-(--state-selected-foreground) [&_svg]:size-3.5">{node.icon}</span>}
       <span className="min-w-0 flex-1 truncate">{node.label}</span>
     </>}
   </div>

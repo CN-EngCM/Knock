@@ -1,7 +1,10 @@
 import * as React from "react"
-import { Slot } from "radix-ui"
 import { cn } from "@/lib/utils"
-import type { Button } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
+import { ButtonGroup } from "@/components/ui/button-group"
+import { Input } from "@/components/ui/input"
+import { RangeInput } from "@/components/ui/slider"
+import { Progress } from "@/components/ui/progress"
 
 type ActionBarTheme = "charcoal" | "dark" | "light"
 type TimecodeFormat = "hh:mm:ss:ff" | "mm:ss:ff"
@@ -20,7 +23,7 @@ function formatTimecode(
     Math.floor(totalFrames / fps) % 60,
     totalFrames % fps,
   ]
-  const visible = format === "mm:ss:ff" ? parts.slice(1) : parts
+  const visible = format === "mm:ss:ff" ? [Math.floor(totalFrames / fps / 60), ...parts.slice(2)] : parts
 
   return visible.map((part) => String(part).padStart(2, "0")).join(":")
 }
@@ -47,6 +50,7 @@ function ActionBar({
       data-theme={theme ?? "auto"}
       className={cn(
         "gan-no-drag flex min-w-0 flex-wrap items-center justify-between gap-x-7 gap-y-3 px-(--space-2xl) py-3.5 select-none shadow-[0_1px_2px_rgb(0_0_0/32%)]",
+        theme && (theme === "light" ? "gan-surface-light" : "gan-surface-dark"),
         className,
       )}
       style={
@@ -58,12 +62,6 @@ function ActionBar({
               : theme == null
                 ? "var(--action-auto-foreground)"
                 : "var(--action-foreground)",
-          "--action-control-fill":
-            theme === "light"
-              ? "var(--action-light-control, rgb(255 255 255 / 15%))"
-              : theme == null
-                ? "var(--action-auto-control, rgb(255 255 255 / 5.5%))"
-                : "var(--action-control, rgb(255 255 255 / 5.5%))",
           ...style,
         } as React.CSSProperties
       }
@@ -72,57 +70,30 @@ function ActionBar({
   )
 }
 function ActionBarGroup({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      data-slot="action-bar-group"
-      role="group"
-      className={cn(
-        "inline-flex max-w-full shrink-0 items-center overflow-hidden rounded-[10px] bg-[var(--action-control-fill,var(--action-control,rgb(255_255_255/5.5%)))] [&>[data-slot=action-bar-button]]:rounded-none [&>[data-slot=action-bar-button]:not([data-active])]:bg-transparent",
-        className,
-      )}
-      {...props}
-    />
-  )
+  return <ButtonGroup data-action-bar-group="" className={cn("gan-no-drag shrink-0 rounded-lg", className)} {...props} />
 }
+
 function ActionBarButton({
+  size = "icon",
+  plain,
+  variant = plain ? "ghost" : "default",
   active,
   activeTint,
-  plain = false,
-  asChild = false,
-  // Legacy Button variant is accepted; the transport theme owns the surface.
-  variant: _variant,
-  size = "icon",
-  className,
   style,
   ...props
-}: React.ComponentProps<typeof Button> & { activeTint?: string; plain?: boolean }) {
-  const Comp = asChild ? Slot.Root : "button"
+}: React.ComponentProps<typeof Button>) {
   return (
-    <Comp
-      type="button"
-      data-slot="action-bar-button"
-      data-active={active || undefined}
-      data-plain={plain || undefined}
-      aria-pressed={active == null ? undefined : active}
-      className={cn(
-        "inline-flex h-(--size-subbar) min-w-9 shrink-0 cursor-default items-center justify-center gap-(--space-sm) rounded-[10px] border-0 bg-[var(--action-button-fill)] text-xs font-medium outline-none focus-visible:-outline-offset-2 select-none disabled:pointer-events-none disabled:opacity-40 enabled:hover:brightness-110 enabled:active:bg-[var(--action-pressed,rgb(0_0_0/35%))] data-active:text-white data-active:shadow-[inset_0_1px_1px_rgb(0_0_0/18%),inset_0_-1px_1px_rgb(255_255_255/3.5%)] [&_svg]:pointer-events-none [&_svg]:size-[17px] [&_svg]:shrink-0",
-        size?.startsWith("icon") ? "w-9 p-0" : "px-(--space-xl)",
-        className,
-      )}
-      style={
-        {
-          "--action-button-fill": active
-            ? (activeTint ?? "var(--action-active, rgb(0 0 0 / 52%))")
-            : plain
-              ? "transparent"
-              : "var(--action-control-fill, var(--action-control, rgb(255 255 255 / 5.5%)))",
-          ...style,
-        } as React.CSSProperties
-      }
+    <Button
+      data-action-bar-button=""
+      size={size}
+      variant={variant}
+      active={active}
+      style={active && activeTint ? { background: activeTint, color: "white", ...style } : style}
       {...props}
     />
   )
 }
+
 function ActionBarSeparator({ className, ...props }: React.HTMLAttributes<HTMLSpanElement>) {
   return (
     <span
@@ -147,7 +118,7 @@ function ActionBarWell({
       data-slot="action-bar-well"
       data-max-width={maxWidth}
       className={cn(
-        "min-w-0 max-w-full rounded-[10px] bg-[image:var(--action-well-surface)] px-2.5 py-2 text-center text-white shadow-[inset_0_1px_2px_rgb(0_0_0/27%),inset_0_0_0_0.5px_rgb(0_0_0/40%),0_0.5px_0_rgb(255_255_255/9%)]",
+        "min-w-0 max-w-full rounded-lg bg-well px-2.5 py-2 text-center text-foreground shadow-well",
         className,
       )}
       style={{ maxWidth: `min(${maxWidth}px, 100%)`, ...style }}
@@ -182,30 +153,26 @@ function TransportWell({
       className={cn("w-[210px] shrink-0", className)}
       {...props}
     >
-      <div className="text-micro leading-[13.5px] font-medium text-white/45">Timecode</div>
+      <div className="text-micro leading-[13.5px] font-medium text-muted-foreground">Timecode</div>
       <output
         aria-label="Timecode"
         aria-live="off"
-        className="block font-mono text-readout leading-[27.5px] tracking-normal text-[var(--action-timecode)]"
+        className="block font-mono text-readout leading-[27.5px] tracking-normal text-foreground"
       >
         {timecode}
       </output>
-      <div className="text-micro leading-[13.5px] font-medium text-white/40">
+      <div className="text-micro leading-[13.5px] font-medium text-muted-foreground tabular-nums">
         {detail ?? `${frameRate} fps`}
       </div>
       {onSeek && (
-        <input
+        <RangeInput
           aria-label="Seek position"
           aria-valuetext={timecode}
-          type="range"
-          min={0}
           max={limit}
           step={1}
           value={safeFrames}
-          onChange={(e) =>
-            onSeek(Math.max(0, Math.min(limit, Math.floor(Number(e.target.value)))))
-          }
-          className="mt-1 block h-2 w-full accent-primary"
+          onValueChange={onSeek}
+          className="mt-1 w-full"
         />
       )}
     </ActionBarWell>
@@ -240,16 +207,16 @@ function MusicWell({
       {...props}
     >
       <div>
-        <div className="text-micro text-white/45">POSITION</div>
+        <div className="text-micro text-muted-foreground">POSITION</div>
         <output aria-label="Musical position" aria-live="off" className="text-base tabular-nums">
           {String(bars).padStart(3, "0")} · {beats}
         </output>
       </div>
-      <span className="h-7 w-0 border-s border-white/10" />
+      <span className="h-7 w-0 border-s border-line" />
       <div>
-        <div className="text-micro text-white/45">TEMPO</div>
+        <div className="text-micro text-muted-foreground">TEMPO</div>
         {onTempoChange ? (
-          <input
+          <Input
             aria-label="Tempo"
             type="number"
             min={20}
@@ -264,15 +231,15 @@ function MusicWell({
               }
             }}
             onBlur={() => setTempoDraft(String(tempo))}
-            className="w-12 bg-transparent text-center text-base outline-none tabular-nums"
+            className="w-16 text-center tabular-nums"
           />
         ) : (
           <output className="text-base tabular-nums">{tempo}</output>
         )}
       </div>
       <div>
-        <div className="text-micro text-white/45">METER</div>
-        <output className="text-base">{meter}</output>
+        <div className="text-micro text-muted-foreground">METER</div>
+        <output className="text-base tabular-nums">{meter}</output>
       </div>
     </ActionBarWell>
   )
@@ -296,82 +263,28 @@ function TaskWell({
       <div className="flex items-center justify-between gap-3 text-small">
         <span className="truncate">{label}</span>
         {onCancel && (
-          <button
-            type="button"
+          <Button variant="ghost" size="icon-xs"
             aria-label="Cancel task"
             onClick={onCancel}
-            className="cursor-default text-white/50 hover:text-white"
           >
             ×
-          </button>
+          </Button>
         )}
       </div>
-      <progress
+      <Progress
         aria-label={typeof label === "string" ? label : "Task progress"}
         value={clamped}
         max={1}
-        className="my-1 block h-1 w-full accent-primary"
+        className="my-1 w-full"
       />
-      <div className="text-micro text-white/40">{detail ?? `${Math.round(clamped * 100)}%`}</div>
+      <div className="text-micro text-muted-foreground tabular-nums">{detail ?? `${Math.round(clamped * 100)}%`}</div>
     </ActionBarWell>
   )
 }
-function ActionBarSlider({
-  value,
-  onValueChange,
-  resetValue,
-  min = 0,
-  max = 1,
-  step = 0.01,
-  format,
-  tint = "var(--action-slider-fill)",
-  className,
-  style,
-  ...props
-}: Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "type"> & {
-  value: number
-  onValueChange: (value: number) => void
-  min?: number
-  max?: number
-  step?: number
-  resetValue?: number
-  tint?: string
-  format?: (value: number) => string
-}) {
-  const range = max > min ? max - min : 1
-  const clamped = Math.max(min, Math.min(max, value))
-  const ratio = (clamped - min) / range
-  const reset =
-    resetValue == null ? undefined : Math.max(min, Math.min(max, resetValue))
-  const valueText = format ? format(clamped) : props["aria-valuetext"]
-  const clamp = (next: number) => Math.max(min, Math.min(max, next))
-  return (
-    <input
-      {...props}
-      data-slot="action-bar-slider"
-      aria-label={props["aria-label"] ?? "Value"}
-      aria-valuetext={valueText}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={clamped}
-      onChange={(e) => onValueChange(clamp(Number(e.target.value)))}
-      onDoubleClick={(e) => {
-        props.onDoubleClick?.(e)
-        if (reset != null) onValueChange(reset)
-      }}
-      className={cn(
-        "h-(--size-control-sm) w-[120px] cursor-default appearance-none rounded-full border-0 px-(--space-md) shadow-[inset_0_1px_2px_rgb(0_0_0/47%),0_0.5px_0_rgb(255_255_255/9%)] [:root:not(.dark)_[data-theme=auto]_&]:shadow-[inset_0_1px_2px_rgb(0_0_0/15%),0_0.5px_0_rgb(255_255_255/9%)] [&::-moz-range-track]:h-1 [&::-moz-range-thumb]:size-5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-[var(--bar-slider-thumb)] [&::-moz-range-thumb]:shadow-[0_1px_3px_rgb(0_0_0/40%)] [:root:not(.dark)_[data-theme=auto]_&::-moz-range-thumb]:shadow-[0_1px_3px_rgb(0_0_0/13%)] [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-thumb]:-mt-2 [&::-webkit-slider-thumb]:size-5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--bar-slider-thumb)] [&::-webkit-slider-thumb]:shadow-[0_1px_3px_rgb(0_0_0/40%)] [:root:not(.dark)_[data-theme=auto]_&::-webkit-slider-thumb]:shadow-[0_1px_3px_rgb(0_0_0/13%)]",
-        className,
-      )}
-      style={{
-        background: `linear-gradient(to right, ${tint} ${ratio * 100}%, var(--action-slider-track) ${ratio * 100}%) center / calc(100% - 16px) 4px no-repeat, var(--action-slider-well)`,
-        ...style,
-      }}
-    />
-  )
+function ActionBarSlider({ className, ...props }: React.ComponentProps<typeof RangeInput>) {
+  return <RangeInput data-slot="action-bar-slider" className={cn("w-[120px]", className)} {...props} />
 }
+
 export {
   ActionBar,
   ActionBarButton,

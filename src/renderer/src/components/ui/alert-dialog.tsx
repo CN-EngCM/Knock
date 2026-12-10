@@ -36,7 +36,7 @@ function AlertDialogOverlay({
     <AlertDialogPrimitive.Overlay
       data-slot="alert-dialog-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-black/50 data-open:duration-(--motion-standard-in) data-closed:duration-(--motion-standard-out) motion-reduce:animate-none motion-reduce:transition-none data-open:ease-(--motion-ease) data-closed:ease-(--motion-ease-exit)  data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 z-50 bg-black/20 dark:bg-black/40 data-open:duration-(--motion-standard-in) data-closed:duration-(--motion-standard-out) motion-reduce:animate-none motion-reduce:transition-none data-open:ease-(--motion-ease) data-closed:ease-(--motion-ease-exit)  data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className
       )}
       {...props}
@@ -118,7 +118,7 @@ function AlertDialogMedia({
     <div
       data-slot="alert-dialog-media"
       className={cn(
-        "mb-2 inline-flex size-16 items-center justify-center rounded-md bg-muted sm:group-data-[size=default]/alert-dialog-content:row-span-2 *:[svg:not([class*='size-'])]:size-[22px]",
+        "mb-2 inline-flex size-16 items-center justify-center rounded-xl bg-muted sm:group-data-[size=default]/alert-dialog-content:row-span-2 *:[svg:not([class*='size-'])]:size-[22px]",
         className
       )}
       {...props}

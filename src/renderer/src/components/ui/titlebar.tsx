@@ -2,6 +2,8 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 import { Copy, Maximize2, Minimize2, Minus, Square, X } from "lucide-react"
 import { usePlatform, type Platform } from "@/lib/platform"
+import { Button } from "@/components/ui/button"
+import { inputSurface } from "@/components/ui/input"
 
 type WindowControlAction = "minimize" | "maximize" | "close"
 
@@ -30,18 +32,18 @@ type ControlsProps = {
 /** mac 红绿灯：中性灰圆点（与装饰圆点同一令牌），悬停整组或键盘聚焦时显示图标 */
 function MacWindowControls({ labels, maximized, onAction }: ControlsProps) {
   const dot =
-    "gan-no-drag relative inline-flex size-3 items-center justify-center rounded-full bg-window-control text-titlebar-foreground shadow-[inset_0_0_0_1px_rgb(0_0_0/25%)] [&_svg]:size-2 [&_svg]:opacity-0 group-hover/lights:[&_svg]:opacity-100 focus-visible:[&_svg]:opacity-100"
+    "size-3 rounded-full bg-window-control enabled:hover:not-data-active:bg-window-control text-titlebar-foreground shadow-[inset_0_0_0_1px_rgb(0_0_0/25%)] [&_svg]:size-2 [&_svg]:opacity-0 group-hover/lights:[&_svg]:opacity-100 focus-visible:[&_svg]:opacity-100"
   return (
     <div data-slot="titlebar-window-controls" data-platform="mac" className="group/lights flex shrink-0 items-center gap-2">
-      <button type="button" aria-label={labels.close} data-action="close" className={dot} style={insetOutline} onClick={() => onAction("close")}>
+      <Button variant="ghost" size="icon-xs" aria-label={labels.close} title={labels.close} data-action="close" className={dot} style={insetOutline} onClick={() => onAction("close")}>
         <X strokeWidth={3} aria-hidden />
-      </button>
-      <button type="button" aria-label={labels.minimize} data-action="minimize" className={dot} style={insetOutline} onClick={() => onAction("minimize")}>
+      </Button>
+      <Button variant="ghost" size="icon-xs" aria-label={labels.minimize} title={labels.minimize} data-action="minimize" className={dot} style={insetOutline} onClick={() => onAction("minimize")}>
         <Minus strokeWidth={3} aria-hidden />
-      </button>
-      <button type="button" aria-label={maximized ? labels.restore : labels.maximize} data-action="maximize" className={dot} style={insetOutline} onClick={() => onAction("maximize")}>
+      </Button>
+      <Button variant="ghost" size="icon-xs" aria-label={maximized ? labels.restore : labels.maximize} title={maximized ? labels.restore : labels.maximize} data-action="maximize" className={dot} style={insetOutline} onClick={() => onAction("maximize")}>
         {maximized ? <Minimize2 strokeWidth={3} aria-hidden /> : <Maximize2 strokeWidth={3} aria-hidden />}
-      </button>
+      </Button>
     </div>
   )
 }
@@ -57,10 +59,10 @@ function EndWindowControls({ platform, size, labels, maximized, onAction }: Cont
 }) {
   const windows = platform === "windows"
   const button = windows
-    ? "inline-flex h-full w-[46px] items-center justify-center text-titlebar-foreground hover:bg-(--state-hover-control) active:bg-(--state-pressed) [&_svg]:size-3.5"
+    ? "h-full w-[46px] rounded-none text-titlebar-foreground hover:bg-(--state-hover-control) active:bg-(--state-pressed) [&_svg]:size-3.5"
     : "inline-flex size-6 items-center justify-center rounded-full text-titlebar-foreground hover:bg-(--state-hover-control) active:bg-(--state-pressed) [&_svg]:size-3.5"
   const close = windows
-    ? "hover:bg-[var(--button-standard-destructive)] hover:text-white active:bg-[var(--button-standard-destructive)] active:text-white active:opacity-80"
+    ? "enabled:hover:not-data-active:bg-[var(--button-standard-destructive)] hover:text-white enabled:active:not-data-active:bg-[var(--button-standard-destructive)] active:text-white active:opacity-80"
     : ""
   return (
     <div
@@ -72,15 +74,15 @@ function EndWindowControls({ platform, size, labels, maximized, onAction }: Cont
         size === "large" ? "top-0 h-[34px]" : "inset-y-0",
       )}
     >
-      <button type="button" aria-label={labels.minimize} data-action="minimize" className={button} style={insetOutline} onClick={() => onAction("minimize")}>
+      <Button variant="ghost" size="icon-xs" aria-label={labels.minimize} title={labels.minimize} data-action="minimize" className={button} style={insetOutline} onClick={() => onAction("minimize")}>
         <Minus aria-hidden />
-      </button>
-      <button type="button" aria-label={maximized ? labels.restore : labels.maximize} data-action="maximize" className={button} style={insetOutline} onClick={() => onAction("maximize")}>
+      </Button>
+      <Button variant="ghost" size="icon-xs" aria-label={maximized ? labels.restore : labels.maximize} title={maximized ? labels.restore : labels.maximize} data-action="maximize" className={button} style={insetOutline} onClick={() => onAction("maximize")}>
         {maximized ? <Copy className="size-3" aria-hidden /> : <Square className="size-3" aria-hidden />}
-      </button>
-      <button type="button" aria-label={labels.close} data-action="close" className={cn(button, close)} style={insetOutline} onClick={() => onAction("close")}>
+      </Button>
+      <Button variant="ghost" size="icon-xs" aria-label={labels.close} title={labels.close} data-action="close" className={cn(button, close)} style={insetOutline} onClick={() => onAction("close")}>
         <X aria-hidden />
-      </button>
+      </Button>
     </div>
   )
 }
@@ -94,7 +96,8 @@ function TitlebarWell({
     <div
       data-slot="titlebar-well"
       className={cn(
-        "gan-no-drag flex h-10 min-w-0 select-none flex-col items-center justify-center overflow-hidden rounded-[7px] bg-[linear-gradient(var(--well-top),var(--well-bottom))] px-[18px] py-1 shadow-well has-[input:focus]:bg-none has-[input:focus]:bg-[var(--control-input-focus-background)]",
+        inputSurface,
+        "gan-no-drag flex h-10 min-w-0 flex-col items-center justify-center overflow-hidden px-[18px] py-1 has-[input:focus]:bg-[var(--control-input-focus-background)]",
         className,
       )}
       {...props}

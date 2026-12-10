@@ -16,7 +16,7 @@ function Kbd({ className, keys, platform, children, ...props }: React.ComponentP
   const contextPlatform = usePlatform()
   const resolved = platform ?? contextPlatform
   const shortcut = keys != null
-  return <kbd data-slot="kbd" aria-label={shortcut ? formatShortcutLabel(keys, resolved) : undefined} className={cn("inline-flex h-5 min-w-5 cursor-default items-center justify-center rounded-[3px] border border-black/20 bg-white px-[5px] font-mono text-small leading-none text-muted-foreground shadow-raised dark:bg-white/[0.04] select-none [&_svg]:size-3", className)} {...props}>{shortcut ? formatShortcut(keys, resolved) : children}</kbd>
+  return <kbd data-slot="kbd" dir={shortcut ? "ltr" : undefined} aria-label={shortcut ? formatShortcutLabel(keys, resolved) : undefined} className={cn("inline-flex h-5 min-w-5 cursor-default items-center justify-center rounded-md border border-line bg-muted px-[5px] font-mono text-small leading-none text-muted-foreground shadow-raised select-none [&_svg]:size-3", className)} {...props}>{shortcut ? formatShortcut(keys, resolved) : children}</kbd>
 }
 function KbdGroup({ className, ...props }: React.ComponentProps<"span">) { return <span data-slot="kbd-group" className={cn("inline-flex items-center gap-1", className)} {...props} /> }
 
@@ -29,8 +29,8 @@ function Shortcut({ keys, platform, ...props }: Omit<React.ComponentProps<typeof
 }) {
   const contextPlatform = usePlatform()
   const resolved = platform ?? contextPlatform
-  return <KbdGroup aria-label={formatShortcutLabel(keys, resolved)} {...props}>
-    {getShortcutParts(keys, resolved).map((part, index) => <Kbd key={`${index}-${part.text}`}>{part.text}</Kbd>)}
+  return <KbdGroup role="group" dir="ltr" aria-label={formatShortcutLabel(keys, resolved)} {...props}>
+    {getShortcutParts(keys, resolved).map((part, index) => <Kbd aria-hidden="true" key={`${index}-${part.text}`}>{part.text}</Kbd>)}
   </KbdGroup>
 }
 export { Kbd, KbdGroup, Shortcut }

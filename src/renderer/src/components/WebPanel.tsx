@@ -1,6 +1,6 @@
 import { createElement, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, RotateCw, X } from "lucide-react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import type { IDockviewPanelProps } from "@/components/ui/dock-layout";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
@@ -21,6 +21,7 @@ type WebParams = { url?: string };
 
 export default function WebPanel({ api, params }: IDockviewPanelProps) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const wvRef = useRef<Electron.WebviewTag | null>(null);
     const addressRef = useRef<HTMLInputElement>(null);
     // <webview> 的初始地址；null 表示还没输入过网址。此后的跳转直接改元素的 src，不再动这个状态
@@ -117,7 +118,7 @@ export default function WebPanel({ api, params }: IDockviewPanelProps) {
         event.preventDefault();
         const url = normalizeUrl(address);
         if (!url) {
-            toast.error(t("web.invalidUrl"));
+            toast({ title: t("web.invalidUrl"), variant: "error" });
             return;
         }
         editing.current = false;

@@ -4,6 +4,7 @@ import { Check, ChevronDown } from "lucide-react"
 import { Slot } from "radix-ui"
 import { cn } from "@/lib/utils"
 import { Button } from "./button"
+import { menuLabels } from "@/lib/menu-label"
 import { useShortcutText } from "@/lib/shortcut"
 import { useOverlayDensity } from "@/hooks/use-overlay-density"
 
@@ -24,8 +25,6 @@ interface MenuContextValue {
   direction: "ltr" | "rtl"
   triggerRef: React.RefObject<HTMLElement | null>
   contentRef: React.RefObject<HTMLDivElement | null>
-  registerItem: (node: HTMLButtonElement) => () => void
-  getItems: () => HTMLButtonElement[]
 }
 
 /** 读取触发元素实际继承的方向，portal 内容需要显式带上 dir。 */
@@ -94,15 +93,6 @@ function MenuTrigger({
   const [direction, setDirection] = React.useState<"ltr" | "rtl">("ltr")
   const triggerRef = React.useRef<HTMLElement | null>(null)
   const contentRef = React.useRef<HTMLDivElement | null>(null)
-  const itemsRef = React.useRef<Array<HTMLButtonElement>>([])
-
-  const registerItem = React.useCallback((node: HTMLButtonElement) => {
-    itemsRef.current.push(node)
-
-    return () => {
-      itemsRef.current = itemsRef.current.filter((item) => item !== node)
-    }
-  }, [])
 
   const closeMenu = React.useCallback((returnFocus = true) => {
     setOpen(false)
@@ -203,10 +193,8 @@ function MenuTrigger({
       direction,
       triggerRef,
       contentRef,
-      registerItem,
-      getItems: () => itemsRef.current,
     }),
-    [open, initialFocus, anchor, align, direction, closeMenu, registerItem],
+    [open, initialFocus, anchor, align, direction, closeMenu],
   )
 
   return (
@@ -227,11 +215,18 @@ function MenuTrigger({
   )
 }
 
-/** 菜单浮层：渲染到 body，根据锚点定位并避开视口边缘，接管键盘导航 */
-function MenuContent({ className, style, children, ...props }: React.ComponentProps<"div">) {
+/** 按当前显示顺序读取可用菜单项，保留菜单项向调用方转发的 ref。 */
+function enabledMenuItems(content: HTMLDivElement) {
+  return Array.from(content.querySelectorAll<HTMLButtonElement>('button:is([role="menuitem"], [role="menuitemcheckbox"]):enabled'))
+    .filter(item => item.closest('[role="menu"]') === content)
+}
+
+/** 菜单浮层按视口定位，并留在触发它的对话框焦点范围内。 */
+function MenuContent({ className, style, children, ref, onKeyDown, onContextMenu, ...props }: React.ComponentProps<"div">) {
   const ctx = useMenu()
-  // portal 到 body 后继承不到触发器所在子树的 data-density，挂载时按触发器补写。
   const densityRef = useOverlayDensity(ctx.contentRef, { originRef: ctx.triggerRef })
+  React.useImperativeHandle(ref, () => ctx.contentRef.current!, [ctx.contentRef])
+  const dialog = ctx.triggerRef.current?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"], dialog')
 
   const [placed, setPlaced] = React.useState<{
     x: number
@@ -242,6 +237,8 @@ function MenuContent({ className, style, children, ...props }: React.ComponentPr
     const el = ctx.contentRef.current
 
     if (!el) return
+    // 浏览器顶层使用视口坐标，避开对话框的缩放、平移和滚动裁剪。
+    if (dialog) el.showPopover()
 
     const { offsetWidth: width, offsetHeight: height } = el
 
@@ -264,18 +261,19 @@ function MenuContent({ className, style, children, ...props }: React.ComponentPr
       x,
       y,
     })
-  }, [ctx])
+  }, [ctx, dialog])
 
   React.useLayoutEffect(() => {
     // 定位提交且可见后聚焦；浮层禁止过渡 visibility，保留进入动画即可。
     if (!placed) return
     const content = ctx.contentRef.current
     if (!content || content.contains(document.activeElement)) return
-    const items = ctx.getItems().filter((item) => item.isConnected && !item.disabled)
+    const items = enabledMenuItems(content)
     const item =
       ctx.initialFocus === "first" ? items[0] : ctx.initialFocus === "last" ? items.at(-1) : null
     const target = item ?? content
     target.focus({ preventScroll: true })
+    if (item) item.scrollIntoView({ block: "nearest", inline: "nearest" })
   }, [ctx, placed])
 
   React.useEffect(() => {
@@ -314,18 +312,19 @@ function MenuContent({ className, style, children, ...props }: React.ComponentPr
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.key === "Tab") {
         e.preventDefault()
+        e.stopPropagation()
         ctx.closeMenu()
       }
     }
 
     const onResize = () => ctx.closeMenu(false)
     document.addEventListener("pointerdown", onPointerDown, true)
-    document.addEventListener("keydown", onKeyDown, true)
+    window.addEventListener("keydown", onKeyDown, true)
     window.addEventListener("resize", onResize)
 
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true)
-      document.removeEventListener("keydown", onKeyDown, true)
+      window.removeEventListener("keydown", onKeyDown, true)
       window.removeEventListener("resize", onResize)
     }
   }, [ctx])
@@ -335,15 +334,18 @@ function MenuContent({ className, style, children, ...props }: React.ComponentPr
   return createPortal(
     <div
       ref={densityRef}
+      popover={dialog ? "manual" : undefined}
       role="menu"
       dir={ctx.direction}
       tabIndex={-1}
       data-slot="menu-content"
       {...props}
-      onContextMenu={(e) => e.preventDefault()}
+      onContextMenu={(e) => { onContextMenu?.(e); e.preventDefault() }}
       onKeyDown={(e) => {
+        onKeyDown?.(e)
+        if (e.defaultPrevented) return
         // 键盘导航只在可聚焦的菜单项之间移动
-        const items = ctx.getItems().filter((item) => !item.disabled)
+        const items = enabledMenuItems(e.currentTarget)
 
         if (items.length === 0) return
 
@@ -370,7 +372,8 @@ function MenuContent({ className, style, children, ...props }: React.ComponentPr
         visibility: placed ? undefined : "hidden",
       }}
       className={cn(
-        "fixed z-50 min-w-[160px] cursor-default select-none rounded-[6px] border border-(--elevation-overlay-border) bg-panel p-1 text-popover-foreground shadow-overlay",
+        dialog && "inset-auto m-0",
+        "fixed z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] min-w-[min(160px,calc(100vw-16px))] overflow-x-hidden overflow-y-auto overscroll-contain cursor-default select-none rounded-xl border border-(--elevation-overlay-border) bg-popover p-1 text-popover-foreground shadow-overlay",
         "animate-in fade-in-0 transition-none duration-(--motion-quick-in) ease-(--motion-ease)",
         // 变换原点落在浮层与触发器相接的那条逻辑边上。
         (ctx.align === "start") === (ctx.direction === "ltr") ? "origin-top-left" : "origin-top-right",
@@ -379,13 +382,14 @@ function MenuContent({ className, style, children, ...props }: React.ComponentPr
     >
       {children}
     </div>,
-    document.body,
+    dialog ?? document.body,
   )
 }
 
 /** 普通菜单项：选中后菜单自动关闭 */
 function MenuItem({
   onSelect,
+  onClick,
   shortcut,
   className,
   disabled,
@@ -404,7 +408,6 @@ function MenuItem({
     <button
       type="button"
       role="menuitem"
-      ref={ctx.registerItem}
       disabled={disabled}
       aria-disabled={disabled || undefined}
       data-slot="menu-item"
@@ -417,7 +420,9 @@ function MenuItem({
           ctx.contentRef.current?.focus({ preventScroll: true })
         }
       }}
-      onClick={() => {
+      onClick={(event) => {
+        onClick?.(event)
+        if (event.defaultPrevented) return
         onSelect?.()
         ctx.closeMenu()
       }}
@@ -429,9 +434,9 @@ function MenuItem({
       )}
       {...props}
     >
-      {children}
+      {menuLabels(children)}
       {shortcutText && (
-        <span aria-hidden className="ms-auto ps-4 font-mono text-xs text-dim-foreground">
+        <span aria-hidden className="ms-auto shrink-0 whitespace-nowrap ps-4 font-mono text-xs text-dim-foreground">
           {shortcutText}
         </span>
       )}
@@ -443,6 +448,7 @@ function MenuItem({
 function MenuCheckboxItem({
   checked = false,
   onCheckedChange,
+  onClick,
   closeOnSelect = false,
   className,
   disabled,
@@ -462,7 +468,6 @@ function MenuCheckboxItem({
       type="button"
       role="menuitemcheckbox"
       aria-checked={checked}
-      ref={ctx.registerItem}
       disabled={disabled}
       aria-disabled={disabled || undefined}
       data-slot="menu-checkbox-item"
@@ -475,7 +480,9 @@ function MenuCheckboxItem({
           ctx.contentRef.current?.focus({ preventScroll: true })
         }
       }}
-      onClick={() => {
+      onClick={(event) => {
+        onClick?.(event)
+        if (event.defaultPrevented) return
         onCheckedChange?.(!checked)
 
         if (closeOnSelect) ctx.closeMenu()
@@ -491,7 +498,7 @@ function MenuCheckboxItem({
       <span aria-hidden className="flex size-[14px] shrink-0 items-center justify-center">
         {checked && <Check />}
       </span>
-      {children}
+      {menuLabels(children)}
     </button>
   )
 }
@@ -565,7 +572,7 @@ function Menu({
           ) : (
             (label ?? selected)
           )}
-          <ChevronDown className="size-3 text-current opacity-65" />
+          <ChevronDown className="gan-popup-arrow size-3 text-current opacity-65" />
         </Button>
       )}
       <MenuContent>

@@ -4,12 +4,13 @@ import { cn } from "@/lib/utils"
 /** Tone of the optional 6px status dot. The adjacent text still owns the meaning. */
 type StatusBarTone = "online" | "busy" | "away" | "offline" | "error"
 
+// 状态灯取语义状态色；颜色由 text-* 给到 bg-current，以同色半透明外圈勾出边界。
 const toneDotClass: Record<StatusBarTone, string> = {
-  online: "bg-[var(--meter-green)]",
-  busy: "bg-[var(--chart-1)]",
-  away: "bg-[var(--chart-3)]",
-  offline: "bg-[var(--dim-foreground)]",
-  error: "bg-[var(--destructive)]",
+  online: "text-success",
+  busy: "text-info",
+  away: "text-warning",
+  offline: "text-dim-foreground",
+  error: "text-destructive",
 }
 
 type StatusBarItemProps = React.ComponentProps<"div"> & {
@@ -20,9 +21,8 @@ type StatusBarItemProps = React.ComponentProps<"div"> & {
 }
 
 /**
- * Flat, quiet bottom rail (25px at regular density). Children are free status cells; a `ml-auto`
- * cell pushes the trailing group to the right. `left`/`right` stay available
- * for older compositions.
+ * 标准密度下状态栏高 25px。子项可用 `ms-auto` 将后续内容推到末端，
+ * 也可通过 `left` 和 `right` 分别放置两端的内容。
  */
 function StatusBar({
   left,
@@ -42,7 +42,7 @@ function StatusBar({
     >
       {left != null && <div className="flex min-w-0 items-center gap-(--space-wide)">{left}</div>}
       {children}
-      {right != null && <div className="ml-auto flex min-w-0 items-center gap-(--space-wide)">{right}</div>}
+      {right != null && <div className="ms-auto flex min-w-0 items-center gap-(--space-wide)">{right}</div>}
     </div>
   )
 }
@@ -60,7 +60,7 @@ function StatusBarItem({
       data-status={status}
       className={cn(
         "flex min-w-0 items-center gap-(--space-sm) truncate whitespace-nowrap tabular-nums",
-        emphasis && "text-[var(--statusbar-emphasis)]",
+        emphasis && "font-semibold text-[var(--statusbar-emphasis)]",
         className,
       )}
       {...props}
@@ -69,10 +69,15 @@ function StatusBarItem({
         <span
           data-slot="statusbar-status"
           aria-hidden="true"
-          className={cn("size-[6px] shrink-0 rounded-full", toneDotClass[status])}
+          className={cn(
+            "size-[6px] shrink-0 rounded-full bg-current ring-2 ring-current/15",
+            toneDotClass[status],
+          )}
         />
       )}
-      {children}
+      {typeof children === "string" ? (
+        <span className="min-w-0 truncate" title={props.title ?? children}>{children}</span>
+      ) : children}
     </div>
   )
 }

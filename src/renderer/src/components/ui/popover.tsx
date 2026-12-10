@@ -26,7 +26,7 @@ function PopoverContent({
   ref,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
-  const direction = dir === "ltr" || dir === "rtl" ? dir : DirectionPrimitive.useDirection()
+  const direction = DirectionPrimitive.useDirection()
 
   const overlayRef = useOverlayDensity(ref)
   return (
@@ -38,7 +38,7 @@ function PopoverContent({
         side={side}
         sideOffset={sideOffset}
         className={cn(
-          "z-50 flex w-64 origin-(--radix-popover-content-transform-origin) flex-col gap-2.5 rounded-md bg-card p-4 text-xs text-card-foreground shadow-overlay ring-1 ring-(--elevation-overlay-border) outline-hidden data-open:duration-(--motion-standard-in) data-closed:duration-(--motion-standard-out) motion-reduce:animate-none motion-reduce:transition-none data-open:ease-(--motion-ease) data-closed:ease-(--motion-ease-exit) data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "z-50 flex w-64 max-w-(--radix-popover-content-available-width) max-h-(--radix-popover-content-available-height) overflow-auto overscroll-contain wrap-anywhere origin-(--radix-popover-content-transform-origin) flex-col gap-2.5 rounded-xl bg-popover p-4 text-xs text-popover-foreground shadow-overlay ring-1 ring-(--elevation-overlay-border) outline-hidden data-open:duration-(--motion-standard-in) data-closed:duration-(--motion-standard-out) motion-reduce:animate-none motion-reduce:transition-none data-open:ease-(--motion-ease) data-closed:ease-(--motion-ease-exit) data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
         {...props}

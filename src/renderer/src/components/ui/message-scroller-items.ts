@@ -38,6 +38,8 @@ interface ItemsOptions<T> {
   getItemRole?: (item: T, index: number) => string | undefined
   estimateItemHeight: number
   turnAnchorRole: MessageScrollerAnchorRole
+  /** 是否有调用方订阅轮次或滚动状态。 */
+  observesTurns: boolean
   initialPosition: MessageScrollerInitialPosition
   bottomThreshold: number
 }
@@ -62,7 +64,7 @@ function waitForScrollEnd(viewport: HTMLDivElement, behavior: ScrollBehavior) {
 }
 
 function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
-  const { items, getItemKey, getItemMessageId, getItemRole, estimateItemHeight, turnAnchorRole, initialPosition, bottomThreshold } = options
+  const { items, getItemKey, getItemMessageId, getItemRole, estimateItemHeight, turnAnchorRole, observesTurns, initialPosition, bottomThreshold } = options
   const itemsMode = items !== undefined
   const itemsRef = React.useRef(items)
   itemsRef.current = items
@@ -70,28 +72,29 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
   getItemKeyRef.current = getItemKey
   const getItemMessageIdRef = React.useRef(getItemMessageId)
   getItemMessageIdRef.current = getItemMessageId
-  const getItemRoleRef = React.useRef(getItemRole)
-  getItemRoleRef.current = getItemRole
 
-  // Turn anchors and the message-id / key indexes are derived from data, not DOM queries. The
-  // callbacks go through refs (same contract as getItemKey for the virtualizer: a pure function of
-  // the item) so inline arrows don't re-run this O(n) pass on every scroll-driven render; it only
-  // re-derives when `items` or `turnAnchorRole` change.
-  const itemTurns = React.useMemo(() => {
+  // 只有键序改变才更新虚拟器的位置映射。只改一条消息的正文时可以沿用尺寸缓存。
+  const previousKeys = React.useRef<{ items: typeof items; getKey: typeof getItemKey; keys: string[] | undefined } | null>(null)
+  const keys = React.useMemo(() => {
+    const getKey = getItemKey
+    if (!items || !getKey) return undefined
+    const previous = previousKeys.current
+    const next = items.map((item, index) => previous?.getKey === getKey && previous.keys && index < previous.keys.length && previous.items?.[index] === item
+      ? previous.keys[index]
+      : getKey(item, index))
+    const oldKeys = previous?.keys
+    return oldKeys?.length === next.length && next.every((key, index) => key === oldKeys[index]) ? oldKeys : next
+  }, [items, getItemKey])
+  React.useLayoutEffect(() => { previousKeys.current = { items, getKey: getItemKey, keys } }, [items, getItemKey, keys])
+  const keyAt = React.useCallback((index: number) => keys?.[index] ?? index, [keys])
+
+  // 普通跟随滚动只依赖虚拟器的行键。轮次订阅和跳转命令首次需要索引时才建立。
+  function buildTurns(list: readonly T[] | undefined, getMessageId: typeof getItemMessageId, getRole: typeof getItemRole) {
     const anchors: { turn: MessageScrollerTurn; index: number }[] = []
     const anchorByIndex = new Map<number, MessageScrollerTurn>()
     const messageIndex = new Map<string, number>()
-    const keyIndex = new Map<string | number, number>()
-    if (!itemsMode) return { anchors, anchorByIndex, messageIndex, keyIndex }
-    const getKey = getItemKeyRef.current
-    const getMessageId = getItemMessageIdRef.current
-    const getRole = getItemRoleRef.current
     let anchorIndex = 0
-    ;(items ?? []).forEach((item, index) => {
-      if (getKey) {
-        const key = getKey(item, index)
-        if (!keyIndex.has(key)) keyIndex.set(key, index)
-      }
+    list?.forEach((item, index) => {
       const messageId = getMessageId?.(item, index)
       if (messageId !== undefined) messageIndex.set(messageId, index)
       const role = getRole?.(item, index) ?? null
@@ -103,10 +106,36 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
         anchorIndex += 1
       }
     })
-    return { anchors, anchorByIndex, messageIndex, keyIndex }
-  }, [itemsMode, items, turnAnchorRole])
-  const itemTurnsRef = React.useRef(itemTurns)
-  itemTurnsRef.current = itemTurns
+    return { anchors, anchorByIndex, messageIndex }
+  }
+  const previousTurns = React.useRef<{
+    list: readonly T[]; role: MessageScrollerAnchorRole
+    getId: typeof getItemMessageId; getRole: typeof getItemRole
+    index: ReturnType<typeof buildTurns>
+  } | null>(null)
+  const readTurns = React.useMemo(() => {
+    let cache: ReturnType<typeof buildTurns> | undefined
+    const getId = getItemMessageId, getRole = getItemRole
+    return () => {
+      if (cache) return cache
+      const prev = previousTurns.current
+      // 调用方复用读取函数时，只校验同一位置上替换过的记录；任何轮次或标识变化都重建索引。
+      const unchanged = prev && items && prev.list.length === items.length && prev.role === turnAnchorRole
+        && prev.getId === getId && prev.getRole === getRole
+        && items.every((item, index) => {
+          const old = prev.list[index]
+          return Object.is(old, item) || (getId?.(old, index) === getId?.(item, index) && getRole?.(old, index) === getRole?.(item, index))
+        })
+      cache = unchanged ? prev.index : buildTurns(items, getId, getRole)
+      previousTurns.current = items && observesTurns ? { list: items, role: turnAnchorRole, getId, getRole, index: cache } : null
+      return cache
+    }
+  }, [items, turnAnchorRole, observesTurns, getItemMessageId, getItemRole])
+  React.useLayoutEffect(() => {
+    if (!observesTurns || !items?.length) previousTurns.current = null
+  }, [items, observesTurns])
+  const readTurnsRef = React.useRef(readTurns)
+  readTurnsRef.current = readTurns
 
   const getScrollElement = React.useCallback(() => host.viewportRef.current, [host.viewportRef])
   const virtualRows = useVirtualRows({
@@ -114,10 +143,7 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
     getScrollElement,
     estimateRowHeight: estimateItemHeight,
     dynamic: true,
-    getItemKey: index => {
-      const item = itemsRef.current?.[index]
-      return getItemKeyRef.current && item !== undefined ? getItemKeyRef.current(item, index) : index
-    },
+    getItemKey: keyAt,
   })
   const virtualRowsRef = React.useRef(virtualRows)
   virtualRowsRef.current = virtualRows
@@ -126,6 +152,7 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
   // viewport (and its pixel offset) so a prepend/append while not following can be compensated by
   // looking that key up again and restoring the same offset, instead of reading a DOM rect.
   const anchorKeyRef = React.useRef<string | number | null>(null)
+  const anchorIndexRef = React.useRef(-1)
   const anchorOffsetRef = React.useRef(0)
   const initialRef = React.useRef(false)
   // The items identity/length the anchor was last reconciled against: positions only need
@@ -144,6 +171,7 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
     const item = visible ? list[visible.index] : undefined
     if (!visible || item === undefined) { anchorKeyRef.current = null; return }
     anchorKeyRef.current = getKey(item, visible.index)
+    anchorIndexRef.current = visible.index
     anchorOffsetRef.current = visible.start - viewport.scrollTop
   }
 
@@ -155,8 +183,10 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
   function restoreAnchor(viewport: HTMLDivElement) {
     const key = anchorKeyRef.current
     if (key === null) return
-    const index = itemTurnsRef.current.keyIndex.get(key)
-    if (index === undefined) return
+    if (!keys || typeof key !== "string") return
+    const lastIndex = anchorIndexRef.current
+    const index = keys[lastIndex] === key ? lastIndex : keys.indexOf(key)
+    if (index < 0) return
     // Use the layout-wide offset, not the currently-rendered/overscanned rows: a prepend typically
     // shifts the anchor well outside the stale (pre-scroll) viewport.
     const offset = virtualRowsRef.current.getOffsetForIndex(index)
@@ -203,7 +233,7 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
     if (initialPosition === "end") viewport.scrollTop = virtualRowsRef.current.totalSize
     else if (initialPosition === "start") viewport.scrollTop = 0
     else {
-      const anchors = itemTurnsRef.current.anchors
+      const anchors = readTurnsRef.current().anchors
       const latest = anchors[anchors.length - 1]
       if (latest) {
         virtualRowsRef.current.scrollToIndex(latest.index, { align: "start" })
@@ -223,16 +253,18 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
     const direction = host.readDirection(scrollTop, commitDirection)
     const threshold = Math.max(0, host.bottomThresholdRef.current)
     const totalSize = virtualRowsRef.current.totalSize
-    const { anchorByIndex } = itemTurnsRef.current
+    const { anchors, anchorByIndex } = readTurnsRef.current()
     const list = itemsRef.current
     const getMessageId = getItemMessageIdRef.current
     let startingInView: MessageScrollerTurn | null = null
     let lastIntersecting: MessageScrollerTurn | null = null
     let anchoredTurn: MessageScrollerTurn | null = null
     let visibleMessageId: string | null = null
+    let topIndex = -1
     for (const entry of virtualRowsRef.current.items) {
       const top = entry.start - scrollTop
       const bottom = top + entry.size
+      if (top <= 2) topIndex = entry.index
       const turn = anchorByIndex.get(entry.index)
       if (turn) {
         if (!startingInView && top >= -2 && top < viewport.clientHeight) startingInView = turn
@@ -245,7 +277,16 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
       }
     }
     const visibleTurn = startingInView ?? lastIntersecting
-    if (!anchoredTurn) anchoredTurn = visibleTurn
+    if (!anchoredTurn) {
+      // 顶部所属的轮次可能早已滚出挂载范围。
+      let low = 0, high = anchors.length
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2)
+        if (anchors[mid].index <= topIndex) low = mid + 1
+        else high = mid
+      }
+      anchoredTurn = anchors[low - 1]?.turn ?? visibleTurn
+    }
     const atStart = scrollTop <= 1
     const atEnd = totalSize - scrollTop - viewport.clientHeight <= threshold
     return {
@@ -285,14 +326,14 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
 
   async function scrollToMessage(id: string | number, scrollOptions?: MessageScrollerScrollOptions) {
     if (!host.viewportRef.current) return host.finishCommand({ ok: false, reason: "not-mounted", target: String(id), align: scrollOptions?.align })
-    const index = itemTurnsRef.current.messageIndex.get(String(id))
+    const index = readTurnsRef.current().messageIndex.get(String(id))
     if (index === undefined) return host.finishCommand({ ok: false, reason: "not-found", target: String(id), align: scrollOptions?.align })
     return scrollToIndexCommand(index, scrollOptions, String(id))
   }
 
   async function scrollToTurn(target: string | number, scrollOptions?: MessageScrollerScrollOptions) {
     if (!host.viewportRef.current) return host.finishCommand({ ok: false, reason: "not-mounted", target: String(target), align: scrollOptions?.align })
-    const anchors = itemTurnsRef.current.anchors
+    const anchors = readTurnsRef.current().anchors
     if (anchors.length === 0) return host.finishCommand({ ok: false, reason: "no-anchor", target: String(target), align: scrollOptions?.align })
     const anchor = typeof target === "number"
       ? anchors[target]
@@ -303,7 +344,7 @@ function useMessageScrollerItems<T>(options: ItemsOptions<T>, host: ItemsHost) {
 
   async function scrollToLatestAnchor(scrollOptions?: MessageScrollerScrollOptions) {
     if (!host.viewportRef.current) return host.finishCommand({ ok: false, reason: "not-mounted", target: "latest-anchor" })
-    const anchors = itemTurnsRef.current.anchors
+    const anchors = readTurnsRef.current().anchors
     const anchor = anchors[anchors.length - 1]
     if (!anchor) return host.finishCommand({ ok: false, reason: "no-anchor", target: "latest-anchor" })
     return scrollToIndexCommand(anchor.index, { align: "start", ...scrollOptions }, anchor.turn.id, anchor.turn)

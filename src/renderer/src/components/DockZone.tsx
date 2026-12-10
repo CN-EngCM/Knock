@@ -10,7 +10,7 @@ import {
     type FunctionComponent,
 } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./dialogs/dialog";
 import { FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { DockLayout, GanDockviewTab } from "@/components/ui/dock-layout";
@@ -28,7 +28,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { itemIconUrl, useIconSets } from "@/lib/iconSets";
 import { cleanTermTitle, TERM_TITLE_MAX } from "@/lib/termTitle";
 import { useI18n } from "@/i18n/useI18n";
-import { ConfirmDialog } from "./dialogs/ConfirmDialog";
 import { FormRow } from "./dialogs/settings/shared";
 import { ToolWorkspaceContext } from "@/tools/toolInput";
 import { ToolHome } from "./ToolHome";
@@ -80,58 +79,20 @@ function panelIcon(panelId: string, iconName: string | undefined, light: boolean
 
 // 标签：图标 + 默认标签。默认标签（GanDockviewTab）是 GaN.UI 上游原样文件、没有图标位，
 // 所以在它外面套一层横排（.gan-tab-row，样式在 index.css），图标放在它左边。
-// 终端面板点 × 或中键关闭前先确认——面板一关就结束 shell 会话，正在跑的程序
-// 会跟着没。右键菜单的关闭走 dock 自己的 api，不经过这里，因此不确认（与批量关闭一致）。
-// 确认用的包装层只为在捕获阶段抢在默认标签的关闭手势之前，display:contents 让它不参与标签布局。
 function DockTab(props: IDockviewPanelHeaderProps) {
-    const { t } = useI18n();
-    const [confirming, setConfirming] = useState(false);
     const lightTheme = useContext(DockLightContext);
     const onFocusTab = useIsFocusTab(props.api);
     // 条目用了新图标库里的图标时，库载入完要重画标签
     useIconSets();
     const light = lightTheme && !onFocusTab;
-    const isTerm = props.api.id.startsWith("term:");
     const iconName = (props.params as { icon?: string } | undefined)?.icon;
 
-    const ask = (event: { preventDefault(): void; stopPropagation(): void }) => {
-        event.preventDefault();
-        event.stopPropagation();
-        setConfirming(true);
-    };
     return (
-        <>
-            <div className="gan-tab-row">
-                {/* draggable=false：标签本身可拖，图片自带的拖拽会抢手势 */}
-                <img src={panelIcon(props.api.id, iconName, light)} alt="" draggable={false} className="gan-tab-icon" />
-                {isTerm ? (
-                    <div
-                        className="contents"
-                        onClickCapture={(event) => {
-                            if (event.target instanceof Element && event.target.closest(".gan-tab-close")) ask(event);
-                        }}
-                        onPointerUpCapture={(event) => {
-                            // 中键关闭由默认标签在 pointerup 里处理，也在这里拦下
-                            if (event.button === 1) ask(event);
-                        }}
-                    >
-                        <GanDockviewTab {...props} />
-                    </div>
-                ) : (
-                    <GanDockviewTab {...props} />
-                )}
-            </div>
-            {isTerm && (
-                <ConfirmDialog
-                    open={confirming}
-                    title={t("term.closeConfirm")}
-                    description={t("term.closeConfirmHint")}
-                    confirmLabel={t("common.close")}
-                    onClose={() => setConfirming(false)}
-                    onConfirm={async () => props.api.close()}
-                />
-            )}
-        </>
+        <div className="gan-tab-row">
+            {/* draggable=false：标签本身可拖，图片自带的拖拽会抢手势 */}
+            <img src={panelIcon(props.api.id, iconName, light)} alt="" draggable={false} className="gan-tab-icon" />
+            <GanDockviewTab {...props} />
+        </div>
     );
 }
 

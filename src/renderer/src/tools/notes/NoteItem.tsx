@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Copy, Pencil, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { api, type Note } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/useI18n";
@@ -43,6 +43,7 @@ type Props = {
 
 export function NoteItem({ note, onDelete, onChanged }: Props) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const [editing, setEditing] = useState(false);
     const [expanded, setExpanded] = useState(false);
     const [overflow, setOverflow] = useState(false);
@@ -65,24 +66,24 @@ export function NoteItem({ note, onDelete, onChanged }: Props) {
     async function copyText() {
         try {
             await navigator.clipboard.writeText(note.text);
-            toast.success(t("notes.copied"));
+            toast({ title: t("notes.copied"), variant: "success" });
         } catch {
-            toast.error(t("notes.copyFailed"));
+            toast({ title: t("notes.copyFailed"), variant: "error" });
         }
     }
 
     async function copyImage(imageId: number) {
         try {
             await copyImageToClipboard(imageId);
-            toast.success(t("notes.imageCopied"));
+            toast({ title: t("notes.imageCopied"), variant: "success" });
         } catch {
-            toast.error(t("notes.copyFailed"));
+            toast({ title: t("notes.copyFailed"), variant: "error" });
         }
     }
 
     async function openImage(imageId: number) {
         const r = await api.noteOpenImage(imageId);
-        if (!r.ok) toast.error(t("notes.openImageFailed"));
+        if (!r.ok) toast({ title: t("notes.openImageFailed"), variant: "error" });
     }
 
     if (editing) {
@@ -208,6 +209,7 @@ export function NoteItem({ note, onDelete, onChanged }: Props) {
 /** 编辑态：只在点编辑时挂载，草稿（含图片预览地址）随它一起创建和回收 */
 function NoteEditor({ note, onClose, onSaved }: { note: Note; onClose: () => void; onSaved: () => void }) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const draft = useNoteDraft({ text: note.text, images: note.images });
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const [saving, setSaving] = useState(false);
@@ -223,7 +225,7 @@ function NoteEditor({ note, onClose, onSaved }: { note: Note; onClose: () => voi
     async function save() {
         if (saving || draft.isEmpty) return;
         if (draft.text.length > NOTE_TEXT_MAX_CHARS) {
-            toast.error(t("notes.err.text"));
+            toast({ title: t("notes.err.text"), variant: "error" });
             return;
         }
         setSaving(true);
@@ -235,13 +237,13 @@ function NoteEditor({ note, onClose, onSaved }: { note: Note; onClose: () => voi
                 newImages: await readImages(draft.added),
             });
             if (!r.ok) {
-                toast.error(t("toast.error"));
+                toast({ title: t("toast.error"), variant: "error" });
                 return;
             }
             onSaved();
         } catch {
             // 待存图片的源文件在保存前被删或挪走时读不出来；草稿留着，用户可以去掉那张再存
-            toast.error(t("notes.err.read"));
+            toast({ title: t("notes.err.read"), variant: "error" });
         } finally {
             setSaving(false);
         }

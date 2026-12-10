@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BarcodeFormat, BrowserMultiFormatReader } from "@zxing/library";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Marker } from "@/components/ui/marker";
@@ -12,6 +12,7 @@ type ScanResult = { text: string; format: string };
 
 export default function ScanTool() {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const pasteShortcut = useShortcutText("mod+v");
     const [results, setResults] = useState<ScanResult[]>([]);
     const [dragOver, setDragOver] = useState(false);
@@ -30,12 +31,12 @@ export default function ScanTool() {
                 const format = BarcodeFormat[num] ?? String(num);
                 setResults((prev) => [{ text: r.getText(), format }, ...prev].slice(0, 8));
             } catch {
-                toast.error(t("scan.fail"));
+                toast({ title: t("scan.fail"), variant: "error" });
             } finally {
                 URL.revokeObjectURL(url);
             }
         },
-        [t],
+        [t, toast],
     );
 
     // 粘贴截图：paste 事件的 clipboardData 里取第一张图
@@ -52,9 +53,9 @@ export default function ScanTool() {
     async function copyText(text: string) {
         try {
             await navigator.clipboard.writeText(text);
-            toast.success(t("json.copied"));
+            toast({ title: t("json.copied"), variant: "success" });
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         }
     }
 

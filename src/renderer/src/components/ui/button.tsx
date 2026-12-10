@@ -2,53 +2,13 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 import { Slot } from "radix-ui"
+import { wrapPressableContent } from "@/lib/pressable"
 
 const buttonBase =
-  "gan-no-drag relative inline-flex shrink-0 cursor-default select-none items-center justify-center overflow-hidden whitespace-nowrap rounded-md font-[inherit] font-normal outline-none disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0"
+  "gan-no-drag gan-pressable relative inline-flex shrink-0 cursor-default select-none items-center justify-center overflow-hidden whitespace-nowrap rounded-lg font-[inherit] font-normal outline-none disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0"
 const primaryFill =
-  "bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/18%),inset_0_0_0_0.5px_rgb(0_0_0/20%)] enabled:hover:brightness-110 enabled:active:shadow-[inset_0_1px_2px_rgb(0_0_0/30%)] enabled:data-pressed:shadow-[inset_0_1px_2px_rgb(0_0_0/30%)]"
-const desktopMedium = "h-(--size-control-md) px-(--space-xl) text-xs"
-
-// One primitive, two recipes: variant names have different defaults in the references.
-const desktopButtonVariants = cva(
-  buttonBase +
-    " group/button gap-(--space-sm) disabled:opacity-(--state-disabled-opacity) aria-disabled:opacity-(--state-disabled-opacity) [&_svg]:size-[14px]",
-  {
-    variants: {
-      variant: {
-        default: primaryFill,
-        primary: primaryFill,
-        secondary:
-          "bg-[var(--button-background,rgb(255_255_255/15%))] text-white shadow-[inset_0_0_0_0.5px_rgb(0_0_0/20%)] disabled:text-white/65 enabled:active:not-data-active:shadow-[inset_0_0_0_100px_var(--state-pressed-overlay),inset_0_0_0_0.5px_rgb(0_0_0/20%)] enabled:data-pressed:not-data-active:shadow-[inset_0_0_0_100px_var(--state-pressed-overlay),inset_0_0_0_0.5px_rgb(0_0_0/20%)]",
-        outline:
-          "border border-border bg-transparent text-foreground enabled:hover:not-data-active:bg-(--state-hover-control) enabled:active:not-data-active:bg-(--state-pressed) enabled:data-pressed:not-data-active:bg-(--state-pressed)",
-        ghost:
-          "bg-transparent text-foreground enabled:hover:not-data-active:bg-(--state-hover-control) enabled:active:not-data-active:bg-(--state-pressed) enabled:data-pressed:not-data-active:bg-(--state-pressed)",
-        destructive:
-          "bg-destructive text-white shadow-[inset_0_1px_0_rgb(255_255_255/15%),inset_0_0_0_0.5px_rgb(0_0_0/25%)] enabled:hover:brightness-110",
-        link: "bg-transparent text-primary underline-offset-3 hover:underline",
-      },
-      size: {
-        xs: "h-(--size-control-xs) gap-(--space-xs) rounded-[calc(var(--radius)-2px)] px-(--space-sm) text-xs [&_svg]:size-3",
-        sm: "h-(--size-control-sm) px-(--space-md) text-xs",
-        default: desktopMedium,
-        md: desktopMedium,
-        lg: "h-(--size-control-lg) px-(--space-button-lg) text-control",
-        "icon-xs": "size-(--size-control-xs) rounded-[calc(var(--radius)-2px)] [&_svg]:size-3",
-        "icon-sm": "size-(--size-control-sm)",
-        icon: "size-(--size-control-md)",
-        "icon-lg": "size-(--size-control-lg)",
-      },
-      active: {
-        true: "data-active:bg-[color-mix(in_srgb,var(--button-active-tint,var(--primary))_80%,#000)] data-active:text-white data-active:shadow-sunken enabled:data-active:active:brightness-[0.97] enabled:data-active:data-pressed:brightness-[0.97]",
-        false: "",
-      },
-    },
-    defaultVariants: { variant: "secondary", size: "sm", active: false },
-  },
-)
-
-const standardMedium = "h-(--size-control-md) gap-(--space-sm) px-(--space-2xl) has-[>svg]:px-(--space-xl)"
+  "bg-primary-fill text-primary-foreground font-medium shadow-[inset_0_1px_0_rgb(255_255_255/16%),0_1px_2px_rgb(0_0_0/12%)] hover:not-aria-disabled:brightness-105 enabled:active:shadow-[inset_0_1px_2px_rgb(0_0_0/30%)] enabled:data-pressed:shadow-[inset_0_1px_2px_rgb(0_0_0/30%)]"
+const standardMedium = "h-(--size-control-md) gap-(--space-sm) px-(--space-2xl) has-[>svg,>[data-slot=pressable-content]>svg]:px-(--space-xl)"
 const standardButtonVariants = cva(
   buttonBase +
     " border-0 text-xs leading-[18px] transition-none disabled:opacity-(--state-disabled-opacity) aria-disabled:opacity-(--state-disabled-opacity) [&_svg:not([class*='size-'])]:size-4 shadow-[inset_0_0_0_0.5px_rgb(0_0_0/20%)] enabled:active:shadow-[inset_0_0_0_100px_var(--state-pressed-overlay)] aria-invalid:shadow-[inset_0_0_0_1px_var(--button-invalid)]",
@@ -61,14 +21,14 @@ const standardButtonVariants = cva(
         secondary: "bg-[var(--button-standard-secondary)] text-white",
         ghost: "bg-transparent text-foreground shadow-none enabled:hover:not-data-active:bg-(--state-hover-control) enabled:active:not-data-active:bg-(--state-pressed) enabled:data-pressed:not-data-active:bg-(--state-pressed) enabled:active:shadow-none",
         destructive: "bg-[var(--button-standard-destructive)] text-white",
-        link: "bg-transparent text-[var(--button-standard-link)] shadow-none underline-offset-4 hover:underline",
+        link: "bg-transparent text-[var(--button-standard-link)] shadow-none underline-offset-4 hover:underline enabled:active:shadow-[inset_0_0_0_100px_rgb(255_255_255/8%)]",
       },
       size: {
-        xs: "h-(--size-control-xs) gap-(--space-xs) px-(--space-md) text-small leading-[16.5px] has-[>svg]:px-(--space-sm) [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-(--size-control-sm) gap-(--space-sm) px-(--space-xl) has-[>svg]:px-(--space-lg)",
+        xs: "h-(--size-control-xs) gap-(--space-xs) px-(--space-md) text-small leading-[16.5px] has-[>svg,>[data-slot=pressable-content]>svg]:px-(--space-sm) [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-(--size-control-sm) gap-(--space-sm) px-(--space-xl) has-[>svg,>[data-slot=pressable-content]>svg]:px-(--space-lg)",
         default: standardMedium,
         md: standardMedium,
-        lg: "h-(--size-control-lg) gap-(--space-sm) px-(--space-3xl) has-[>svg]:px-(--space-2xl)",
+        lg: "h-(--size-control-lg) gap-(--space-sm) px-(--space-3xl) has-[>svg,>[data-slot=pressable-content]>svg]:px-(--space-2xl)",
         "icon-xs": "size-(--size-control-xs) p-0 [&_svg:not([class*='size-'])]:size-3",
         "icon-sm": "size-(--size-control-sm) p-0",
         icon: "size-(--size-control-md) p-0",
@@ -83,21 +43,14 @@ const standardButtonVariants = cva(
   },
 )
 
-type ButtonAppearance = "desktop" | "standard"
-type ButtonVariantOptions = VariantProps<typeof desktopButtonVariants> & {
+type ButtonAppearance = "standard"
+type ButtonVariantOptions = VariantProps<typeof standardButtonVariants> & {
   appearance?: ButtonAppearance
   className?: string
 }
 
-function buttonVariants({
-  appearance = "desktop",
-  className,
-  ...options
-}: ButtonVariantOptions = {}) {
-  return cn(
-    appearance === "standard" ? standardButtonVariants(options) : desktopButtonVariants(options),
-    className,
-  )
+function buttonVariants({ className, ...options }: ButtonVariantOptions = {}) {
+  return cn(standardButtonVariants(options), className)
 }
 
 type ButtonProps = React.ComponentProps<"button"> &
@@ -107,7 +60,6 @@ type ButtonProps = React.ComponentProps<"button"> &
     backgroundTint?: string
     plain?: boolean
     fullWidth?: boolean
-    topHighlightOpacity?: number
     hoverEffect?: boolean
   }
 
@@ -117,15 +69,14 @@ function preventActivation(event: React.SyntheticEvent) {
 }
 
 function Button({
-  appearance = "desktop",
-  variant,
-  size,
+  appearance: _appearance,
+  variant: requestedVariant,
+  size: requestedSize,
   active,
   activeTint,
   backgroundTint,
   plain = false,
   fullWidth = false,
-  topHighlightOpacity = 0.35,
   hoverEffect = false,
   asChild = false,
   className,
@@ -151,11 +102,14 @@ function Button({
   const Comp = asChild ? Slot.Root : "button"
   const selected = active ?? (ariaPressed === true || ariaPressed === "true")
   const blocked = disabled || ariaDisabled === true || ariaDisabled === "true"
+  const variant = requestedVariant ?? "default"
+  const size = requestedSize ?? "default"
   // Keep the pressed paint through mouse-up so a controlled active toggle lands
   // on the same frame as the release instead of flashing back to the idle fill.
   const [pressed, setPressed] = React.useState(false)
-  const resolvedVariant = variant ?? (appearance === "standard" ? "default" : "secondary")
-  const resolvedSize = size ?? (appearance === "standard" ? "default" : "sm")
+  const fill = selected
+    ? activeTint && `color-mix(in srgb, ${activeTint} 80%, #000)`
+    : backgroundTint
   // Slot gives child props priority, so normalize disabled child semantics first.
   const content =
     asChild && blocked && React.isValidElement<React.HTMLAttributes<HTMLElement>>(children)
@@ -179,36 +133,19 @@ function Button({
       aria-pressed={active == null ? ariaPressed : active}
       tabIndex={asChild && blocked ? -1 : tabIndex}
       data-slot="button"
-      data-appearance={appearance}
-      data-variant={resolvedVariant}
-      data-size={resolvedSize}
+      data-appearance="standard"
+      data-variant={variant}
+      data-size={size}
       data-active={selected || undefined}
       data-pressed={pressed || undefined}
       className={cn(
-        buttonVariants({
-          appearance,
-          variant: resolvedVariant,
-          size: resolvedSize,
-          active: selected,
-        }),
+        buttonVariants({ variant, size, active: selected }),
         plain && "rounded-none",
         fullWidth && "w-full",
         hoverEffect && !blocked && "hover:brightness-[1.025]",
         className,
       )}
-      style={
-        {
-          "--button-active-tint": activeTint,
-          "--button-background": backgroundTint,
-          // 未选中时保留自定义填充，选中背景交由组件状态控制。
-          ...(backgroundTint && !selected ? { background: backgroundTint } : null),
-          "--button-fill-opacity": selected || backgroundTint ? 1 : 0.15,
-          "--button-highlight-opacity": selected ? 0 : topHighlightOpacity,
-          "--button-highlight-start": selected || backgroundTint ? "0.5px" : "1px",
-          "--button-highlight-end": selected || backgroundTint ? "2px" : "3px",
-          ...style,
-        } as React.CSSProperties
-      }
+      style={fill ? { background: fill, ...style } : style}
       onClickCapture={(event) => {
         if (blocked) {
           preventActivation(event)
@@ -257,7 +194,7 @@ function Button({
         }
       }}
     >
-      {content}
+      {wrapPressableContent(content, asChild)}
     </Comp>
   )
 }

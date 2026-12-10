@@ -1,6 +1,6 @@
 /**
  * 密度档：控件、行、栏的高度与间距。取值与令牌见 `src/index.css` 的 `--size-*` / `--space-*`，
- * 行为约定见 docs/design.md“密度档”。字号、图标、圆角、边框宽度与指示件尺寸不随密度变化。
+ * 字号、图标、圆角、边框宽度与指示件尺寸不随密度变化。
  *
  * 密度写在元素的 `data-density` 属性上，令牌随继承就近生效：根元素设一次即全局，
  * 任意子树再写一次就是局部覆盖（嵌套时取最近的那个）。`regular` 是原尺寸，也是默认值。
@@ -95,7 +95,7 @@ export function readSizeToken(element: Element | null | undefined, name: string,
 }
 
 /*
- * 浮层继承起源处的密度。菜单、Select、Popover、Dialog 等会 portal 到 `body`，
+ * 浮层继承起源处的密度。菜单、Combobox、Popover、Dialog 等会 portal 到 `body`，
  * 写在触发器所在子树上的局部 `data-density` 因此进不去浮层；这里在浮层内容挂载时找到“起源元素”，
  * 取它最近的 `data-density`，仅当它与浮层所在处不同时才写到内容根上（局部无覆盖时不写任何属性）。
  * 不要求调用方改用新组件：裸写在任意元素上的 `data-density` 都会被继承。
@@ -139,7 +139,7 @@ export interface OverlayDensityOptions {
 /**
  * 找浮层内容的起源元素，按优先级：
  * 1. 调用方显式给的 `origin`；
- * 2. 触发器上的 `aria-controls`（Radix 的菜单、Select、Popover、Dialog）或 `aria-describedby`（Tooltip）
+ * 2. 触发器上的 `aria-controls`（Radix 的菜单、Combobox、Popover、Dialog）或 `aria-describedby`（Tooltip）
  *    指向内容或其内部 tooltip/listbox 的 id；
  * 3. 最近的交互目标（pointerdown、contextmenu、focusin，悬停类再加 pointerover），取较新者，
  *    已脱离文档或落在浮层自身内部的不算。

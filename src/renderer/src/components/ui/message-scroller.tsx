@@ -104,12 +104,7 @@ type MessageScrollerProps<T = unknown> = React.ComponentProps<"div"> & {
    */
   items?: readonly T[]
   renderItem?: (item: T, index: number) => React.ReactNode
-  /**
-   * The key index and turn anchors derived from `getItemKey` / `getItemMessageId` / `getItemRole`
-   * are rebuilt when `items` or `turnAnchorRole` change, not when these callbacks change identity
-   * (inline arrows are fine). Swapping a callback's logic while keeping the same `items` array
-   * takes effect on the next `items` change.
-   */
+  /** 返回稳定行键。即使数组不变，更换读取函数也会更新行键、消息标识和轮次。 */
   getItemKey?: (item: T, index: number) => string
   getItemMessageId?: (item: T, index: number) => string | undefined
   /** Turn-anchor role for this item; matched against `turnAnchorRole` same as data-message-role. */
@@ -119,6 +114,10 @@ type MessageScrollerProps<T = unknown> = React.ComponentProps<"div"> & {
 }
 
 type TurnAnchor = { turn: MessageScrollerTurn; element: HTMLElement }
+/** 默认轮次由直接子节点及其消息属性决定，正文流式更新不改变轮次。 */
+function changesTurnIndex(records: MutationRecord[], content: HTMLElement) {
+  return records.some(record => record.type === "childList" ? record.target === content : record.target.parentNode === content)
+}
 type ProgrammaticScrollMode = "position" | "end"
 type ProgrammaticScrollState = {
   token: number
@@ -140,6 +139,29 @@ const emptyScrollState: MessageScrollerScrollState = {
   scrollTop: 0,
   scrollHeight: 0,
   clientHeight: 0,
+}
+
+/** 在按阅读顺序纵向排列的行中找到第一个越过边界的下标。 */
+function firstRow(count: number, matches: (index: number) => boolean): number {
+  let low = 0, high = count
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (matches(middle)) high = middle
+    else low = middle + 1
+  }
+  return low
+}
+
+/** 查找底边仍在视口顶部下方的首个直接子元素，跳过无布局盒的节点。 */
+function firstRowBelow(rows: HTMLCollection, top: number) {
+  const index = firstRow(rows.length, index => {
+    let row = rows.item(index)
+    while (row && !row.getClientRects().length) row = row.nextElementSibling
+    return !row || row.getBoundingClientRect().bottom > top
+  })
+  let row = rows.item(index)
+  while (row && !row.getClientRects().length) row = row.nextElementSibling
+  return row
 }
 
 function clampScrollTop(top: number, viewport: HTMLDivElement) {
@@ -191,6 +213,8 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
   }
   const viewportRef = React.useRef<HTMLDivElement>(null)
   const contentRef = React.useRef<HTMLDivElement>(null)
+  const turnIndexRef = React.useRef<{ anchors: TurnAnchor[]; role: MessageScrollerAnchorRole } | null>(null)
+  const turnObserverRef = React.useRef<MutationObserver | null>(null)
   // Pixel anchor used by prepend history loads. Kept separate from turn anchors.
   const prependAnchorRef = React.useRef<{ element: Element; top: number } | null>(null)
   const initialRef = React.useRef(false)
@@ -226,7 +250,7 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
   commandResultRef.current = onCommandResult
 
   const itemsScroller = useMessageScrollerItems<T>(
-    { items, getItemKey, getItemMessageId, getItemRole, estimateItemHeight, turnAnchorRole, initialPosition, bottomThreshold },
+    { items, getItemKey, getItemMessageId, getItemRole, estimateItemHeight, turnAnchorRole, observesTurns: Boolean(onVisibleTurnChange || onScrollStateChange), initialPosition, bottomThreshold },
     { viewportRef, contentRef, followRef, programmaticRef, bottomThresholdRef, previousContextPeekRef, readDirection, beginProgrammaticScroll, endProgrammaticScroll, setFollowing, finishCommand, syncAtBottom, scheduleStateUpdate },
   )
   const { virtualRows } = itemsScroller
@@ -246,6 +270,9 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
     if (!content) return []
     const role = turnAnchorRoleRef.current
     const extraSelector = turnAnchorSelectorRef.current?.trim()
+    const observer = turnObserverRef.current
+    if (observer && changesTurnIndex(observer.takeRecords(), content)) turnIndexRef.current = null
+    if (!extraSelector && turnIndexRef.current?.role === role) return turnIndexRef.current.anchors
     const anchors: TurnAnchor[] = []
     let index = 0
     for (const child of Array.from(content.children)) {
@@ -268,6 +295,7 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
       anchors.push({ turn: { id: turnId, messageId, role: roleValue, index }, element })
       index += 1
     }
+    if (observer && !extraSelector) turnIndexRef.current = { anchors, role }
     return anchors
   }
 
@@ -285,9 +313,18 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
     const content = contentRef.current
     if (!content) return null
     const viewportRect = viewport.getBoundingClientRect()
-    for (const node of Array.from(content.querySelectorAll<HTMLElement>("[data-message-id]"))) {
-      const rect = node.getBoundingClientRect()
-      if (rect.bottom > viewportRect.top && rect.top < viewportRect.bottom) return node.getAttribute("data-message-id")
+    let row = firstRowBelow(content.children, viewportRect.top)
+    while (row) {
+      const rect = row.getBoundingClientRect()
+      if (rect.top >= viewportRect.bottom) break
+      if (rect.bottom > viewportRect.top) {
+        if (row.hasAttribute("data-message-id")) return row.getAttribute("data-message-id")
+        for (const nested of row.querySelectorAll("[data-message-id]")) {
+          const bounds = nested.getBoundingClientRect()
+          if (bounds.bottom > viewportRect.top && bounds.top < viewportRect.bottom) return nested.getAttribute("data-message-id")
+        }
+      }
+      row = row.nextElementSibling
     }
     return null
   }
@@ -313,9 +350,13 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
     const anchors = collectTurnAnchors()
     let startingInView: MessageScrollerTurn | null = null
     let lastIntersecting: MessageScrollerTurn | null = null
-    let anchoredTurn: MessageScrollerTurn | null = null
-    for (const { turn, element } of anchors) {
+    // 先跳到视口顶部附近；前一轮也可能从上方延伸到视口内。
+    const first = firstRow(anchors.length, index => anchors[index].element.getBoundingClientRect().top >= viewportRect.top - 2)
+    let anchoredTurn: MessageScrollerTurn | null = anchors[first - 1]?.turn ?? null
+    for (let index = Math.max(0, first - 1); index < anchors.length; index++) {
+      const { turn, element } = anchors[index]
       const rect = element.getBoundingClientRect()
+      if (rect.top >= viewportRect.bottom) break
       if (!startingInView && rect.top >= viewportRect.top - 2 && rect.top < viewportRect.bottom) startingInView = turn
       if (rect.bottom > viewportRect.top && rect.top < viewportRect.bottom) lastIntersecting = turn
       if (rect.top <= viewportRect.top + 2) anchoredTurn = turn
@@ -340,6 +381,11 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
   }
 
   function emitScrollState() {
+    if (!scrollStateChangeRef.current && !visibleTurnChangeRef.current) {
+      if (viewportRef.current) readDirection(viewportRef.current.scrollTop, true)
+      stateRef.current = null
+      return
+    }
     const next = computeScrollState(true)
     const previous = stateRef.current
     stateRef.current = next
@@ -356,10 +402,14 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
   }
 
   function rememberPrependAnchor() {
+    if (followRef.current) {
+      prependAnchorRef.current = null
+      return
+    }
     const viewport = viewportRef.current, content = contentRef.current
     if (!viewport || !content) return
     const top = viewport.getBoundingClientRect().top
-    const element = Array.from(content.children).find(child => child.getBoundingClientRect().bottom > top)
+    const element = firstRowBelow(content.children, top)
     prependAnchorRef.current = element ? { element, top: element.getBoundingClientRect().top - top } : null
   }
 
@@ -644,6 +694,11 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
     if (itemsModeRef.current) return
     const viewport = viewportRef.current, content = contentRef.current
     if (!viewport || !content) return
+    const turnObserver = new MutationObserver(records => {
+      if (changesTurnIndex(records, content)) turnIndexRef.current = null
+    })
+    turnObserver.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-turn-id", "data-turn-anchor", "data-message-role", "data-message-id"] })
+    turnObserverRef.current = turnObserver
     if (!initialRef.current) {
       initialRef.current = true
       positionInitial()
@@ -654,11 +709,16 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
     observer.observe(content)
     observer.observe(viewport)
     scheduleStateUpdate()
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      turnObserver.disconnect()
+      turnObserverRef.current = null
+      turnIndexRef.current = null
+    }
     // initialPosition/bottomThreshold intentionally re-run only for the
     // positioning contract; every later commit is handled by the effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bottomThreshold, initialPosition])
+  }, [itemsMode, bottomThreshold, initialPosition])
 
   // Run after every React commit as well as streamed DOM size changes.
   React.useLayoutEffect(() => {
@@ -718,11 +778,17 @@ function MessageScroller<T = unknown>({ children, className, contentClassName, a
         </> : children}
       </div>
     </div>
-    {!atBottom && <button type="button" data-slot="message-scroller-button" aria-label={scrollButtonLabel} className="absolute bottom-2 end-2 flex size-[22px] items-center justify-center rounded-md border border-border bg-background text-foreground shadow-raised cursor-default select-none" onClick={() => {
+    {!atBottom && <button type="button" data-slot="message-scroller-button" aria-label={scrollButtonLabel} className="absolute bottom-2 end-2 flex size-[22px] items-center justify-center rounded-full border border-border bg-popover text-popover-foreground shadow-raised cursor-default select-none hover:border-primary/50 active:bg-muted" onClick={event => {
       const viewport = viewportRef.current
       const token = beginProgrammaticScroll("end", viewport ? clampScrollTop(getScrollEnd(viewport), viewport) : undefined)
       setFollowing(true)
-      if (viewport) viewport.scrollTop = getScrollEnd(viewport)
+      if (viewport) {
+        viewport.scrollTop = getScrollEnd(viewport)
+        // 到达底部后按钮会卸载，把键盘焦点交给消息视口。
+        if (viewport.ownerDocument.activeElement === event.currentTarget) {
+          viewport.focus({ preventScroll: true })
+        }
+      }
       rememberAnchor()
       if (viewport) syncAtBottom(viewport)
       scheduleStateUpdate()

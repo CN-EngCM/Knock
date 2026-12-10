@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { OptionCombobox } from "@/components/OptionCombobox";
 import { useI18n } from "@/i18n/useI18n";
 import { useToolInput } from "./toolInput";
 
@@ -15,6 +15,7 @@ import { useToolInput } from "./toolInput";
 // initialInput = 搜索框素材注入（如呼出时限内复制的 URL）。
 export default function QrTool({ initialInput }: { initialInput?: string | null }) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const { text, setText } = useToolInput("qr", initialInput, "https://");
     const [size, setSize] = useState(216);
     const [ec, setEc] = useState<"L" | "M" | "Q" | "H">("M");
@@ -44,9 +45,9 @@ export default function QrTool({ initialInput }: { initialInput?: string | null 
         try {
             const blob = await (await fetch(url)).blob();
             await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-            toast.success(t("qr.copied"));
+            toast({ title: t("qr.copied"), variant: "success" });
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         }
     }
 
@@ -56,7 +57,7 @@ export default function QrTool({ initialInput }: { initialInput?: string | null 
         a.href = url;
         a.download = "qrcode.png";
         a.click();
-        toast.success(t("qr.saved"));
+        toast({ title: t("qr.saved"), variant: "success" });
     }
 
     return (
@@ -82,35 +83,30 @@ export default function QrTool({ initialInput }: { initialInput?: string | null 
                         <FieldLabel className="w-12 flex-none! justify-start text-[12.5px] font-normal text-dim-foreground">
                             {t("qr.size")}
                         </FieldLabel>
-                        <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
-                            <SelectTrigger size="sm" aria-label={t("qr.size")}>
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {[128, 216, 512].map((s) => (
-                                    <SelectItem key={s} value={String(s)}>
-                                        {s} px
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        <OptionCombobox
+                            size="sm"
+                            className="w-24"
+                            aria-label={t("qr.size")}
+                            value={String(size)}
+                            onValueChange={(value) => setSize(Number(value))}
+                            options={[128, 216, 512].map((pixels) => ({
+                                value: String(pixels),
+                                label: `${pixels} px`,
+                            }))}
+                        />
                     </Field>
                     <Field orientation="horizontal" className="w-auto gap-2.5">
                         <FieldLabel className="flex-none! justify-start text-[12.5px] font-normal text-dim-foreground">
                             {t("qr.ec")}
                         </FieldLabel>
-                        <Select value={ec} onValueChange={(v) => setEc(v as typeof ec)}>
-                            <SelectTrigger size="sm" aria-label={t("qr.ec")}>
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {(["L", "M", "Q", "H"] as const).map((v) => (
-                                    <SelectItem key={v} value={v}>
-                                        {v}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        <OptionCombobox
+                            size="sm"
+                            className="w-16"
+                            aria-label={t("qr.ec")}
+                            value={ec}
+                            onValueChange={setEc}
+                            options={(["L", "M", "Q", "H"] as const).map((level) => ({ value: level, label: level }))}
+                        />
                     </Field>
                 </div>
                 <div className="flex gap-2 text-[12px]">

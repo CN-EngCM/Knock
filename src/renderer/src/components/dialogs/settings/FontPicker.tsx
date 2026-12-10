@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { OptionCombobox } from "@/components/OptionCombobox";
 import { DEFAULT_MONO_STACK, DEFAULT_SANS_STACK, withFallback } from "@/lib/fonts";
 import { useI18n } from "@/i18n/useI18n";
 import { CommitInput } from "./shared";
@@ -17,8 +17,7 @@ declare global {
 // undefined = 尚未拉取；null = 拉取失败（权限被拒 / API 缺失），退化为纯手填。
 let cachedFamilies: string[] | null | undefined;
 
-// select 哨兵值：Radix Select 的 value 不接受空串，用冒号前缀避免与真实字体名撞车
-// （同 AiTool 的 NO_MODEL 做法）
+// 用冒号前缀区分内置操作与真实字体名。
 const DEFAULT_OPT = ":default";
 const CUSTOM_OPT = ":custom";
 
@@ -85,26 +84,20 @@ export function FontPicker({ mono = false, value, onCommit }: Props) {
     return (
         <div className="min-w-0">
             {families !== null && (
-                <Select
-                    value={value === "" ? DEFAULT_OPT : value}
+                <OptionCombobox
+                    value={value || DEFAULT_OPT}
                     onValueChange={pick}
-                    onOpenChange={(open) => open && ensureFamilies()}
-                >
-                    <SelectTrigger className="w-full">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value={DEFAULT_OPT}>{t("settings.font.default")}</SelectItem>
-                        {listReady &&
-                            families.map((f) => (
-                                <SelectItem key={f} value={f}>
-                                    {f}
-                                </SelectItem>
-                            ))}
-                        {showCurrentItem && <SelectItem value={value}>{value}</SelectItem>}
-                        <SelectItem value={CUSTOM_OPT}>{t("settings.font.custom")}</SelectItem>
-                    </SelectContent>
-                </Select>
+                    onOpenChange={(open) => {
+                        if (open) ensureFamilies();
+                    }}
+                    aria-label={t(mono ? "settings.font.mono" : "settings.font.ui")}
+                    options={[
+                        { value: DEFAULT_OPT, label: t("settings.font.default") },
+                        ...(families ?? []).map((family) => ({ value: family, label: family })),
+                        ...(showCurrentItem ? [{ value, label: value }] : []),
+                        { value: CUSTOM_OPT, label: t("settings.font.custom") },
+                    ]}
+                />
             )}
             {/* 纯手填兜底（枚举不可用）或「自定义…」手填态 */}
             {(families === null || customizing) && (

@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronRight, Copy, SlidersHorizontal, Sparkles } from "lucide-react";
 import Markdown, { type Components } from "react-markdown";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Message, MessageActions, MessageAvatar, MessageContent, MessageFooter } from "@/components/ui/message";
 import { MessageScroller, type MessageScrollerHandle } from "@/components/ui/message-scroller";
 import { Popover, PopoverClose, PopoverContent, PopoverHeader, PopoverTrigger } from "@/components/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { OptionCombobox } from "@/components/OptionCombobox";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Titlebar } from "@/components/ui/titlebar";
@@ -160,14 +160,15 @@ const AssistantMsg = memo(function AssistantMsg({
     onOpenSettings: () => void;
 }) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const isStreaming = m.status === "streaming";
     const authError = m.status === "error" && aiErrKey(m.errStatus) === "ai.err.auth";
 
     async function copyMsg(content: string): Promise<void> {
         // 走主进程写：navigator.clipboard 要求页面有焦点，主进程没有这个限制
         const r = await api.clipboardWrite(content).catch(() => null);
-        if (r?.ok) toast.success(t("ai.copied"));
-        else toast.error(t("toast.error"));
+        if (r?.ok) toast({ title: t("ai.copied"), variant: "success" });
+        else toast({ title: t("toast.error"), variant: "error" });
     }
 
     return (
@@ -248,7 +249,7 @@ export default function AiTool({
 }) {
     const { t } = useI18n();
     // 同一个工具可能同时挂在多个工作区的停靠实例里，写死 id 会在文档里重复；
-    // 弹层内两个 Select 的 label 靠 htmlFor 关联，必须每个实例各自唯一。
+    // 让弹层内的字段标签指向各实例自己的输入框。
     const uid = useId();
     const modelSelectId = `${uid}-model`;
     const effortSelectId = `${uid}-effort`;
@@ -584,52 +585,34 @@ export default function AiTool({
                                     {/* 会话内模型/强度临时切换：只改 conv.override 不写回专家；换模型历史照常携带 */}
                                     <Field className="gap-1.5">
                                         <FieldLabel htmlFor={modelSelectId}>{t("ai.model")}</FieldLabel>
-                                        <Select
+                                        <OptionCombobox
                                             value={effectiveModel(activeExpert) || NO_MODEL}
-                                            onValueChange={(v) => setOverride(activeExpert.id, v)}
-                                        >
-                                            <SelectTrigger
-                                                id={modelSelectId}
-                                                size="sm"
-                                                className="w-full"
-                                                aria-label={t("ai.model")}
-                                            >
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value={NO_MODEL} disabled>
-                                                    {t("ai.unbound")}
-                                                </SelectItem>
-                                                {(aiModels ?? []).map((m) => (
-                                                    <SelectItem key={m.id} value={m.id}>
-                                                        {PROVIDER_LABEL[m.provider]} · {m.model}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                            onValueChange={(value) => setOverride(activeExpert.id, value)}
+                                            id={modelSelectId}
+                                            size="sm"
+                                            aria-label={t("ai.model")}
+                                            options={[
+                                                { value: NO_MODEL, label: t("ai.unbound"), disabled: true },
+                                                ...(aiModels ?? []).map((model) => ({
+                                                    value: model.id,
+                                                    label: `${PROVIDER_LABEL[model.provider]} · ${model.model}`,
+                                                })),
+                                            ]}
+                                        />
                                     </Field>
                                     <Field className="gap-1.5">
                                         <FieldLabel htmlFor={effortSelectId}>{t("ai.effort")}</FieldLabel>
-                                        <Select
+                                        <OptionCombobox
                                             value={effectiveEffort(activeExpert)}
-                                            onValueChange={(v) => setEffortOverride(activeExpert.id, v as AiEffortId)}
-                                        >
-                                            <SelectTrigger
-                                                id={effortSelectId}
-                                                size="sm"
-                                                className="w-full"
-                                                aria-label={t("ai.effort")}
-                                            >
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {EFFORT_IDS.map((id) => (
-                                                    <SelectItem key={id} value={id}>
-                                                        {t(EFFORT_LABEL[id])}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                            onValueChange={(value) => setEffortOverride(activeExpert.id, value)}
+                                            id={effortSelectId}
+                                            size="sm"
+                                            aria-label={t("ai.effort")}
+                                            options={EFFORT_IDS.map((id) => ({
+                                                value: id,
+                                                label: t(EFFORT_LABEL[id]),
+                                            }))}
+                                        />
                                     </Field>
                                     <Separator />
                                     <div className="flex flex-col gap-0.5">

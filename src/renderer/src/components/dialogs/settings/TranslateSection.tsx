@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Eye, EyeOff } from "lucide-react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -13,6 +13,7 @@ import { CommitInput, FormRow } from "./shared";
  *  翻译请求由主进程现读库，所以密钥只在这里读写，不放进 App */
 export function TranslateSection() {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     // 已落库的值（null = 尚未读到）：编辑态与它比较来判断「没改动不请求」
     const [translateCfg, setTranslateCfg] = useState<TranslateConfig | null>(null);
     // 密钥编辑态：失焦提交；密钥默认打码，眼睛切换明文便于核对粘贴
@@ -44,7 +45,7 @@ export function TranslateSection() {
             setTranslateCfg(r.data);
             return true;
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             return false;
         }
     }

@@ -49,7 +49,7 @@ const defaultLabels: DragLabels = {
 // DndContext 的 activators 变化，进而让所有 useDraggable/useDroppable 消费者（如 Tree 的行）绕过自身 memo 重渲染。
 const pointerSensorOptions = { activationConstraint: { distance: 4 } }
 
-export interface DragProviderProps extends Pick<DndContextProps, "onDragStart" | "onDragEnd" | "onDragCancel" | "onDragOver" | "onDragMove" | "modifiers" | "collisionDetection"> {
+export interface DragProviderProps extends Pick<DndContextProps, "onDragStart" | "onDragEnd" | "onDragCancel" | "onDragOver" | "onDragMove" | "modifiers" | "collisionDetection" | "measuring"> {
   children: React.ReactNode
   labels?: Partial<DragLabels>
   /** 拖到视口边缘时自动滚动，默认开启。 */
@@ -130,7 +130,7 @@ export interface UseDropTargetOptions {
   data?: Record<string, unknown>
   disabled?: boolean
   /** 返回 false 时该目标进入 invalid 展示态且不计入 insertion 计算。 */
-  accepts?: (active: Active) => boolean
+  accepts?: (active: Active, position: Insertion) => boolean
   /** 支持的投放位置；省略时只产生 "inside"（整体高亮，不画插入线）。 */
   positions?: readonly Insertion[]
 }
@@ -145,46 +145,50 @@ export interface UseDropTargetResult {
 }
 
 /**
- * 投放区：悬停与非法态通过 data-drop-state 暴露，插入位置通过 data-insertion 暴露，
- * 具体颜色和插入线样式统一在 src/index.css 里维护，组件内不写死颜色。
- * before/after 由拖拽项当前中心点相对本目标中心点的位置实时计算。
+ * @param event 当前拖动或放下事件。
+ * @param positions 目标允许的投放位置。
+ * @returns 命中的位置；没有目标或目标未提供可用位置时返回 null。
  */
+export function getDropInsertion(event: DragMoveEvent, positions: readonly Insertion[]): Insertion | null {
+  const target = event.over?.rect
+  if (!target || positions.length === 0) return null
+  if (positions.length === 1) return positions[0]
+  const before = positions.includes("before")
+  const after = positions.includes("after")
+  if (event.activatorEvent instanceof KeyboardEvent && before && after) {
+    return event.delta.y < 0 ? "before" : "after"
+  }
+  const { initial, translated } = event.active.rect.current
+  if (!translated) return null
+  const offset = event.activatorEvent instanceof MouseEvent && initial
+    ? event.activatorEvent.clientY - initial.top
+    : translated.height / 2
+  const fraction = (translated.top + offset - target.top) / target.height
+  const edge = positions.length === 3 ? 1 / 3 : 0.5
+  if (before && fraction < edge) return "before"
+  if (after && fraction >= 1 - edge) return "after"
+  return positions.includes("inside") ? "inside" : "after"
+}
+
+/** 投放区通过 data-drop-state 标记悬停与非法态，data-insertion 标记与放手时相同的插入位置。 */
 function useDropTarget({ id, data, disabled, accepts, positions = ["inside"] }: UseDropTargetOptions): UseDropTargetResult {
   // active 取自 useDroppable：它读的是 dnd-kit 内部上下文，只在 active/over 变化时更新；
   // 公共的 useDndContext 依赖 collisions，每次指针移动都是新值，会让所有投放区跟着重渲染。
-  const { setNodeRef, isOver, rect, active } = useDroppable({ id, data, disabled })
+  const { setNodeRef, isOver, active } = useDroppable({ id, data, disabled })
   const [insertion, setInsertion] = React.useState<Insertion | null>(null)
-  const acceptsRef = React.useRef(accepts)
-  acceptsRef.current = accepts
   const positionsRef = React.useRef(positions)
   positionsRef.current = positions
 
   // 监听器保持稳定：useDndMonitor 以对象引用为依赖，每次渲染新建会反复退订/订阅。
-  const monitor = React.useMemo(() => ({
-    onDragMove(event: DragMoveEvent) {
-      if (event.over?.id !== id) return
-      const available = positionsRef.current
-      const targetRect = rect.current
-      const activeRect = event.active.rect.current.translated
-      if (available.length <= 1 || !targetRect || !activeRect) {
-        setInsertion(available[0] ?? "inside")
-        return
-      }
-      const beforeAfter = available.filter(position => position !== "inside")
-      if (beforeAfter.length < 2) {
-        setInsertion(available.includes("inside") ? "inside" : (beforeAfter[0] ?? null))
-        return
-      }
-      const activeCenter = activeRect.top + activeRect.height / 2
-      const targetCenter = targetRect.top + targetRect.height / 2
-      setInsertion(activeCenter < targetCenter ? "before" : "after")
-    },
-    onDragEnd() { setInsertion(null) },
-    onDragCancel() { setInsertion(null) },
-  }), [id, rect])
+  const monitor = React.useMemo(() => {
+    const update = (event: DragMoveEvent) => {
+      if (event.over?.id === id) setInsertion(getDropInsertion(event, positionsRef.current))
+    }
+    return { onDragMove: update, onDragOver: update, onDragEnd() { setInsertion(null) }, onDragCancel() { setInsertion(null) } }
+  }, [id])
   useDndMonitor(monitor)
 
-  const isInvalid = isOver && !!active && !!acceptsRef.current && !acceptsRef.current(active)
+  const isInvalid = isOver && !!active && !!insertion && !!accepts && !accepts(active, insertion)
   const resolvedOver = isOver && !isInvalid
   const resolvedInsertion = resolvedOver ? insertion : null
 
@@ -229,7 +233,7 @@ function DragPreview({ children, count, className }: DragPreviewProps) {
           {count !== undefined && count > 1 && (
             <span
               data-slot="drag-preview-count"
-              className="absolute -top-1.5 -end-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium text-primary-foreground"
+              className="absolute -top-1.5 -end-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium text-primary-foreground tabular-nums"
             >
               {count} 项
             </span>

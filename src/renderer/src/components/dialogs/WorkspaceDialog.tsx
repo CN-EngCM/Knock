@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./dialog";
 import { FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { api } from "@/api/client";
@@ -32,6 +32,7 @@ type Props = {
  */
 export function WorkspaceDialog({ open, initialName, onClose, onSubmit }: Props) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const [name, setName] = useState("");
     const [folder, setFolder] = useState("");
     // 用户是否手动改过名称：改过之后选文件夹不再覆盖，避免把已取好的名字冲掉
@@ -58,7 +59,7 @@ export function WorkspaceDialog({ open, initialName, onClose, onSubmit }: Props)
     async function handleSubmit(e: React.FormEvent) {
         e.preventDefault();
         if (!name.trim() || !folder.trim()) {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             return;
         }
         setSaving(true);
@@ -66,7 +67,7 @@ export function WorkspaceDialog({ open, initialName, onClose, onSubmit }: Props)
             await onSubmit(name.trim(), folder);
             onClose();
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         } finally {
             setSaving(false);
         }

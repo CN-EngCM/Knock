@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { Terminal as XTerm, type Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import type { IDockviewPanelProps } from "@/components/ui/dock-layout";
 import { api } from "@/api/client";
 import { useI18n } from "@/i18n/useI18n";
@@ -23,6 +23,7 @@ const isMac = navigator.userAgent.includes("Mac");
 
 export function DockTerm({ params, api: panelApi }: IDockviewPanelProps) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const sessionId = (params as { sessionId: number }).sessionId;
     const hostRef = useRef<HTMLDivElement>(null);
 
@@ -35,7 +36,7 @@ export function DockTerm({ params, api: panelApi }: IDockviewPanelProps) {
                 .then((text) => {
                     if (text) target.paste(text);
                 })
-                .catch(() => toast.error(t("toast.error")));
+                .catch(() => toast({ title: t("toast.error"), variant: "error" }));
         }
 
         // 实例与输入监听只随会话建一次；重挂（拖动重组）时只做 term.open(新容器)
@@ -163,7 +164,7 @@ export function DockTerm({ params, api: panelApi }: IDockviewPanelProps) {
             }
             // 实例保留在 termStore——会话结束才 dispose
         };
-    }, [sessionId, panelApi, t]);
+    }, [sessionId, panelApi, t, toast]);
 
     return <div ref={hostRef} className="relative h-full min-h-0 p-1" />;
 }

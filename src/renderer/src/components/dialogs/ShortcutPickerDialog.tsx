@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./dialog";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -18,6 +18,7 @@ type Props = {
 // 应用选择器：Windows 列开始菜单/桌面 .lnk，mac 列已安装 .app（列表来自 GET /api/shortcuts）
 export function ShortcutPickerDialog({ open, onClose, onPick }: Props) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const [shortcuts, setShortcuts] = useState<Shortcut[] | null>(null);
     const [query, setQuery] = useState("");
 
@@ -29,10 +30,10 @@ export function ShortcutPickerDialog({ open, onClose, onPick }: Props) {
         api.listShortcuts(false)
             .then((r) => setShortcuts(r.ok ? r.data.shortcuts : []))
             .catch(() => {
-                toast.error(t("toast.error"));
+                toast({ title: t("toast.error"), variant: "error" });
                 setShortcuts([]);
             });
-    }, [open, t]);
+    }, [open, t, toast]);
 
     const q = query.trim().toLowerCase();
     const visible = (shortcuts ?? []).filter(

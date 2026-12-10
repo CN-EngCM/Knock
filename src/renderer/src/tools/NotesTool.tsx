@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { useToastManager, type ToastId } from "@/components/ui/toast";
 import { api, type Note } from "@/api/client";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { useI18n } from "@/i18n/useI18n";
@@ -16,10 +16,11 @@ import { ToolWorkspaceContext, useToolFocus, useToolInput } from "./toolInput";
 
 const UNDO_MS = 5000;
 
-type PendingDelete = { timer: ReturnType<typeof setTimeout>; toastId: string | number };
+type PendingDelete = { timer: ReturnType<typeof setTimeout>; toastId: ToastId };
 
 export default function NotesTool() {
     const { t } = useI18n();
+    const { toast, dismiss } = useToastManager();
     const workspaceId = useContext(ToolWorkspaceContext);
     const draft = useNoteDraft();
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -44,8 +45,8 @@ export default function NotesTool() {
         if (workspaceId === null) return;
         const r = await api.notesList(workspaceId);
         if (r.ok) setNotes(r.data);
-        else toast.error(t("toast.error"));
-    }, [workspaceId, t]);
+        else toast({ title: t("toast.error"), variant: "error" });
+    }, [workspaceId, t, toast]);
     useEffect(() => {
         void reload();
         // 只在工作区变化时重拉；t 变化（切语言）不需要
@@ -71,7 +72,7 @@ export default function NotesTool() {
     async function saveNew() {
         if (saving || draft.isEmpty || workspaceId === null) return;
         if (draft.text.length > NOTE_TEXT_MAX_CHARS) {
-            toast.error(t("notes.err.text"));
+            toast({ title: t("notes.err.text"), variant: "error" });
             return;
         }
         setSaving(true);
@@ -82,7 +83,7 @@ export default function NotesTool() {
                 images: await readImages(draft.added),
             });
             if (!r.ok) {
-                toast.error(t("toast.error"));
+                toast({ title: t("toast.error"), variant: "error" });
                 return;
             }
             setNotes((cur) => [r.data, ...(cur ?? [])]);
@@ -90,7 +91,7 @@ export default function NotesTool() {
             focusInput(); // 点保存按钮时焦点在按钮上，保存后让它回到输入框
         } catch {
             // 待存图片的源文件在保存前被删或挪走时读不出来；草稿留着，用户可以去掉那张再存
-            toast.error(t("notes.err.read"));
+            toast({ title: t("notes.err.read"), variant: "error" });
         } finally {
             setSaving(false);
         }
@@ -102,9 +103,9 @@ export default function NotesTool() {
         if (!pending) return;
         clearTimeout(pending.timer);
         pendingDeletes.current.delete(id);
-        toast.dismiss(pending.toastId);
+        dismiss(pending.toastId);
         const r = await api.noteDelete(id);
-        if (!r.ok && r.error.kind !== "not-found") toast.error(t("toast.error"));
+        if (!r.ok && r.error.kind !== "not-found") toast({ title: t("toast.error"), variant: "error" });
         setNotes((cur) => cur?.filter((n) => n.id !== id) ?? null);
         setHidden((cur) => {
             const next = new Set(cur);
@@ -127,7 +128,8 @@ export default function NotesTool() {
 
     function requestDelete(note: Note) {
         setHidden((cur) => new Set(cur).add(note.id));
-        const toastId = toast(t("notes.deleted"), {
+        const toastId = toast({
+            title: t("notes.deleted"),
             duration: UNDO_MS,
             action: { label: t("notes.undo"), onClick: () => undoDelete(note.id) },
         });
@@ -141,12 +143,12 @@ export default function NotesTool() {
         return () => {
             for (const [id, pending] of pendings) {
                 clearTimeout(pending.timer);
-                toast.dismiss(pending.toastId);
+                dismiss(pending.toastId);
                 void api.noteDelete(id);
             }
             pendings.clear();
         };
-    }, []);
+    }, [dismiss]);
 
     const visible = (notes ?? []).filter((n) => !hidden.has(n.id));
 

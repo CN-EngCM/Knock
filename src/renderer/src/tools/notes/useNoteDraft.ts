@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import type { NoteImage } from "@/api/client";
 import { useI18n } from "@/i18n/useI18n";
 import { isSupportedImage, NOTE_IMAGE_MAX_BYTES, NOTE_MAX_IMAGES } from "./limits";
@@ -12,6 +12,7 @@ export type PendingImage = { key: number; file: File; url: string };
 
 export function useNoteDraft(initial?: { text: string; images: NoteImage[] }) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const [text, setText] = useState(initial?.text ?? "");
     // 编辑态里原有的图片：只有 × 能去掉，保留的会按这个顺序排在新图前面
     const [kept, setKept] = useState<NoteImage[]>(initial?.images ?? []);
@@ -43,9 +44,9 @@ export function useNoteDraft(initial?: { text: string; images: NoteImage[] }) {
             else if (accepted.length >= room) tooMany = true;
             else accepted.push({ key: nextKey.current++, file, url: URL.createObjectURL(file) });
         }
-        if (badFormat) toast.error(t("notes.err.format"));
-        if (tooBig) toast.error(t("notes.err.size"));
-        if (tooMany) toast.error(t("notes.err.count"));
+        if (badFormat) toast({ title: t("notes.err.format"), variant: "error" });
+        if (tooBig) toast({ title: t("notes.err.size"), variant: "error" });
+        if (tooMany) toast({ title: t("notes.err.count"), variant: "error" });
         if (accepted.length > 0) commitAdded([...addedRef.current, ...accepted]);
     }
 

@@ -55,6 +55,87 @@ export interface DockLayoutHeaderPositionChangeEvent {
   position: DockviewHeaderPosition
 }
 
+/** 默认停靠标签、菜单、空白分组与隐藏标签入口使用的文案。 */
+export interface DockLayoutLabels {
+  /** 固定面板的菜单项。 */
+  lockPanel: string
+  /** 取消固定的菜单项。 */
+  unlockPanel: string
+  /** 已固定标记的读屏名称和悬停提示。 */
+  locked: string
+  /** 根据面板标题返回关闭按钮的读屏名称。 */
+  close(title: string): string
+  /** 标签右键菜单的读屏名称。 */
+  tabMenu: string
+  /** 关闭当前标签。 */
+  closeMenuItem: string
+  /** 关闭同组其他标签。 */
+  closeOthers: string
+  /** 关闭同组左侧标签。 */
+  closeBeforeHorizontal: string
+  /** 关闭同组右侧标签。 */
+  closeAfterHorizontal: string
+  /** 关闭同组上方标签。 */
+  closeBeforeVertical: string
+  /** 关闭同组下方标签。 */
+  closeAfterVertical: string
+  /** 关闭本组全部标签。 */
+  closeGroup: string
+  /** 最大化当前组。 */
+  maximize: string
+  /** 从最大化状态恢复。 */
+  restoreMaximize: string
+  /** 将面板移到浮动窗口。 */
+  float: string
+  /** 将标签栏置于顶部。 */
+  headerTop: string
+  /** 将标签栏置于底部。 */
+  headerBottom: string
+  /** 将标签栏置于左侧。 */
+  headerLeft: string
+  /** 将标签栏置于右侧。 */
+  headerRight: string
+  /** 根据菜单项文字返回标有当前位置的文字。 */
+  current(label: string): string
+  /** 根据隐藏标签数返回入口名称，数量为空时返回通用名称。 */
+  hiddenTabs(count: string): string
+  /** 关闭空白分组按钮的读屏名称。 */
+  emptyGroupClose: string
+  /** 空白分组的标题。 */
+  emptyGroupTitle: string
+  /** 空白分组的操作提示。 */
+  emptyGroupHint: string
+}
+
+export const defaultDockLayoutLabels: DockLayoutLabels = {
+  lockPanel: "固定此面板",
+  unlockPanel: "取消固定此面板",
+  locked: "已固定",
+  close: (title) => `关闭${title}`,
+  tabMenu: "标签菜单",
+  closeMenuItem: "关闭",
+  closeOthers: "关闭其他标签",
+  closeBeforeHorizontal: "关闭左侧标签",
+  closeAfterHorizontal: "关闭右侧标签",
+  closeBeforeVertical: "关闭上方标签",
+  closeAfterVertical: "关闭下方标签",
+  closeGroup: "关闭此组全部标签",
+  maximize: "最大化",
+  restoreMaximize: "恢复最大化",
+  float: "浮动此面板",
+  headerTop: "标签栏置顶",
+  headerBottom: "标签栏置底",
+  headerLeft: "标签栏置左",
+  headerRight: "标签栏置右",
+  current: (label) => `${label}（当前）`,
+  hiddenTabs: (count) => (count ? `显示隐藏的标签（${count}）` : "显示隐藏的标签"),
+  emptyGroupClose: "关闭空白分组",
+  emptyGroupTitle: "空白分组",
+  emptyGroupHint: "拖入面板，或关闭此分组",
+}
+
+const DockLayoutLabelsContext = createContext<DockLayoutLabels>(defaultDockLayoutLabels)
+
 /** 读取应用当前外观；通过监听根元素 class 变化即时响应切换 */
 function useApplicationDark(): boolean {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"))
@@ -78,19 +159,17 @@ function usePanelTitle(api: IDockviewPanelHeaderProps["api"]): string {
   return title
 }
 
-const PanelLockContext = createContext<{
-  lockedPanels: ReadonlySet<string>
-  toggle(id: string): void
-} | null>(null)
+const PanelLockContext = createContext<ReadonlySet<string> | null>(null)
 
 /** 菜单项的 DOM 标识只需在页面内唯一，用于 aria-activedescendant 指向当前项 */
 let menuSeq = 0
 
 /** 固定状态标记：只在固定时出现，不可点击；固定与取消固定走标签右键菜单 */
 function PanelLockMark({ id }: { id: string }) {
+  const labels = useContext(DockLayoutLabelsContext)
   const locks = useContext(PanelLockContext)
-  if (!locks?.lockedPanels.has(id)) return null
-  return <span className="gan-panel-lock" role="img" aria-label="已固定" title="已固定"><Pin aria-hidden="true" /></span>
+  if (!locks?.has(id)) return null
+  return <span className="gan-panel-lock" role="img" aria-label={labels.locked} title={labels.locked}><Pin aria-hidden="true" /></span>
 }
 
 /**
@@ -100,6 +179,7 @@ function PanelLockMark({ id }: { id: string }) {
  */
 export function GanDockviewTab({ api }: IDockviewPanelHeaderProps) {
   const title = usePanelTitle(api)
+  const labels = useContext(DockLayoutLabelsContext)
   const locks = useContext(PanelLockContext)
   const middleButtonPressed = useRef(false)
   const closePanel = (event: { preventDefault(): void }) => {
@@ -110,7 +190,7 @@ export function GanDockviewTab({ api }: IDockviewPanelHeaderProps) {
     <div
       className="dv-default-tab"
       onPointerDownCapture={event => {
-        if (event.button === 1 && locks?.lockedPanels.has(api.id) && !(event.target as Element).closest("button")) {
+        if (event.button === 1 && locks?.has(api.id) && !(event.target as Element).closest("button")) {
           middleButtonPressed.current = true
           event.preventDefault()
           event.stopPropagation()
@@ -123,12 +203,12 @@ export function GanDockviewTab({ api }: IDockviewPanelHeaderProps) {
       }}
       onPointerLeave={() => { middleButtonPressed.current = false }}
     >
-      <span className="dv-default-tab-content">{title}</span>
+      <span className="dv-default-tab-content" title={title}>{title}</span>
       <PanelLockMark id={api.id} />
       <button
         type="button"
         className="dv-default-tab-action gan-tab-close"
-        aria-label={`关闭${title}`}
+        aria-label={labels.close(title)}
         onPointerDown={event => event.preventDefault()}
         onClick={closePanel}
       >
@@ -163,18 +243,19 @@ export type DockEmptyGroupProps = IWatermarkPanelProps & { group: NonNullable<IW
  * 边缘组变空时由官方自动收起，不提供关闭。
  */
 export function GanDockviewEmptyGroup({ group, containerApi }: DockEmptyGroupProps) {
+  const labels = useContext(DockLayoutLabelsContext)
   return (
     <div className="gan-empty-group">
       {group.api.location.type === "grid" && <button
         type="button"
         className="gan-empty-group-close"
-        aria-label="关闭空白分组"
-        title="关闭空白分组"
+        aria-label={labels.emptyGroupClose}
+        title={labels.emptyGroupClose}
         onPointerDown={event => event.preventDefault()}
         onClick={() => containerApi.removeGroup(group)}
       ><X aria-hidden="true" className="gan-tab-close-icon" /></button>}
-      <span className="gan-empty-group-title">空白分组</span>
-      <span className="gan-empty-group-hint">拖入面板，或关闭此分组</span>
+      <span className="gan-empty-group-title">{labels.emptyGroupTitle}</span>
+      <span className="gan-empty-group-hint">{labels.emptyGroupHint}</span>
     </div>
   )
 }
@@ -265,13 +346,22 @@ export interface DockLayoutTabMenuContext {
 
 /** 关闭当前组内的目标快照；逐个确认面板仍存在，避免批量关闭时操作已释放对象 */
 function closePanels(api: DockviewApi, panels: readonly { id: string; api: { close(): void } }[]) {
-  for (const panel of panels) if (api.getPanel(panel.id)) panel.api.close()
+  for (const panel of [...panels]) if (api.getPanel(panel.id)) panel.api.close()
+}
+
+/** 按当前语言同步隐藏标签入口的名称与悬停提示。 */
+function updateOverflowLabel(dropdown: HTMLElement, labels: DockLayoutLabels) {
+  const count = dropdown.querySelector("span")?.textContent?.trim() ?? ""
+  const label = labels.hiddenTabs(count)
+  dropdown.setAttribute("aria-label", label)
+  dropdown.title = label
 }
 
 function buildDefaultTabMenu(
   params: GetTabContextMenuItemsParams,
   isLocked: (panelId: string) => boolean,
   toggleLock: (panelId: string) => void,
+  labels: DockLayoutLabels,
   onHeaderPositionChange?: (event: DockLayoutHeaderPositionChangeEvent) => void,
 ): TabMenuItem[] {
   const { panel, group, api } = params
@@ -287,47 +377,47 @@ function buildDefaultTabMenu(
   const locked = isLocked(panel.id)
   const floatDisabled = locked || panel.api.location.type !== "grid"
   const positions: Array<{ position: DockviewHeaderPosition; label: string }> = [
-    { position: "top", label: "标签栏置顶" },
-    { position: "bottom", label: "标签栏置底" },
-    { position: "left", label: "标签栏置左" },
-    { position: "right", label: "标签栏置右" },
+    { position: "top", label: labels.headerTop },
+    { position: "bottom", label: labels.headerBottom },
+    { position: "left", label: labels.headerLeft },
+    { position: "right", label: labels.headerRight },
   ]
   return [
-    { label: "关闭", action: () => panel.api.close() },
+    { label: labels.closeMenuItem, action: () => panel.api.close() },
     {
-      label: "关闭其他标签",
+      label: labels.closeOthers,
       action: () => closePanels(api, panels.filter(item => item !== panel)),
       disabled: panels.length <= 1,
     },
     {
-      label: verticalHeader ? "关闭上方标签" : "关闭左侧标签",
+      label: verticalHeader ? labels.closeBeforeVertical : labels.closeBeforeHorizontal,
       action: () => closePanels(api, panels.filter((_, itemIndex) => itemIndex < index)),
       disabled: index <= 0,
     },
     {
-      label: verticalHeader ? "关闭下方标签" : "关闭右侧标签",
+      label: verticalHeader ? labels.closeAfterVertical : labels.closeAfterHorizontal,
       action: () => closePanels(api, panels.filter((_, itemIndex) => itemIndex > index)),
       disabled: index === -1 || index >= panels.length - 1,
     },
-    { label: "关闭此组全部标签", action: () => closePanels(api, panels) },
+    { label: labels.closeGroup, action: () => closePanels(api, panels) },
     "separator",
     {
-      label: locked ? "取消固定此面板" : "固定此面板",
+      label: locked ? labels.unlockPanel : labels.lockPanel,
       action: () => toggleLock(panel.id),
     },
     {
-      label: maximized ? "恢复最大化" : "最大化",
+      label: maximized ? labels.restoreMaximize : labels.maximize,
       action: () => { if (maximized) panel.api.exitMaximized(); else panel.api.maximize() },
       disabled: !maximized && !isGridGroup,
     },
     {
-      label: "浮动此面板",
+      label: labels.float,
       action: () => api.addFloatingGroup(panel),
       disabled: floatDisabled,
     },
     "separator",
     ...positions.map(({ position, label }): TabMenuItem => ({
-      label: currentPosition === position ? `${label}（当前）` : label,
+      label: currentPosition === position ? labels.current(label) : label,
       action: () => setDockGroupHeaderPosition(group, position, onHeaderPositionChange),
       disabled: isEdgeGroup || currentPosition === position,
     })),
@@ -335,6 +425,8 @@ function buildDefaultTabMenu(
 }
 
 export type DockLayoutProps = IDockviewReactProps & {
+  /** 内置标签与菜单文案，省略时使用中文。 */
+  labels?: DockLayoutLabels
   /** 标签栏位置在实际改变后触发；工作台等宿主用它安排布局保存 */
   onHeaderPositionChange?: (event: DockLayoutHeaderPositionChangeEvent) => void
   /**
@@ -403,6 +495,7 @@ export function DockLayout({
   extendTabContextMenu,
   onHeaderPositionChange,
   hideGroupHeader,
+  labels = defaultDockLayoutLabels,
   cornerRadius,
   groupGap,
   keepProportionsOnGroupRemoval = true,
@@ -432,6 +525,11 @@ export function DockLayout({
   const headerPositionsRef = useRef(new Map<string, DockviewHeaderPosition>())
   const hideGroupHeaderRef = useRef(hideGroupHeader)
   hideGroupHeaderRef.current = hideGroupHeader
+  const labelsRef = useRef(labels)
+  labelsRef.current = labels
+  useEffect(() => {
+    rootRef.current?.querySelectorAll<HTMLElement>(".dv-tabs-overflow-dropdown-default").forEach(dropdown => updateOverflowLabel(dropdown, labels))
+  }, [labels])
   const contextMenuPanelRef = useRef<string | null>(null)
   // 标签栏方向变化不一定触发布局事件，方向观察器据此通知覆盖层圆角重新计算
   const overlayCornersRef = useRef<(() => void) | null>(null)
@@ -452,8 +550,8 @@ export function DockLayout({
   }, [])
 
   const defaultTabMenu = useCallback((params: GetTabContextMenuItemsParams) => {
-    return buildDefaultTabMenu(params, id => lockedPanelsRef.current.has(id), toggle, notifyHeaderPosition)
-  }, [notifyHeaderPosition, toggle])
+    return buildDefaultTabMenu(params, id => lockedPanelsRef.current.has(id), toggle, labels, notifyHeaderPosition)
+  }, [labels, notifyHeaderPosition, toggle])
 
   // 调用方菜单完整覆盖默认项；只有真的会弹出菜单时才记录被右键的标签，
   // 供关闭菜单后回焦。返回空数组抑制菜单时不能留下错误的回焦目标。
@@ -663,7 +761,7 @@ export function DockLayout({
       if (menu.dataset.ganMenuReady === "true") return
       menu.dataset.ganMenuReady = "true"
       menu.tabIndex = -1
-      menu.setAttribute("aria-label", "标签菜单")
+      if (!menu.hasAttribute("aria-label")) menu.setAttribute("aria-label", labelsRef.current.tabMenu)
       // 官方在下一帧把菜单推回停靠区内（上下各留 10px）；菜单比停靠区还高时顶部会被推出去裁掉。
       // 这里先按停靠区高度限制菜单，超出部分在菜单内滚动。
       const area = menu.closest(".dv-popover-anchor")?.parentElement
@@ -683,7 +781,7 @@ export function DockLayout({
       }
       menu.addEventListener("keydown", event => {
         if (event.key === "ArrowDown") { event.preventDefault(); focusItem(active + 1) }
-        else if (event.key === "ArrowUp") { event.preventDefault(); focusItem(active - 1) }
+        else if (event.key === "ArrowUp") { event.preventDefault(); focusItem(active < 0 ? items.length - 1 : active - 1) }
         else if (event.key === "Home") { event.preventDefault(); focusItem(0) }
         else if (event.key === "End") { event.preventDefault(); focusItem(items.length - 1) }
         else if ((event.key === "Enter" || event.key === " ") && active >= 0) {
@@ -696,12 +794,7 @@ export function DockLayout({
     }
 
     // 溢出入口
-    const updateLabel = (dropdown: HTMLElement) => {
-      const count = dropdown.querySelector("span")?.textContent?.trim() ?? ""
-      const label = count ? `显示隐藏的标签（${count}）` : "显示隐藏的标签"
-      dropdown.setAttribute("aria-label", label)
-      dropdown.title = label
-    }
+    const updateLabel = (dropdown: HTMLElement) => updateOverflowLabel(dropdown, labelsRef.current)
     // 同一停靠区内可能有多个溢出入口；aria-expanded 只跟随最近一次点击的入口。
     let activeDropdown: HTMLElement | null = null
     const enhanceDropdown = (dropdown: HTMLElement) => {
@@ -880,25 +973,24 @@ export function DockLayout({
     () => ({ watermark: watermarkComponent, emptyGroup: emptyGroupComponent }),
     [watermarkComponent, emptyGroupComponent],
   )
-  // 值引用稳定：宿主每次渲染（工作台里页面会高频更新）都不应让所有页签与固定标记跟着重渲染。
-  const locks = useMemo(() => ({ lockedPanels, toggle }), [lockedPanels, toggle])
-
   return (
-    <PanelLockContext.Provider value={locks}>
-      <DockSurfaceContext.Provider value={surface}>
-        <DockviewReact
-          ref={rootRef}
-          theme={resolvedTheme}
-          dndStrategy={dndStrategy}
-          closeEmptyGroups={closeEmptyGroups}
-          watermarkComponent={DockWatermarkHost}
-          defaultTabComponent={defaultTabComponent}
-          getTabContextMenuItems={resolveTabMenu}
-          className={cn("min-h-0 min-w-0", className)}
-          {...props}
-          onReady={event => { setApi(event.api); onReady(event) }}
-        />
-      </DockSurfaceContext.Provider>
-    </PanelLockContext.Provider>
+    <DockLayoutLabelsContext.Provider value={labels}>
+      <PanelLockContext.Provider value={lockedPanels}>
+        <DockSurfaceContext.Provider value={surface}>
+          <DockviewReact
+            ref={rootRef}
+            theme={resolvedTheme}
+            dndStrategy={dndStrategy}
+            closeEmptyGroups={closeEmptyGroups}
+            watermarkComponent={DockWatermarkHost}
+            defaultTabComponent={defaultTabComponent}
+            getTabContextMenuItems={resolveTabMenu}
+            className={cn("min-h-0 min-w-0", className)}
+            {...props}
+            onReady={event => { setApi(event.api); onReady(event) }}
+          />
+        </DockSurfaceContext.Provider>
+      </PanelLockContext.Provider>
+    </DockLayoutLabelsContext.Provider>
   )
 }

@@ -2,6 +2,8 @@ import * as React from "react"
 import { Search } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { ButtonGroup } from "@/components/ui/button-group"
 
 export interface ScopebarOption {
   value: string
@@ -27,19 +29,10 @@ function ToolbarGroup({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement> & { segmented?: boolean }) {
-  return (
-    <div
-      data-slot="toolbar-group"
-      className={cn(
-        "gan-no-drag inline-flex shrink-0 items-center",
-        segmented
-          ? "rounded-[5px] shadow-[0_1px_1px_rgb(0_0_0/6%)] [&>button]:rounded-none [&>button]:px-(--space-2xl) [&>button:first-child]:rounded-l-[5px] [&>button:last-child]:rounded-r-[5px] [&>button+button]:border-l [&>button+button]:border-black/10"
-          : "gap-(--space-sm)",
-        className,
-      )}
-      {...props}
-    />
-  )
+  if (segmented) {
+    return <ButtonGroup data-toolbar-group="" className={cn("gan-no-drag shrink-0", className)} {...props} />
+  }
+  return <div data-slot="toolbar-group" data-toolbar-group="" className={cn("gan-no-drag inline-flex shrink-0 items-center gap-(--space-sm)", className)} {...props} />
 }
 function ToolbarSeparator({ className, ...props }: React.HTMLAttributes<HTMLSpanElement>) {
   return (
@@ -54,64 +47,21 @@ function ToolbarSeparator({ className, ...props }: React.HTMLAttributes<HTMLSpan
     />
   )
 }
-function ToolbarButton({
-  variant = "secondary",
-  size = "sm",
-  active,
-  className,
-  ...props
-}: React.ComponentProps<typeof Button>) {
-  return (
-    <Button
-      variant={variant}
-      size={size}
-      active={active}
-      className={cn(
-        "data-active:bg-[var(--toolbar-active)] data-active:shadow-flat",
-        className,
-      )}
-      {...props}
-    />
-  )
+function ToolbarButton({ size = "sm", ...props }: React.ComponentProps<typeof Button>) {
+  return <Button size={size} {...props} />
 }
 function ToolbarSearch({ className, ...props }: React.InputHTMLAttributes<HTMLInputElement>) {
   return (
-    <label
-      data-slot="toolbar-search"
-      className={cn(
-        "gan-no-drag flex h-(--size-control-md) w-36 shrink-0 items-center rounded-[4px] bg-[var(--toolbar-search)] text-xs shadow-well",
-        className,
-      )}
-    >
-      <Search aria-hidden className="ml-2 size-[13px] shrink-0 text-muted-foreground" />
-      <input
-        type="search"
-        aria-label={props["aria-label"] ?? "Search"}
-        placeholder="Search"
-        className="h-full min-w-0 flex-1 border-0 bg-transparent px-(--space-md) text-xs outline-none placeholder:text-dim-foreground"
-        {...props}
-      />
+    <label data-slot="toolbar-search" className={cn("gan-no-drag relative flex w-36 shrink-0 items-center", className)}>
+      <Search aria-hidden className="pointer-events-none absolute start-2 z-1 size-[13px] text-muted-foreground" />
+      <Input type="search" aria-label={props["aria-label"] ?? "Search"} placeholder="Search" className="ps-7" {...props} />
     </label>
   )
 }
 function Scope({
-  active,
-  className,
-  ...props
+  active, className, ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
-  return (
-    <button
-      type="button"
-      data-slot="scope"
-      data-active={active || undefined}
-      aria-pressed={active}
-      className={cn(
-        "gan-no-drag inline-flex h-(--size-scope-item) shrink-0 cursor-default items-center justify-center gap-[5px] rounded-[4px] border-0 bg-transparent px-[9px] text-small leading-[11px] font-medium text-muted-foreground dark:text-white/52 outline-none select-none disabled:pointer-events-none disabled:opacity-(--state-disabled-opacity) enabled:hover:not-data-active:bg-(--state-hover-control) enabled:hover:not-data-active:text-foreground dark:enabled:hover:not-data-active:text-white/75 data-active:bg-[var(--scope-active)] data-active:text-foreground dark:data-active:text-white/95 data-active:shadow-raised [&_svg]:size-3",
-        className,
-      )}
-      {...props}
-    />
-  )
+  return <Button data-scope="" size="xs" variant="ghost" active={active} className={cn("h-(--size-scope-item)", className)} {...props} />
 }
 function Scopebar({
   options,
@@ -139,8 +89,8 @@ function Scopebar({
     >
       {label != null && (
         <>
-          <span className="mr-[9px] shrink-0 text-small font-medium text-muted-foreground dark:text-white/75">{label}</span>
-          <ToolbarSeparator className="mr-2 h-3.5" />
+          <span className="me-[9px] shrink-0 text-small font-medium text-muted-foreground">{label}</span>
+          <ToolbarSeparator className="me-2 h-3.5" />
         </>
       )}
       {options?.map((option) => (

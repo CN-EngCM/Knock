@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { OptionCombobox } from "@/components/OptionCombobox";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -36,13 +36,14 @@ const EFFORT_LABEL: Record<AiEffortId, MessageKey> = {
 // 供应商显示名：与 AiTool/AiSection 同一份手工对齐（server/schemas.AI_PROVIDER_IDS）
 const PROVIDER_LABEL: Record<AiProviderId, string> = { deepseek: "DeepSeek", zhipu: "智谱" };
 
-/** 绑定模型下拉的哨兵 value：Radix Select 不允许空串 value，用非法模型 id 代表「未绑定」 */
+/** “未绑定”选项的值，与真实模型标识区分。 */
 const NO_MODEL = ":unbound";
 
 /** 专家编辑对话框（新建 / 修改共用）。编辑态自持、关闭即丢；
  *  保存与删除成功都先 loadExperts() 刷新共享 store 再关——左栏列表与搜索框推荐同步刷新 */
 export function EditExpertDialog({ target, models, onClose }: Props) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const experts = useExperts();
     // 回填只在挂载时做一次（父组件条件渲染保证开一次挂一次），共享 store 后续刷新不打扰表单
     const editing: Expert | null = target === "new" ? null : (experts.find((e) => e.id === target) ?? null);
@@ -63,11 +64,11 @@ export function EditExpertDialog({ target, models, onClose }: Props) {
         try {
             const r = target === "new" ? await api.createExpert(input) : await api.updateExpert(target, input);
             if (!r.ok) {
-                toast.error(t("toast.error"));
+                toast({ title: t("toast.error"), variant: "error" });
                 return;
             }
             await loadExperts(); // 先刷共享 store 再关，失败时对话框不关可重试
-            toast.success(t("toast.saved"));
+            toast({ title: t("toast.saved"), variant: "success" });
             // 新建成功即切到新专家（编辑既有专家不动当前选中）
             if (target === "new") setActive(r.data.id);
             onClose();
@@ -87,7 +88,7 @@ export function EditExpertDialog({ target, models, onClose }: Props) {
         try {
             const r = await api.deleteExpert(target);
             if (!r.ok) {
-                toast.error(t("toast.error"));
+                toast({ title: t("toast.error"), variant: "error" });
                 setConfirmDelete(false);
                 return;
             }
@@ -95,7 +96,7 @@ export function EditExpertDialog({ target, models, onClose }: Props) {
             const fresh = await loadExperts();
             // 删的是活跃专家 → 切到删除后列表的第一个；fresh 拉取失败则保持原选中
             if (fresh && getActive() === target) setActive(fresh[0]?.id ?? null);
-            toast.success(t("toast.deleted"));
+            toast({ title: t("toast.deleted"), variant: "success" });
             onClose();
         } finally {
             setBusy(false);
@@ -153,18 +154,12 @@ export function EditExpertDialog({ target, models, onClose }: Props) {
 
                     <FormRow>
                         <FieldLabel>{t("ai.effort")}</FieldLabel>
-                        <Select value={effort} onValueChange={(v) => setEffort(v as AiEffortId)}>
-                            <SelectTrigger className="w-full">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {EFFORT_IDS.map((id) => (
-                                    <SelectItem key={id} value={id}>
-                                        {t(EFFORT_LABEL[id])}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        <OptionCombobox
+                            value={effort}
+                            onValueChange={setEffort}
+                            aria-label={t("ai.effort")}
+                            options={EFFORT_IDS.map((id) => ({ value: id, label: t(EFFORT_LABEL[id]) }))}
+                        />
                     </FormRow>
 
                     <FormRow>
@@ -174,19 +169,18 @@ export function EditExpertDialog({ target, models, onClose }: Props) {
 
                     <FormRow>
                         <FieldLabel>{t("ai.bindModel")}</FieldLabel>
-                        <Select value={modelId || NO_MODEL} onValueChange={(v) => setModelId(v === NO_MODEL ? "" : v)}>
-                            <SelectTrigger className="w-full">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value={NO_MODEL}>{t("ai.unbound")}</SelectItem>
-                                {(models ?? []).map((m) => (
-                                    <SelectItem key={m.id} value={m.id}>
-                                        {PROVIDER_LABEL[m.provider]} · {m.model}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        <OptionCombobox
+                            value={modelId || NO_MODEL}
+                            onValueChange={(value) => setModelId(value === NO_MODEL ? "" : value)}
+                            aria-label={t("ai.bindModel")}
+                            options={[
+                                { value: NO_MODEL, label: t("ai.unbound") },
+                                ...(models ?? []).map((model) => ({
+                                    value: model.id,
+                                    label: `${PROVIDER_LABEL[model.provider]} · ${model.model}`,
+                                })),
+                            ]}
+                        />
                     </FormRow>
                 </div>
 

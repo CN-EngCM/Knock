@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./dialog";
 import { FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/i18n/useI18n";
@@ -22,6 +22,7 @@ type Props = {
 // 单行名称输入弹窗：打开即回填当前名，提交交给调用方落库
 export function NameDialog({ open, initialName, title, label, maxLength = 50, onClose, onSubmit }: Props) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const [name, setName] = useState("");
     const [saving, setSaving] = useState(false);
 
@@ -32,7 +33,7 @@ export function NameDialog({ open, initialName, title, label, maxLength = 50, on
     async function handleSubmit(e: React.FormEvent) {
         e.preventDefault();
         if (!name.trim()) {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             return;
         }
         setSaving(true);
@@ -40,7 +41,7 @@ export function NameDialog({ open, initialName, title, label, maxLength = 50, on
             await onSubmit(name.trim());
             onClose();
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         } finally {
             setSaving(false);
         }

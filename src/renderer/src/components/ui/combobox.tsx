@@ -34,6 +34,8 @@ type ComboboxRootProps<
 type ComboboxChangeDetails = ComboboxPrimitive.Root.OpenChangeEventDetails
 
 interface ComboboxBehavior {
+  /** 根控件禁用时，输入区和展开按钮一起禁用。 */
+  disabled: boolean
   /** 选择框模式是否生效（`selectOnly` 或 `editable={false}`，且不是多选）。 */
   strict: boolean
   open: boolean
@@ -130,8 +132,8 @@ function Combobox<
   }
 
   const behavior = React.useMemo<ComboboxBehavior>(
-    () => ({ strict, open, setOpen, registerNonEditable }),
-    [strict, open, setOpen, registerNonEditable]
+    () => ({ strict, open, disabled: Boolean(props.disabled), setOpen, registerNonEditable }),
+    [strict, open, props.disabled, setOpen, registerNonEditable]
   )
   const root = (
     <ComboboxBehaviorContext.Provider value={behavior}>
@@ -172,7 +174,7 @@ function ComboboxTrigger({
       {...props}
     >
       {children}
-      <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
+      <ChevronDownIcon className="gan-popup-arrow pointer-events-none size-4 text-muted-foreground" />
     </ComboboxPrimitive.Trigger>
   )
 }
@@ -302,7 +304,7 @@ type ComboboxInputBlurEvent = Parameters<NonNullable<ComboboxPrimitive.Input.Pro
 function ComboboxInput({
   className,
   children,
-  disabled = false,
+  disabled: inputDisabled,
   showTrigger = true,
   showClear = false,
   size = "default",
@@ -322,7 +324,7 @@ function ComboboxInput({
 }: Omit<ComboboxPrimitive.Input.Props, "size"> & {
   showTrigger?: boolean
   showClear?: boolean
-  /** 与 `Select` 的 `size` 一致；`sm` 取 `--size-control-sm`。 */
+  /** 控件尺寸；`sm` 取 `--size-control-sm`。 */
   size?: "default" | "sm"
   /**
    * `false` 时外观不变但不能输入：无文本光标、不可选中文本，点击输入框任意位置展开列表，
@@ -336,6 +338,7 @@ function ComboboxInput({
   clearLabel?: string
 }) {
   const behavior = React.useContext(ComboboxBehaviorContext)
+  const disabled = Boolean(inputDisabled || behavior?.disabled)
   const nonEditable = !editable
   const registerNonEditable = behavior?.registerNonEditable
   React.useLayoutEffect(() => {
@@ -344,7 +347,16 @@ function ComboboxInput({
   }, [nonEditable, registerNonEditable])
 
   const typeahead = React.useRef({ buffer: "", timer: 0, run: 0 })
-  React.useEffect(() => () => window.clearTimeout(typeahead.current.timer), [])
+  // 每次关闭或卸载都结束本轮前缀搜索，旧的异步高亮不能落入下一次展开的列表。
+  React.useLayoutEffect(() => {
+    if (!behavior?.open) return
+    const state = typeahead.current
+    return () => {
+      window.clearTimeout(state.timer)
+      state.buffer = ""
+      state.run++
+    }
+  }, [behavior?.open])
 
   const openList = (input: HTMLInputElement) => pressArrow(input, "ArrowDown")
   const runTypeahead = (input: HTMLInputElement, character: string) => {
@@ -364,6 +376,7 @@ function ComboboxInput({
     // 弹层随开合状态挂载，等选项出现后再跳。
     let frames = 0
     const wait = () => {
+      if (!input.isConnected || state.run !== run) return
       if (listOptions(input).length > 0 || ++frames > 30) move()
       else requestAnimationFrame(wait)
     }
@@ -447,9 +460,9 @@ function ComboboxInput({
       onClick={nonEditable ? handleGroupClick : undefined}
     >
       <ComboboxPrimitive.Input
+        disabled={disabled || undefined}
         render={
           <InputGroupInput
-            disabled={disabled}
             className={nonEditable ? "caret-transparent select-none selection:bg-transparent" : undefined}
           />
         }
@@ -521,6 +534,7 @@ function ComboboxContent({
   alignOffset = 0,
   anchor,
   ref,
+  onWheel,
   ...props
 }: ComboboxPrimitive.Popup.Props &
   Pick<
@@ -541,9 +555,15 @@ function ComboboxContent({
         <ComboboxPrimitive.Popup
           data-slot="combobox-content"
           data-chips={!!anchor}
-          className={cn("group/combobox-content relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-md bg-popover text-popover-foreground shadow-overlay ring-1 ring-(--elevation-overlay-border) data-open:duration-(--motion-quick-in) data-closed:duration-(--motion-quick-out) data-open:ease-(--motion-ease) data-closed:ease-(--motion-ease-exit) data-[chips=true]:min-w-(--anchor-width) *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:border-input/30 *:data-[slot=input-group]:bg-input/30 *:data-[slot=input-group]:shadow-none *:data-[slot=input-group]:dark:shadow-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0", className )}
+          // 按选项内容扩宽，最小宽度也受可用空间约束，避免窄窗口内被输入框撑出屏幕。
+          className={cn("group/combobox-content relative max-h-(--available-height) w-max max-w-(--available-width) min-w-[min(var(--available-width),calc(var(--anchor-width)+--spacing(7)))] origin-(--transform-origin) overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-overlay ring-1 ring-(--elevation-overlay-border) data-open:duration-(--motion-quick-in) data-closed:duration-(--motion-quick-out) data-open:ease-(--motion-ease) data-closed:ease-(--motion-ease-exit) data-[chips=true]:min-w-[min(var(--anchor-width),var(--available-width))] *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:border-input/30 *:data-[slot=input-group]:bg-input/30 *:data-[slot=input-group]:shadow-none *:data-[slot=input-group]:dark:shadow-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0", className )}
           {...props}
           ref={overlayRef}
+          onWheel={event => {
+            // 弹层挂在 body 下，阻止 Radix 模态层的 document 滚动锁拦截列表滚轮。
+            event.stopPropagation()
+            onWheel?.(event)
+          }}
         />
       </ComboboxPrimitive.Positioner>
     </ComboboxPrimitive.Portal>
@@ -572,7 +592,7 @@ function ComboboxItem({
     <ComboboxPrimitive.Item
       data-slot="combobox-item"
       className={cn(
-        "relative flex w-full cursor-default items-center gap-(--space-md) h-(--size-item) rounded-sm py-0 pe-8 ps-(--space-sm) text-xs outline-hidden select-none data-highlighted:bg-primary data-highlighted:text-primary-foreground data-disabled:pointer-events-none data-disabled:opacity-(--state-disabled-opacity) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex w-full min-h-(--size-item) cursor-default items-center gap-(--space-md) rounded-sm py-0.5 pe-8 ps-(--space-sm) text-xs wrap-anywhere outline-hidden select-none data-highlighted:bg-primary-fill data-highlighted:text-primary-foreground data-disabled:pointer-events-none data-disabled:opacity-(--state-disabled-opacity) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -682,7 +702,7 @@ function ComboboxChip({
       {showRemove && (
         <ComboboxPrimitive.ChipRemove
           render={<Button appearance="standard" variant="ghost" size="icon-xs" className="combobox-chip-remove" />}
-          className="-ms-1 opacity-50 hover:opacity-100"
+          className="-ms-1 opacity-65 hover:opacity-100"
           data-slot="combobox-chip-remove"
           aria-label={typeof children === "string" ? "Remove " + children : "Remove item"}
         >
@@ -700,7 +720,7 @@ function ComboboxChipsInput({
   return (
     <ComboboxPrimitive.Input
       data-slot="combobox-chip-input"
-      className={cn("min-w-16 flex-1 cursor-default outline-none", className)}
+      className={cn("min-w-16 flex-1 cursor-default outline-none placeholder:text-dim-foreground", className)}
       {...props}
     />
   )

@@ -115,6 +115,7 @@
     --color-secondary: var(--secondary);
     --color-primary-foreground: var(--primary-foreground);
     --color-primary: var(--primary);
+    --color-primary-fill: color-mix(in srgb, var(--primary) 74%, #162447);
     --color-popover-foreground: var(--popover-foreground);
     --color-popover: var(--popover);
     --color-card-foreground: var(--card-foreground);
@@ -276,7 +277,6 @@
     --action-auto-foreground: #181819;
     --action-auto-control: rgb(0 0 0 / 4%);
     /* 已弃用，等同 --elevation-overlay。 */
-    --shadow-toast: var(--elevation-overlay);
     /* 侧栏选中态与语义状态色（主题刷新新增）。 */
     --sidebar-selected: #d0d6dc;
     --sidebar-selected-foreground: #1d1d1e;
@@ -292,6 +292,7 @@
     --file-button-top: #dce2e9;
     --file-button-bottom: #dce2e9;
     --file-button-edge: rgb(22 23 24 / 10%);
+    --switch-track: #79808a;
     --switch-thumb: #ffffff;
 }
 
@@ -411,7 +412,6 @@
     --action-auto-slider-well: #1b1c1f;
     --action-auto-foreground: var(--sidebar-foreground);
     --action-auto-control: var(--action-control);
-    --shadow-toast: var(--elevation-overlay);
     /* 侧栏选中态与语义状态色（主题刷新新增）。 */
     --sidebar-selected: color-mix(in srgb, var(--primary) 22%, #26272b);
     --sidebar-selected-foreground: #ffffff;
@@ -427,7 +427,8 @@
     --file-button-top: #5c5e66;
     --file-button-bottom: #52545c;
     --file-button-edge: #2a2b30;
-    --switch-thumb: var(--foreground);
+    --switch-track: #7c8087;
+    --switch-thumb: #f5f6f8;
 }
 
 /* 与主题无关的令牌：动效档位、图标线宽、滚动条占位宽度。
@@ -562,6 +563,7 @@
     --state-pressed-overlay: rgb(255 255 255 / 8%);
     --state-selected: color-mix(in srgb, var(--primary) 14%, transparent);
     --state-selected-foreground: var(--foreground);
+    --state-selected-marker: var(--primary);
     --state-selected-inactive: rgb(0 0 0 / 7%);
     --state-selected-inactive-foreground: var(--foreground);
     /* 已弃用，等同 --state-selected-inactive。 */
@@ -732,6 +734,227 @@
     }
 }
 
+/* 按压层继承内容排列，外框和点击区域不参与变形。 */
+.gan-pressable-content {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: inherit;
+    flex-wrap: inherit;
+    align-items: inherit;
+    justify-content: inherit;
+    gap: inherit;
+}
+
+:is(
+        [data-slot="button"][data-variant="default"],
+        [data-slot="button"][data-variant="primary"],
+        [data-slot="button"][data-variant="secondary"],
+        [data-slot="button"][data-variant="destructive"]
+    ):not(:disabled):not([aria-disabled="true"]):not([aria-invalid="true"]):active {
+    box-shadow:
+        inset 0 0 0 100px var(--state-pressed-overlay),
+        var(--elevation-sunken);
+
+    /* 深色表面按入后由上内沿投影，收起凸起时的顶边高光。 */
+    @variant dark {
+        &::before {
+            opacity: 0;
+        }
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .gan-pressable > .gan-pressable-content {
+        transition: transform var(--motion-standard-in) var(--motion-ease);
+    }
+
+    /* 键盘激活保留即时材质反馈，指针按压只移动内容。 */
+    .gan-pressable:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):not(
+            [data-variant="link"]
+        ):active:not(:focus-visible)
+        > .gan-pressable-content {
+        transform: translateY(var(--pressable-offset, 0.5px)) scale(var(--pressable-scale, 0.98));
+        transition-duration: var(--motion-quick-in);
+    }
+
+    /* 图标、工具栏和相连组采用下沉反馈，保持边框与相邻项连续。 */
+    :is([data-slot="button-group"], [data-slot="toggle-group"], [data-slot="toolbar"])
+        .gan-pressable
+        > .gan-pressable-content,
+    .gan-pressable[data-size^="icon"] > .gan-pressable-content {
+        --pressable-offset: 1px;
+        --pressable-scale: 1;
+    }
+
+    .gan-pressable:is(:focus-visible, :disabled, [aria-disabled="true"], [data-disabled]) > .gan-pressable-content {
+        transform: none;
+        transition: none;
+    }
+}
+
+/* 网格裁出可见高度，内容保持自然尺寸；连续反向切换时从当前行高继续。 */
+.gan-fold {
+    display: grid;
+    grid-template-rows: minmax(0, 0fr);
+    align-items: start;
+    overflow: clip;
+    visibility: hidden;
+    transition:
+        grid-template-rows var(--motion-standard-out) var(--motion-ease-exit),
+        visibility 0s var(--motion-standard-out);
+}
+.gan-fold[data-state="open"],
+.gan-fold:has(> [data-state="open"]) {
+    grid-template-rows: minmax(0, 1fr);
+    visibility: visible;
+    transition: grid-template-rows var(--motion-standard-in) var(--motion-ease);
+}
+/* Radix 收起后隐藏内容节点，外层也不应占用父布局的间距。 */
+.gan-fold:has(> [hidden]),
+.gan-fold:empty {
+    display: contents;
+}
+@media (prefers-reduced-motion: no-preference) {
+    /* 退出动画让 Radix 保留内容，行高过渡期间禁止操作即将隐藏的控件。 */
+    .gan-fold:not([data-state]) > [data-state="closed"] {
+        animation: gan-fold-exit var(--motion-standard-out);
+    }
+}
+@keyframes gan-fold-exit {
+    from,
+    to {
+        interactivity: inert;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .gan-fold,
+    .gan-fold[data-state="open"],
+    .gan-fold:has(> [data-state="open"]) {
+        transition: none;
+    }
+}
+@utility gan-popup-arrow {
+    [aria-expanded="true"] > &,
+    [aria-expanded="true"] > [data-slot="pressable-content"] > & {
+        rotate: 180deg;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        transition: rotate var(--motion-quick-in) var(--motion-ease);
+    }
+}
+
+/* 桌面指针反馈只改变内缘和材质，保留原始命中区、圆角和三档密度。 */
+@layer components {
+    @media (hover: hover) and (pointer: fine) {
+        :where([data-slot="input"], [data-slot="textarea"], [data-slot="input-group"]):hover:not(
+                :focus-within,
+                :disabled,
+                [readonly],
+                [aria-invalid="true"]
+            ):not(:has(:disabled, [aria-invalid="true"])) {
+            --control-input-edge: color-mix(in srgb, var(--foreground) 38%, var(--control-input-background));
+        }
+        :where([data-slot="control-value"]:not([aria-disabled="true"])):hover {
+            background-color: var(--state-hover-control);
+            cursor: ns-resize;
+        }
+    }
+}
+
+/* 在工具区内只压暗选择控件表面，外框、指示件和相邻行不移动。 */
+@media (hover: hover) and (pointer: fine) {
+    :where([data-slot="checkbox"], [data-slot="radio-group-item"], [data-slot="switch"]):enabled:active:not(
+            :focus-visible
+        ) {
+        filter: brightness(0.93);
+    }
+    :where([data-slot="switch"]):enabled:hover:not(:active) [data-slot="switch-thumb"] {
+        box-shadow:
+            var(--elevation-raised),
+            0 0 0 1px color-mix(in srgb, var(--foreground) 20%, transparent);
+    }
+}
+
+/* 默认弹层只在超出可用高度时滚动；使用 utilities 指定的独立正文滚动区仍优先。 */
+@layer components {
+    :where([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+        max-height: calc(100dvh - 2rem);
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+    }
+    :where([data-slot="sheet-content"]) {
+        max-height: 100dvh;
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+    }
+    :where(
+        [data-slot="dialog-title"],
+        [data-slot="alert-dialog-title"],
+        [data-slot="sheet-title"],
+        [data-slot="drawer-title"],
+        [data-slot="dialog-description"],
+        [data-slot="alert-dialog-description"],
+        [data-slot="sheet-description"],
+        [data-slot="drawer-description"]
+    ) {
+        min-inline-size: 0;
+        overflow-wrap: anywhere;
+    }
+    /* 仅内置角按钮占用标题末端，随密度和书写方向变化，不缩窄正文。 */
+    :where([data-slot="dialog-content"][data-corner-close], [data-slot="sheet-content"][data-corner-close])
+        > :where([data-slot="dialog-header"], [data-slot="sheet-header"])
+        > :where([data-slot="dialog-title"], [data-slot="sheet-title"]) {
+        padding-inline-end: var(--size-control-sm);
+    }
+}
+
+/* 子菜单保留触发项旁边的空间，空间不足时可借用触发项的宽度向内展开。 */
+@layer components {
+    .gan-menu-sub-content {
+        --menu-side-room: var(--radix-popper-available-width);
+        --menu-width-limit: min(100dvw, max(0px, calc(var(--menu-side-room) + var(--radix-popper-anchor-width))));
+        min-width: min(var(--menu-min-width), var(--menu-width-limit));
+        max-width: var(--menu-width-limit);
+    }
+    .gan-menu-sub-content[data-side="left"] {
+        translate: max(0px, calc(100% - var(--menu-side-room))) 0;
+    }
+    .gan-menu-sub-content[data-side="right"] {
+        translate: min(0px, calc(var(--menu-side-room) - 100%)) 0;
+    }
+}
+
+/* 轨道填充方向与原生 range 的最小值端一致，包括局部切换 dir 的栏。 */
+/* 原生范围输入沿用通用 Slider 的圆形手柄和轨道高度。 */
+.gan-range-input::-webkit-slider-runnable-track {
+    height: 3px;
+}
+.gan-range-input::-moz-range-track {
+    height: 3px;
+    background: transparent;
+}
+.gan-range-input::-webkit-slider-thumb {
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -4.5px;
+    border-radius: 50%;
+    background: var(--slider-standard-thumb);
+    box-shadow: var(--elevation-raised);
+}
+.gan-range-input::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--slider-standard-thumb);
+    box-shadow: var(--elevation-raised);
+}
+.gan-range-input:dir(rtl) {
+    --bar-fill-direction: to left;
+}
+
 /* 统一焦点环:键盘导航时可见。放在层外,优先级高于 utilities 层的 outline-none,
    组件无法用 outline-none 意外丢失键盘焦点提示 */
 :where(
@@ -755,17 +978,31 @@
     outline-offset: 1px;
 }
 
-/* 单行输入与标题栏输入通过背景色提示焦点，错误状态保留红色轮廓。 */
-:where(input[data-slot="input"], [data-slot="titlebar-well"] input):focus-visible {
+/* 输入框的焦点描边向内绘制，避免被工具面板的滚动区域裁切。 */
+:root
+    :where(
+        :is(input[data-slot="input"], textarea[data-slot="textarea"]):focus-visible,
+        [data-slot="input-group"]:has([data-slot="input-group-control"]:focus-visible)
+    ) {
+    --focus-outline-width: 2px;
+    outline: var(--focus-outline-width) solid var(--muted-foreground);
+    outline-offset: calc(-1 * var(--focus-outline-width));
+}
+
+/* 标题栏搜索框通过背景色提示焦点。 */
+:where([data-slot="titlebar-well"] input):focus-visible {
     outline: none;
 }
 
-:where(
-    input[data-slot="input"][aria-invalid="true"],
-    [data-slot="titlebar-well"] input[aria-invalid="true"]
-):focus-visible {
-    outline: 1px solid var(--destructive);
-    outline-offset: 0;
+:root
+    :where(
+        :is(input[data-slot="input"], textarea[data-slot="textarea"])[aria-invalid="true"]:focus-visible,
+        [data-slot="input-group"]:has([aria-invalid="true"]:focus-visible),
+        [data-slot="titlebar-well"] input[aria-invalid="true"]:focus-visible
+    ) {
+    --focus-outline-width: 1px;
+    outline: var(--focus-outline-width) solid var(--destructive);
+    outline-offset: calc(-1 * var(--focus-outline-width));
 }
 
 @layer base {
@@ -879,9 +1116,7 @@
     }
 }
 
-/* ── 浅色局部材质覆盖：普通填充按钮用实底与深色文字，悬停/按压改用低透明黑叠加
-   （浅色下白色叠加不可见）；Select 触发器按下/展开用黑色状态层。
-   上游的 .gan-surface-light / :not(.gan-surface-dark *) 分支已去掉，只保留 :root:not(.dark)。 ── */
+/* 浅色普通填充按钮用实底与深色文字，悬停和按压以低透明度黑色叠加。 */
 :root:not(.dark) [data-slot="button"][data-variant="secondary"]:not([data-active]) {
     color: var(--foreground);
 }
@@ -933,30 +1168,6 @@
         [data-pressed]
     ):not([data-active]) {
     background: #b91c1c;
-}
-
-/* 显式通知主题使用配套颜色（与跟随应用时的 --muted/--foreground/--border 取值一致），
-   跟随系统时由通知容器的实际主题决定。 */
-[data-sonner-toaster].toaster-explicit[data-sonner-theme="light"] {
-    --normal-bg: #e7e7eb;
-    --normal-text: #1d1d20;
-    --normal-border: rgb(20 20 40 / 13%);
-    /* 强制外观与页面外观可能相反，取与对应主题的 --elevation-overlay 相同的值。 */
-    --shadow-toast: inset 0 0.5px 0 rgb(255 255 255 / 90%), 0 1px 2px rgb(0 0 0 / 8%), 0 8px 24px rgb(0 0 0 / 14%);
-}
-[data-sonner-toaster].toaster-explicit[data-sonner-theme="dark"] {
-    --normal-bg: #34353a;
-    --normal-text: #e8e9ec;
-    --normal-border: #3a3b41;
-    --shadow-toast: inset 0 1px 0 rgb(255 255 255 / 7%), 0 5px 16px rgb(0 0 0 / 40%);
-}
-
-/* 浅色 Select 触发器按下或展开：状态层是黑色叠加（白色叠加在浅色填充上看不出按下），其余沿用凸起材质。 */
-:root:not(.dark) [data-slot="select-trigger"]:enabled:active,
-:root:not(.dark) [data-slot="select-trigger"]:enabled[data-state="open"] {
-    box-shadow:
-        inset 0 0 0 100px rgb(0 0 0 / 5%),
-        var(--elevation-raised);
 }
 
 @layer components {

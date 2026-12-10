@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./dialog";
 import { FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { OptionCombobox } from "@/components/OptionCombobox";
 import { Switch } from "@/components/ui/switch";
 import { IconPickerDialog } from "./IconPickerDialog";
 import { ShortcutPickerDialog } from "./ShortcutPickerDialog";
@@ -61,6 +61,7 @@ export function ItemDialog({
     onSubmit,
 }: Props) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     // 选的是新图标库里的图标时，库载入完要重画下面那个小预览
     useIconSets();
     const [kind, setKind] = useState<Kind>("bookmark");
@@ -142,7 +143,7 @@ export function ItemDialog({
         // 必填兜底：标题与目标不能为空
         const checkedTarget = kind === "bookmark" ? normalizeBookmarkUrl(target) : target.trim();
         if (!title.trim() || checkedTarget === "") {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             return;
         }
         if (checkedTarget === null) {
@@ -164,7 +165,7 @@ export function ItemDialog({
             });
             onClose();
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         } finally {
             setSaving(false);
         }
@@ -180,23 +181,20 @@ export function ItemDialog({
                 <form onSubmit={handleSubmit} className="grid gap-4">
                     <FormRow>
                         <FieldLabel htmlFor="item-kind">{t("item.kind")}</FieldLabel>
-                        <Select
+                        <OptionCombobox
+                            id="item-kind"
                             value={kind}
-                            onValueChange={(v) => {
-                                setKind(v as Kind);
+                            onValueChange={(value) => {
+                                setKind(value);
                                 setTargetInvalid(false);
                             }}
-                        >
-                            <SelectTrigger id="item-kind" className="w-full">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="bookmark">{t("item.kind.bookmark")}</SelectItem>
-                                <SelectItem value="app">{t("item.kind.app")}</SelectItem>
-                                <SelectItem value="file">{t("item.kind.file")}</SelectItem>
-                                <SelectItem value="command">{t("item.kind.command")}</SelectItem>
-                            </SelectContent>
-                        </Select>
+                            options={[
+                                { value: "bookmark", label: t("item.kind.bookmark") },
+                                { value: "app", label: t("item.kind.app") },
+                                { value: "file", label: t("item.kind.file") },
+                                { value: "command", label: t("item.kind.command") },
+                            ]}
+                        />
                     </FormRow>
 
                     <FormRow>

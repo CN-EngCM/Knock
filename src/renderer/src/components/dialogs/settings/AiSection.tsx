@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Check, Eye, EyeOff } from "lucide-react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { OptionCombobox } from "@/components/OptionCombobox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, type AiModelConfig, type AiProviderId } from "@/api/client";
 import { saveAiModels, useAiModels } from "@/lib/aiModels";
@@ -40,6 +40,7 @@ function complete(cfg: AiModelConfig): boolean {
  *  模型表来自共享 store，保存后 AiTool 立即看到新值 */
 export function AiSection() {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const aiModels = useAiModels();
     // 整表编辑态（id 是本地标识 UUID，新增时生成）
     const [list, setList] = useState<AiModelConfig[]>([]);
@@ -86,8 +87,8 @@ export function AiSection() {
         setSaving(true);
         const ok = await saveAiModels(list);
         setSaving(false);
-        if (ok) toast.success(t("toast.saved"));
-        else toast.error(t("toast.error"));
+        if (ok) toast({ title: t("toast.saved"), variant: "success" });
+        else toast({ title: t("toast.error"), variant: "error" });
     }
 
     // 配置未就绪时不渲染任何行（外壳的分节容器保持空态）
@@ -113,21 +114,15 @@ export function AiSection() {
                         <CardContent className="flex flex-col gap-2">
                             <FormRow>
                                 <FieldLabel htmlFor={`ai-provider-${cfg.id}`}>{t("settings.ai.provider")}</FieldLabel>
-                                <Select
+                                <OptionCombobox
+                                    id={`ai-provider-${cfg.id}`}
                                     value={cfg.provider}
-                                    onValueChange={(v) => patchCard(cfg.id, { provider: v as AiProviderId })}
-                                >
-                                    <SelectTrigger id={`ai-provider-${cfg.id}`} className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {PROVIDER_IDS.map((p) => (
-                                            <SelectItem key={p} value={p}>
-                                                {PROVIDER_LABEL[p]}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    onValueChange={(provider) => patchCard(cfg.id, { provider })}
+                                    options={PROVIDER_IDS.map((provider) => ({
+                                        value: provider,
+                                        label: PROVIDER_LABEL[provider],
+                                    }))}
+                                />
                             </FormRow>
 
                             <FormRow>

@@ -18,7 +18,7 @@ type MarkerProps = React.ComponentProps<"div"> & {
 }
 
 const shimmerClass =
-  "bg-[linear-gradient(90deg,var(--muted-foreground),var(--foreground)_45%,var(--muted-foreground))] bg-[length:200%_100%] bg-clip-text text-transparent animate-pulse motion-reduce:animate-none"
+  "bg-[linear-gradient(90deg,var(--muted-foreground),var(--foreground)_45%,var(--muted-foreground))] bg-[length:200%_100%] bg-clip-text text-transparent animate-pulse motion-reduce:animate-none forced-colors:bg-none forced-colors:text-[CanvasText] forced-colors:animate-none"
 
 function MarkerShimmer({ className, ...props }: React.ComponentProps<"span">) {
   return <span data-slot="marker-shimmer" className={cn(shimmerClass, className)} {...props} />
@@ -44,7 +44,7 @@ function Marker({
     className={cn(
       "relative flex min-h-4 w-full min-w-0 items-center gap-2 text-start text-xs leading-4 [&_a]:underline [&_a]:underline-offset-3 [&_a:hover]:text-foreground",
       align === "center" ? "justify-center" : align === "end" ? "justify-end" : "justify-start",
-      variant === "primary" ? "text-primary" : variant === "destructive" ? "text-destructive" : variant === "muted" ? "text-dim-foreground" : "text-muted-foreground",
+      variant === "primary" ? "text-(--button-standard-link)" : variant === "destructive" ? "text-destructive" : variant === "muted" ? "text-muted-foreground" : "text-foreground/80",
       resolvedStructure === "border" && "border-b border-line pb-2",
       className,
     )}
@@ -52,7 +52,7 @@ function Marker({
   >
     {resolvedStructure === "separator" && <span aria-hidden="true" data-slot="marker-separator" className="h-0 min-w-3 flex-1 border-t border-line" />}
     {icon && <span data-slot="marker-icon" aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">{icon}</span>}
-    <span data-slot="marker-content" className={cn("min-w-0 max-w-full break-words text-center", shimmer && shimmerClass)}>{children}</span>
+    <span data-slot="marker-content" className={cn("min-w-0 max-w-full wrap-anywhere", align === "center" ? "text-center" : align === "end" ? "text-end" : "text-start", shimmer && shimmerClass)}>{children}</span>
     {resolvedStructure === "separator" && <span aria-hidden="true" data-slot="marker-separator" className="h-0 min-w-3 flex-1 border-t border-line" />}
   </div>
 }

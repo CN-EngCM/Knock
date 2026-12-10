@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { StatusBar, StatusBarItem } from "@/components/ui/statusbar";
 import { Textarea } from "@/components/ui/textarea";
@@ -31,6 +31,7 @@ function locateError(input: string, e: unknown): { error: JsonError; pos: number
 
 export default function JsonTool({ initialInput }: { initialInput?: string | null }) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     const { text: input, setText: setInput } = useToolInput("json", initialInput);
     const [output, setOutput] = useState("");
     const [error, setError] = useState<JsonError | null>(null);
@@ -71,9 +72,9 @@ export default function JsonTool({ initialInput }: { initialInput?: string | nul
         if (!output) return;
         try {
             await navigator.clipboard.writeText(output);
-            toast.success(t("json.copied"));
+            toast({ title: t("json.copied"), variant: "success" });
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         }
     }
 

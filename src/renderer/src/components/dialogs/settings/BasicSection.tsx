@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { FieldDescription, FieldLabel } from "@/components/ui/field";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { OptionCombobox } from "@/components/OptionCombobox";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -76,6 +76,7 @@ export function BasicSection({
     onScratchMinutes,
 }: Props) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
     // Radix Dialog 关闭即卸载分节内容，挂载时拉一次即可，每次打开都会重新拉取
     const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
     const [hotkey, setHotkey] = useState<HotkeyId | null>(null);
@@ -131,12 +132,15 @@ export function BasicSection({
             const r = await api.setAutostart(!autostart.enabled);
             if (r.ok) {
                 setAutostart({ supported: true, enabled: r.data.enabled });
-                toast.success(r.data.enabled ? t("settings.autostart.enabled") : t("settings.autostart.disabled"));
+                toast({
+                    title: r.data.enabled ? t("settings.autostart.enabled") : t("settings.autostart.disabled"),
+                    variant: "success",
+                });
             } else {
-                toast.error(t("toast.error"));
+                toast({ title: t("toast.error"), variant: "error" });
             }
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         } finally {
             setBusy(false);
         }
@@ -149,15 +153,18 @@ export function BasicSection({
         try {
             const r = await api.setHotkey(next);
             if (r.ok) {
-                toast.success(t("settings.hotkey.saved"));
+                toast({ title: t("settings.hotkey.saved"), variant: "success" });
                 setHotkey(r.data.hotkey);
             } else {
                 if (prev) setHotkey(prev);
-                toast.error(r.error.kind === "conflict" ? t("settings.hotkey.conflict") : t("toast.error"));
+                toast({
+                    title: r.error.kind === "conflict" ? t("settings.hotkey.conflict") : t("toast.error"),
+                    variant: "error",
+                });
             }
         } catch {
             if (prev) setHotkey(prev);
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         }
     }
 
@@ -172,7 +179,7 @@ export function BasicSection({
             setBlockSaved(r.data.apps);
             setBlockText(r.data.apps.join("\n"));
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             setBlockText(blockSaved.join("\n"));
         }
     }
@@ -218,7 +225,7 @@ export function BasicSection({
             if (!r.ok) throw new Error(r.error.kind);
             setClipSec(r.data.seconds);
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             setClipSecEdit(String(clipSec));
         }
     }
@@ -232,9 +239,9 @@ export function BasicSection({
                     : e.reason === "occupied"
                       ? "settings.dataDir.err.occupied"
                       : "settings.dataDir.err.failed";
-            toast.error(t(key));
+            toast({ title: t(key), variant: "error" });
         } else {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         }
     }
 
@@ -246,7 +253,7 @@ export function BasicSection({
             const r = await api.changeDataDir(target);
             if (!r.ok) dataDirErrorToast(r.error);
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         } finally {
             setMigrating(false);
         }
@@ -263,15 +270,15 @@ export function BasicSection({
         <>
             <FormRow>
                 <FieldLabel>{t("settings.language")}</FieldLabel>
-                <Select value={lang} onValueChange={(v) => onChangeLang(v as Lang)}>
-                    <SelectTrigger className="w-full">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="zh">{t("settings.lang.zh")}</SelectItem>
-                        <SelectItem value="en">{t("settings.lang.en")}</SelectItem>
-                    </SelectContent>
-                </Select>
+                <OptionCombobox
+                    value={lang}
+                    onValueChange={onChangeLang}
+                    aria-label={t("settings.language")}
+                    options={[
+                        { value: "zh", label: t("settings.lang.zh") },
+                        { value: "en", label: t("settings.lang.en") },
+                    ]}
+                />
             </FormRow>
 
             {/* 主题：分段控件，即点即换（App 落库 + 全局换装）；单选取值不变，焦点改为 roving */}
@@ -302,18 +309,15 @@ export function BasicSection({
                 {hotkey === null ? (
                     <Spinner decorative className="size-3.5 text-dim-foreground" />
                 ) : (
-                    <Select value={hotkey} onValueChange={(v) => changeHotkey(v as HotkeyId)}>
-                        <SelectTrigger className="w-full">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {(Object.keys(HOTKEY_LABEL) as HotkeyId[]).map((id) => (
-                                <SelectItem key={id} value={id}>
-                                    {t(HOTKEY_LABEL[id])}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
+                    <OptionCombobox
+                        value={hotkey}
+                        onValueChange={changeHotkey}
+                        aria-label={t("settings.hotkey")}
+                        options={(Object.keys(HOTKEY_LABEL) as HotkeyId[]).map((id) => ({
+                            value: id,
+                            label: t(HOTKEY_LABEL[id]),
+                        }))}
+                    />
                 )}
             </FormRow>
 
@@ -369,20 +373,20 @@ export function BasicSection({
                     <Spinner decorative className="size-3.5 text-dim-foreground" />
                 ) : (
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <Select value={String(scratchMinutes)} onValueChange={(v) => void onScratchMinutes(Number(v))}>
-                            <SelectTrigger id="scratch-close" aria-describedby="scratch-close-warning" className="w-28">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {SCRATCH_MINUTES_OPTIONS.map((m) => (
-                                    <SelectItem key={m} value={String(m)}>
-                                        {m === 0
-                                            ? t("settings.scratchClose.off")
-                                            : `${m} ${t("settings.scratchClose.unit")}`}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        <OptionCombobox
+                            id="scratch-close"
+                            aria-describedby="scratch-close-warning"
+                            className="w-28"
+                            value={String(scratchMinutes)}
+                            onValueChange={(value) => void onScratchMinutes(Number(value))}
+                            options={SCRATCH_MINUTES_OPTIONS.map((minutes) => ({
+                                value: String(minutes),
+                                label:
+                                    minutes === 0
+                                        ? t("settings.scratchClose.off")
+                                        : `${minutes} ${t("settings.scratchClose.unit")}`,
+                            }))}
+                        />
                         <FieldDescription id="scratch-close-warning" className="font-medium text-foreground">
                             {t("settings.scratchClose.warning")}
                         </FieldDescription>
@@ -435,18 +439,15 @@ export function BasicSection({
                 {shell === null || termCfg === null ? (
                     <Spinner decorative className="size-3.5 text-dim-foreground" />
                 ) : (
-                    <Select value={shell} onValueChange={(v) => changeShell(v as ShellId)}>
-                        <SelectTrigger className="w-full">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {termCfg.shells.map((s) => (
-                                <SelectItem key={s.id} value={s.id}>
-                                    {s.id === "auto" ? `${s.id} · ${t("settings.term.shellAuto")}` : s.id}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
+                    <OptionCombobox
+                        value={shell}
+                        onValueChange={changeShell}
+                        aria-label={t("settings.term.shell")}
+                        options={termCfg.shells.map(({ id }) => ({
+                            value: id,
+                            label: id === "auto" ? `${id} · ${t("settings.term.shellAuto")}` : id,
+                        }))}
+                    />
                 )}
             </FormRow>
             <FieldDescription className="-mt-1 px-1 text-small text-dim-foreground">

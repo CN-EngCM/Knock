@@ -11,7 +11,7 @@ import {
     useState,
     type CSSProperties,
 } from "react";
-import { toast } from "sonner";
+import { useToastManager } from "@/components/ui/toast";
 import { ArrowUpToLine, Pin, Plus, Settings2 } from "lucide-react";
 import {
     api,
@@ -31,7 +31,6 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Marker } from "@/components/ui/marker";
 import { Spinner } from "@/components/ui/spinner";
-import { Toaster } from "@/components/ui/sonner";
 import { Titlebar, TitlebarWell } from "@/components/ui/titlebar";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { LauncherList } from "./components/LauncherList";
@@ -114,6 +113,7 @@ function useRpcValue<T>(load: () => Promise<ApiResult<T>>): [T | null, Dispatch<
 
 export default function App() {
     const { t, lang, setLang } = useI18n();
+    const { toast } = useToastManager();
     const [serverOk, setServerOk] = useState<boolean | null>(null);
     const [items, setItems] = useState<Item[]>([]);
     // 本机目录条目 id：file 类型同时表示文件与文件夹，只能运行时 stat 判定，
@@ -174,14 +174,14 @@ export default function App() {
             setTreeOpenFor(null);
             const r = await api.setActiveWorkspace(id);
             if (!r.ok) {
-                toast.error(t("toast.error"));
+                toast({ title: t("toast.error"), variant: "error" });
                 return false;
             }
             const next = await api.getWorkspaces();
             if (next.ok) setWsData(next.data);
             return true;
         },
-        [t, setWsData],
+        [t, setWsData, toast],
     );
     // 工作区数据以服务端为准：任何变更后重拉，界面不自留副本
     const refreshWorkspaces = useCallback(async () => {
@@ -205,7 +205,7 @@ export default function App() {
         if (!created.ok) throw new Error(created.error.kind);
         await refreshWorkspaces();
         const active = await api.setActiveWorkspace(created.data.id);
-        if (!active.ok) toast.error(t("toast.error"));
+        if (!active.ok) toast({ title: t("toast.error"), variant: "error" });
         await refreshWorkspaces();
     }
 
@@ -216,7 +216,7 @@ export default function App() {
         if (!picked.ok || picked.data === null) return;
         const r = await api.updateWorkspaceFolder(workspace.id, picked.data);
         if (!r.ok) {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             return;
         }
         await refreshWorkspaces();
@@ -226,7 +226,7 @@ export default function App() {
     async function renameWorkspace(workspace: Workspace, name: string) {
         const r = await api.renameWorkspace(workspace.id, name);
         if (!r.ok) {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             return;
         }
         await refreshWorkspaces();
@@ -236,7 +236,7 @@ export default function App() {
     async function changeWorkspaceColor(workspace: Workspace, color: string | null) {
         const r = await api.setWorkspaceColor(workspace.id, color);
         if (!r.ok) {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             return;
         }
         await refreshWorkspaces();
@@ -347,10 +347,10 @@ export default function App() {
                 setTheme(prev);
                 applyTheme(prev);
                 window.knock.setTheme(prev);
-                toast.error(t("toast.error"));
+                toast({ title: t("toast.error"), variant: "error" });
             }
         },
-        [theme, t],
+        [theme, t, toast],
     );
 
     // 启动顺序：先取运行环境（platform），再拉数据。
@@ -378,7 +378,7 @@ export default function App() {
             apply(r.data);
             return true;
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             return false;
         }
     }
@@ -416,12 +416,12 @@ export default function App() {
                 const r = await fn();
                 if (!r.ok) throw new Error(r.error.kind);
                 await refresh();
-                if (successMsg) toast.success(successMsg);
+                if (successMsg) toast({ title: successMsg, variant: "success" });
             } catch {
-                toast.error(t("toast.error"));
+                toast({ title: t("toast.error"), variant: "error" });
             }
         },
-        [refresh, t],
+        [refresh, t, toast],
     );
 
     // 断线自动重试：主进程与渲染进程同生命周期，此态基本只在启动瞬间出现；
@@ -437,9 +437,9 @@ export default function App() {
     // 打开/启动类失败的统一提示：missing/failed 带具体路径（launcher.ts 约定），其余通用文案
     function apiErrorToast(e: ApiError) {
         if (e.kind === "missing" || e.kind === "failed") {
-            toast.error(`${t("launch.missing")}: ${e.path}`);
+            toast({ title: `${t("launch.missing")}: ${e.path}`, variant: "error" });
         } else {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         }
     }
 
@@ -470,7 +470,7 @@ export default function App() {
             if (r.ok) window.knock.hideWindow();
             else apiErrorToast(r.error);
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         }
     }
 
@@ -508,7 +508,7 @@ export default function App() {
             if (r.ok) window.knock.hideWindow();
             else apiErrorToast(r.error);
         } catch {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
         }
     }
 
@@ -707,8 +707,9 @@ export default function App() {
         const r = await api.ptySpawn(req ? { cwd: req.cwd, label: req.label } : undefined);
         if (!r.ok) {
             // 命令条目的工作目录不存在：与 App 启动失败同口径（launch.missing + 路径）
-            if (r.error.kind === "missing") toast.error(`${t("launch.missing")}: ${r.error.path}`);
-            else toast.error(t("toast.error"));
+            if (r.error.kind === "missing")
+                toast({ title: `${t("launch.missing")}: ${r.error.path}`, variant: "error" });
+            else toast({ title: t("toast.error"), variant: "error" });
             return;
         }
         setDockWanted(true);
@@ -795,7 +796,7 @@ export default function App() {
         }
         const r = await api.deleteWorkspace(workspace.id);
         if (!r.ok) {
-            toast.error(t("toast.error"));
+            toast({ title: t("toast.error"), variant: "error" });
             return;
         }
         clearDockLayout(workspace.id);
@@ -817,13 +818,13 @@ export default function App() {
     }
     async function prefillFromDrop(files: File[], uriList: string) {
         // 一次只加一个：多拖的忽略，但要说一声，免得以为都加进去了
-        if (files.length > 1) toast.info(t("side.dropMany"));
+        if (files.length > 1) toast({ title: t("side.dropMany"), variant: "info" });
         // 从网页里拖出来的图片这类 File 没有本机路径，空串就当没有文件，继续看有没有链接
         const path = files[0] ? window.knock.filePathFor(files[0]) : "";
         if (path) {
             const stat = await api.statPath(path);
             if (!stat.ok) {
-                toast.error(t("toast.error"));
+                toast({ title: t("toast.error"), variant: "error" });
                 return;
             }
             // 应用：Windows 的 exe 与快捷方式，mac 的 .app（它是文件夹，所以不能只看是不是目录）；
@@ -995,8 +996,6 @@ export default function App() {
     return (
         <TooltipProvider>
             <div className="flex h-screen flex-col overflow-hidden font-sans text-foreground">
-                <Toaster position="bottom-center" />
-
                 {/* Titlebar 根节点即 gan-drag 拖拽区；搜索井、右侧按钮在 no-drag 插槽内。
                     左槽单独改回 drag 并拉满行高，保住原「品牌区可拖窗」的手感；
                     中槽限宽 + mx-auto：搜索框不必铺满整行，在品牌与右侧按钮之间居中；

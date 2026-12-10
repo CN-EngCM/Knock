@@ -9,6 +9,8 @@ export interface VirtualRowsOptions {
   estimateRowHeight: number
   /** true measures each row's real height via measureRow / ResizeObserver. */
   dynamic?: boolean
+  /** 在下一动画帧处理尺寸通知，避免测量行高时反复改变当帧的表格布局。 */
+  useAnimationFrameWithResizeObserver?: boolean
   /** Rows rendered beyond the viewport on each side. Default 8. */
   overscan?: number
   getItemKey?: (index: number) => string | number
@@ -54,25 +56,16 @@ export function useVirtualRows(options: VirtualRowsOptions): VirtualRows {
   const getScrollElement = React.useCallback(() => getScrollElementRef.current(), [])
   const estimateRef = React.useRef(estimateRowHeight)
   estimateRef.current = estimateRowHeight
-  const getItemKeyRef = React.useRef(getItemKey)
-  getItemKeyRef.current = getItemKey
-
-  // getItemKey's identity is one of virtual-core's own memoization keys (getMeasurementOptions):
-  // a fresh inline closure on every render — which every caller here passes — would invalidate
-  // and rebuild the full measurement cache on every render, not just on real list changes. Route
-  // it through a stable wrapper the same way estimateRowHeight already goes through estimateRef.
-  const stableGetItemKey = React.useCallback(
-    (index: number) => getItemKeyRef.current?.(index) ?? index,
-    [],
-  )
 
   const virtualizer = useVirtualizer({
     enabled,
     count,
     getScrollElement,
     estimateSize: () => estimateRef.current,
+    useAnimationFrameWithResizeObserver: options.useAnimationFrameWithResizeObserver ?? false,
     overscan,
-    getItemKey: stableGetItemKey,
+    // 键的顺序有变时，虚拟器会依据新函数重算每行的键和尺寸。
+    getItemKey,
   })
 
   // 估算行高变了（密度切换、调用方改 rowHeight）：virtual-core 缓存着按旧估算算出的每行尺寸与偏移，
