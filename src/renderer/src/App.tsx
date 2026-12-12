@@ -12,7 +12,7 @@ import {
     type CSSProperties,
 } from "react";
 import { useToastManager } from "@/components/ui/toast";
-import { ArrowUpToLine, Pin, Plus, Settings2 } from "lucide-react";
+import { ArrowUpToLine, Moon, PanelLeftClose, PanelLeftOpen, Pin, Plus, Settings, Sun } from "lucide-react";
 import {
     api,
     onPtyEvent,
@@ -31,14 +31,14 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Marker } from "@/components/ui/marker";
 import { Spinner } from "@/components/ui/spinner";
-import { Titlebar, TitlebarWell } from "@/components/ui/titlebar";
+import { TitlebarWell } from "@/components/ui/titlebar";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { LauncherList } from "./components/LauncherList";
 import { SearchBox } from "./components/SearchBox";
 import { ToolsMenu } from "./components/ToolsMenu";
 import { ToolHome } from "./components/ToolHome";
 import { WorkspaceBar } from "./components/WorkspaceBar";
-import { RAIL_WIDTH, SidebarResizer, loadSidebar } from "./components/SidebarResizer";
+import { RAIL_WIDTH, SidebarResizer, loadSidebar, saveSidebar } from "./components/SidebarResizer";
 import { cn } from "@/lib/utils";
 import { WorkspaceToolbar } from "./components/WorkspaceToolbar";
 import { disposeTerm, setTermFont } from "./components/termStore";
@@ -125,6 +125,13 @@ export default function App() {
     // 侧栏：宽度（最后一次完整侧栏的）+ 是否收成只有图标的窄条，拖拽与持久化都在 SidebarResizer
     const [sidebar, setSidebar] = useState(loadSidebar);
     const sidebarCollapsed = sidebar.collapsed;
+    const sidebarWidth = sidebarCollapsed ? RAIL_WIDTH : sidebar.width;
+
+    function toggleSidebar() {
+        const next = { ...sidebar, collapsed: !sidebarCollapsed };
+        setSidebar(next);
+        saveSidebar(next);
+    }
     const [treeOpenFor, setTreeOpenFor] = useState<number | null>(null);
     const [treeMounted, setTreeMounted] = useState(false);
     const treeButtonRef = useRef<HTMLButtonElement>(null);
@@ -232,7 +239,7 @@ export default function App() {
         await refreshWorkspaces();
     }
 
-    // 改标识色：null = 恢复自动取色。成功后重拉列表，侧栏色条与停靠区标签标识线随数据一起换
+    // 改标识色：null = 恢复自动取色。成功后重拉列表，侧栏文件夹图标与停靠区标签标识线随数据一起换
     async function changeWorkspaceColor(workspace: Workspace, color: string | null) {
         const r = await api.setWorkspaceColor(workspace.id, color);
         if (!r.ok) {
@@ -515,7 +522,7 @@ export default function App() {
     // 「/」随时聚焦搜索框
     useEffect(() => {
         function onWindowKeyDown(e: KeyboardEvent) {
-            if (e.key !== "/" || e.ctrlKey || e.altKey || e.metaKey) return;
+            if (e.key !== "/" || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || overlayOpen()) return;
             const el = e.target as HTMLElement;
             if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable) return;
             e.preventDefault();
@@ -634,8 +641,14 @@ export default function App() {
         setDockWanted(true);
         whenDockApi(ws, (dock) => {
             const panel = dock.getPanel(`tool:${id}`);
-            if (panel) panel.api.setActive();
-            else
+            if (panel) {
+                panel.api.setActive();
+                // 已打开的工具不会再次触发 autoFocus，等菜单归还焦点后再转到输入区。
+                if (id !== "notes")
+                    requestAnimationFrame(() => {
+                        if (dock.activePanel === panel) focusPanel(panel);
+                    });
+            } else
                 addPanelPreferEmptyGroup(dock, {
                     id: `tool:${id}`,
                     component: "tool",
@@ -996,37 +1009,44 @@ export default function App() {
     return (
         <TooltipProvider>
             <div className="flex h-screen flex-col overflow-hidden font-sans text-foreground">
-                {/* Titlebar 根节点即 gan-drag 拖拽区；搜索井、右侧按钮在 no-drag 插槽内。
-                    左槽单独改回 drag 并拉满行高，保住原「品牌区可拖窗」的手感；
-                    中槽限宽 + mx-auto：搜索框不必铺满整行，在品牌与右侧按钮之间居中；
-                    overflow-visible 让搜索下拉能悬出 40px 顶栏。 */}
-                <Titlebar
-                    role="banner"
-                    windowControls="none"
-                    trafficLights={false}
-                    className="z-20 h-[40px] flex-none overflow-visible [&>[data-slot=titlebar-left]]:flex-none [&>[data-slot=titlebar-left]]:self-stretch [&>[data-slot=titlebar-left]]:gan-drag [&>[data-slot=titlebar-right]]:flex-none [&>[data-slot=titlebar-center]]:mx-auto [&>[data-slot=titlebar-center]]:max-w-[540px] [&>[data-slot=titlebar-center]]:flex-1"
-                    left={
-                        <span className="gan-drag flex h-full flex-none select-none items-center gap-2.5">
-                            <span
-                                className="grid w-[17px] flex-none grid-cols-2 gap-[3px] -rotate-[8deg] text-foreground"
-                                aria-hidden
-                            >
-                                <b className="block h-[7px] w-[7px] rounded-[2px] border-[1.5px] border-current" />
-                                <b className="block h-[7px] w-[7px] rounded-[2px] border-[1.5px] border-current" />
-                                <b className="block h-[7px] w-[7px] rounded-[2px] border-[1.5px] border-current" />
-                                <b className="block h-[7px] w-[7px] rounded-[2px] border-[1.5px] border-current bg-current" />
-                            </span>
-                            {/* 中英文品牌都是 Knock，上下叠两行：11px 字、12px 行高，两行合计 24px，放得进 40px 顶栏 */}
-                            <strong className="flex flex-col text-[11px] font-medium leading-3 tracking-wider">
-                                <span>{t("app.brand")}</span>
-                                <span>{t("app.brand")}</span>
-                            </strong>
-                        </span>
-                    }
-                    center={
-                        /* 28px 搜索井：relative 供 SearchBox 下拉定位，左右内边距与原搜索井一致（10px）。
-                           再矮会挤到素材 chip（约 20px，井上下内边距各 4px） */
-                        <TitlebarWell className="relative h-[28px] flex-row px-2.5 overflow-visible">
+                {/* 品牌区和搜索框两侧的留白用于拖动窗口，操作按钮独立接收鼠标事件。 */}
+                <header className="gan-drag relative z-20 flex h-[60px] flex-none items-center border-b border-line bg-panel select-none">
+                    <div
+                        className={cn(
+                            "flex h-full max-w-[40%] shrink-0 items-center border-r border-sidebar-border bg-sidebar",
+                            sidebarCollapsed ? "justify-center" : "justify-between pr-3 pl-5",
+                        )}
+                        style={{ width: sidebarWidth }}
+                    >
+                        {!sidebarCollapsed && (
+                            <div className="flex items-center gap-3">
+                                <span className="grid -rotate-12 grid-cols-2 gap-[3px] text-primary" aria-hidden>
+                                    <b className="size-2.5 rounded-[3px] border-2 border-current" />
+                                    <b className="size-2.5 rounded-[3px] border-2 border-current" />
+                                    <b className="size-2.5 rounded-[3px] border-2 border-current" />
+                                    <b className="size-2.5 rounded-[3px] bg-current" />
+                                </span>
+                                <strong className="text-readout font-semibold tracking-tight">{t("app.brand")}</strong>
+                            </div>
+                        )}
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-8 text-muted-foreground hover:text-foreground"
+                            aria-expanded={!sidebarCollapsed}
+                            aria-label={t(sidebarCollapsed ? "side.expand" : "side.collapse")}
+                            title={t(sidebarCollapsed ? "side.expand" : "side.collapse")}
+                            onClick={toggleSidebar}
+                        >
+                            {sidebarCollapsed ? (
+                                <PanelLeftOpen className="size-4" />
+                            ) : (
+                                <PanelLeftClose className="size-4" />
+                            )}
+                        </Button>
+                    </div>
+                    <div className="@container flex min-w-0 grow items-center justify-between gap-4 pr-4 pl-5">
+                        <TitlebarWell className="relative h-9 min-w-0 flex-1 flex-row overflow-visible rounded-xl border border-border bg-canvas px-3 shadow-none dark:shadow-none transition-colors duration-(--motion-standard-in) focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 @3xl:max-w-xl">
                             <SearchBox
                                 platform={platform}
                                 items={items}
@@ -1040,18 +1060,17 @@ export default function App() {
                                 onOpenPath={openLocalPath}
                             />
                         </TitlebarWell>
-                    }
-                    right={
-                        <div className="flex flex-none items-center gap-1">
+                        <div className="gan-no-drag flex shrink-0 items-center gap-1">
                             {platform === "win32" && <WifiControls />}
                             <ToolsMenu getOpenTools={getOpenTools} onOpen={openTool} />
+                            <span aria-hidden className="mx-1.5 h-5 w-px bg-border" />
                             <Tooltip>
                                 <TooltipTrigger asChild>
                                     <Button
                                         type="button"
                                         variant="ghost"
                                         size="icon"
-                                        className="size-7"
+                                        className="size-8 text-muted-foreground data-active:text-primary"
                                         active={pinned}
                                         onClick={togglePin}
                                         aria-label={t(pinned ? "btn.unpin" : "btn.pin")}
@@ -1069,7 +1088,7 @@ export default function App() {
                                             type="button"
                                             variant="ghost"
                                             size="icon"
-                                            className="size-7"
+                                            className="size-8 text-muted-foreground data-active:text-primary"
                                             active={pinned && topmost}
                                             disabled={!pinned}
                                             onClick={toggleTopmost}
@@ -1081,24 +1100,9 @@ export default function App() {
                                 </TooltipTrigger>
                                 <TooltipContent>{topmostLabel}</TooltipContent>
                             </Tooltip>
-                            <Tooltip>
-                                <TooltipTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        className="size-7"
-                                        onClick={() => setDialog({ kind: "settings" })}
-                                        aria-label={t("btn.settings")}
-                                    >
-                                        <Settings2 className="size-4" />
-                                    </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>{t("btn.settings")}</TooltipContent>
-                            </Tooltip>
                         </div>
-                    }
-                />
+                    </div>
+                </header>
 
                 {/* 两区工作区 */}
                 <div className="relative z-10 flex min-h-0 flex-1">
@@ -1106,8 +1110,8 @@ export default function App() {
                         max-w-[40%] 是窗口变窄时完整侧栏的上限，与 SidebarResizer 里的比例是同一个数。
                         relative z-10：让右边缘那条看不见的拖拽区（SidebarResizer，探出 2px 到停靠区上）盖在停靠区之上 */}
                     <aside
-                        className="app-no-drag relative z-10 flex min-h-0 max-w-[40%] flex-none flex-col bg-background"
-                        style={{ width: sidebarCollapsed ? RAIL_WIDTH : sidebar.width }}
+                        className="app-no-drag relative z-10 flex min-h-0 max-w-[40%] flex-none flex-col border-r border-sidebar-border bg-sidebar"
+                        style={{ width: sidebarWidth }}
                     >
                         <SidebarResizer state={sidebar} onChange={setSidebar} />
                         {/* 工作区块固定在侧栏顶部 */}
@@ -1124,15 +1128,18 @@ export default function App() {
                             onDelete={(workspace) => setDialog({ kind: "ws-delete", workspace })}
                         />
 
-                        {/* 标题行与工作区块的标题行同高（h-9 = 36px，含底边线），也是工作区工具栏的高度。
-                            图标条里没有地方放字：去掉标题，「＋」居中留着，新建入口不能丢 */}
+                        {/* 收为图标条时保留添加入口。 */}
                         <div
                             className={cn(
-                                "flex h-9 flex-none items-center border-b border-line",
-                                sidebarCollapsed ? "justify-center" : "justify-between pr-2 pl-4",
+                                "mt-1 flex h-10 flex-none items-center",
+                                sidebarCollapsed ? "justify-center" : "justify-between pr-3 pl-5",
                             )}
                         >
-                            {!sidebarCollapsed && <span className="text-xs font-medium">{t("side.title")}</span>}
+                            {!sidebarCollapsed && (
+                                <span className="text-xs font-semibold tracking-wide text-muted-foreground">
+                                    {t("side.title")}
+                                </span>
+                            )}
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -1146,7 +1153,7 @@ export default function App() {
                             </Button>
                         </div>
 
-                        {/* 滚动与内边距都归列表自管（行高 26 需要整行统一的滚动容器）。
+                        {/* 列表独立滚动。
                             整块（含空态、图标条）都能接拖进来的文件和链接，拖到上面时铺一层选中底色 */}
                         <div
                             className={cn("min-h-0 flex-1", dropActive && "bg-(--state-selected)")}
@@ -1209,9 +1216,37 @@ export default function App() {
                                 />
                             )}
                         </div>
+                        <div
+                            className={cn(
+                                "flex shrink-0 items-center gap-1 border-t border-line p-2.5",
+                                sidebarCollapsed && "flex-col px-1",
+                            )}
+                        >
+                            <Button
+                                variant="ghost"
+                                className={cn(
+                                    "h-9 gap-2.5 text-control",
+                                    sidebarCollapsed ? "w-9 px-0" : "grow justify-start px-2.5",
+                                )}
+                                onClick={() => setDialog({ kind: "settings" })}
+                                aria-label={t("btn.settings")}
+                                title={t("btn.settings")}
+                            >
+                                <Settings className="size-4" />
+                                {!sidebarCollapsed && t("btn.settings")}
+                            </Button>
+                            <Button
+                                size="icon"
+                                variant="ghost"
+                                className="size-9 text-muted-foreground hover:text-foreground"
+                                onClick={() => void switchTheme(theme === "dark" ? "light" : "dark")}
+                                title={t(theme === "dark" ? "btn.lightTheme" : "btn.darkTheme")}
+                                aria-label={t(theme === "dark" ? "btn.lightTheme" : "btn.darkTheme")}
+                            >
+                                {theme === "dark" ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
+                            </Button>
+                        </div>
                     </aside>
-
-                    {/* 停靠区没有外圈描边：和侧栏的分界靠底色深浅（bg-background 对 bg-canvas） */}
                     <main
                         className="relative flex min-w-0 flex-1 flex-col bg-canvas"
                         style={

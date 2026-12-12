@@ -3,6 +3,7 @@ import { useToastManager, type ToastId } from "@/components/ui/toast";
 import { api, type Note } from "@/api/client";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { useI18n } from "@/i18n/useI18n";
+import { ToolIcon } from "@/components/ToolIcon";
 import { NoteInput } from "./notes/NoteInput";
 import { NoteItem } from "./notes/NoteItem";
 import { NOTE_TEXT_MAX_CHARS } from "./notes/limits";
@@ -25,6 +26,7 @@ export default function NotesTool() {
     const draft = useNoteDraft();
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const [notes, setNotes] = useState<Note[] | null>(null);
+    const listRef = useRef<HTMLDivElement>(null);
     const [saving, setSaving] = useState(false);
     const [dragOver, setDragOver] = useState(false);
     // 点删除后先在界面上藏起来，5 秒后才真正删；撤销就把它放回来
@@ -87,6 +89,8 @@ export default function NotesTool() {
                 return;
             }
             setNotes((cur) => [r.data, ...(cur ?? [])]);
+            // 新便签插在最上面，即使正在翻旧便签也能看到保存结果。
+            listRef.current?.scrollTo({ top: 0 });
             draft.reset();
             focusInput(); // 点保存按钮时焦点在按钮上，保存后让它回到输入框
         } catch {
@@ -174,18 +178,17 @@ export default function NotesTool() {
             }}
         >
             {/* 输入区单独成一条浅色横带加底边线：输入框本身比面板底色还深，不加横带就和下面的列表混在一起 */}
-            <div className="flex-none border-b border-line bg-background px-3 py-3 shadow-sm">
+            <div className="max-h-[65%] flex-none overflow-y-auto border-b border-line bg-background p-3">
                 <NoteInput draft={draft} textareaRef={textareaRef} saving={saving} onSave={() => void saveNew()} />
             </div>
 
-            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-3">
+            <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-3">
                 {notes !== null && visible.length === 0 && (
-                    <Empty className="py-8">
+                    <Empty className="flex-1 py-6">
+                        <ToolIcon id="notes" className="size-10" />
                         <EmptyHeader>
                             <EmptyTitle>{t("notes.empty")}</EmptyTitle>
-                            <EmptyDescription className="text-[12px] text-dim-foreground">
-                                {t("notes.emptyHint")}
-                            </EmptyDescription>
+                            <EmptyDescription>{t("notes.emptyHint")}</EmptyDescription>
                         </EmptyHeader>
                     </Empty>
                 )}

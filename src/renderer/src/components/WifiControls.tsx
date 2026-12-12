@@ -55,6 +55,7 @@ export function WifiControls() {
             aria-label={t("wifi.title")}
             className="app-no-drag me-2 h-7 shrink-0 gap-0.5 rounded-md bg-[linear-gradient(var(--well-top),var(--well-bottom))] p-[3px] shadow-well"
         >
+            <Wifi aria-hidden className="mx-1 size-3.5 text-muted-foreground @2xl:hidden" />
             {config.entries.map((entry) => {
                 const active = state?.target === entry.id;
                 const busy = active && (state.phase === "scanning" || state.phase === "connecting");
@@ -73,16 +74,21 @@ export function WifiControls() {
                             <span className="inline-flex">
                                 <ToggleGroupItem
                                     value={entry.id}
-                                    className="h-[22px] w-20 gap-1 rounded-sm bg-transparent px-1.5 data-[state=on]:bg-white dark:data-[state=on]:bg-white/18"
+                                    className="h-6 w-9 gap-1 rounded-md bg-transparent px-1 data-[state=on]:bg-white @2xl:w-16 @3xl:w-20 dark:data-[state=on]:bg-white/18"
                                     aria-label={`${entry.name} · ${status}`}
                                     onClick={() => {
                                         void api.connectWifi(entry.id);
                                     }}
                                 >
                                     <Icon
-                                        className={`size-3.5 ${busy ? "animate-spin text-info" : failed ? "text-destructive" : connected ? "text-success" : "text-dim-foreground"}`}
+                                        className={`size-3.5 ${busy || failed ? "" : "hidden @2xl:block"} ${busy ? "animate-spin text-info" : failed ? "text-destructive" : connected ? "text-success" : "text-dim-foreground"}`}
                                     />
-                                    <span className="w-[4em] truncate text-left">{entry.name}</span>
+                                    {!busy && !failed && (
+                                        <span className="truncate @2xl:hidden">
+                                            {Array.from(entry.name).slice(0, 2).join("")}
+                                        </span>
+                                    )}
+                                    <span className="hidden min-w-0 truncate @2xl:block">{entry.name}</span>
                                 </ToggleGroupItem>
                             </span>
                         </TooltipTrigger>

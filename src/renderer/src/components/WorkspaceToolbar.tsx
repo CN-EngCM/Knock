@@ -18,7 +18,7 @@ import { MoveToWorkspaceMenu } from "./MoveToWorkspaceMenu";
 
 // 工具栏条目与固定文件夹按钮共用同一套行样式，避免两处慢慢长歪
 const ITEM_CLASS =
-    "flex h-6 max-w-[180px] flex-none items-center gap-1.5 rounded-sm px-1.5 text-xs text-foreground select-none hover:bg-(--state-hover)";
+    "flex h-7 max-w-[180px] flex-none items-center gap-2 rounded-lg px-2 text-xs text-sidebar-foreground select-none hover:bg-(--state-hover)";
 
 type Props = {
     /** 当前工作区的文件夹；空串表示旧库还没补过目录，此时不渲染固定按钮 */
@@ -77,12 +77,12 @@ export function WorkspaceToolbar({
     const { t } = useI18n();
     const sorted = useMemo(() => sortItems(items), [items]);
     // 用组件库 Scopebar 变体承载内容条的面板材质与边框（它自带 gan-no-drag）；
-    // 只覆盖两处：36px 固定高度、根节点不滚动（条目在内部横滚，「＋」固定右端）
+    // 只覆盖两处：42px 固定高度、根节点不滚动（条目在内部横滚，「＋」固定右端）
     return (
         <Scopebar
             role="toolbar"
             aria-label={t("ws.toolbar.title")}
-            className="h-9 flex-none gap-1 overflow-hidden px-2"
+            className="h-[42px] flex-none gap-1 overflow-hidden bg-canvas px-3"
         >
             {/* 文件树入口固定在最左，不随条目滚动；工作区没有文件夹时没东西可看，不显示 */}
             {folder && (
@@ -91,7 +91,7 @@ export function WorkspaceToolbar({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="size-6 flex-none"
+                    className="size-7 flex-none"
                     active={treeOpen}
                     onClick={onToggleTree}
                     title={t("ws.toolbar.fileTree")}
@@ -100,7 +100,7 @@ export function WorkspaceToolbar({
                     <FolderTree className="size-3.5" />
                 </Button>
             )}
-            {/* 工具条只有 36px：横向滚动条会占掉 10px，条目按钮取 24px 才不会被挤掉。
+            {/* 按钮与横向滚动条共享工具条高度。
                 滑块保持可见，条目多了可以直接拖动滑块滚到末尾 */}
             <div className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden">
                 {folder && (
@@ -135,7 +135,7 @@ export function WorkspaceToolbar({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-6 flex-none"
+                className="size-7 flex-none"
                 onClick={onCreate}
                 title={t("ws.toolbar.add")}
                 aria-label={t("ws.toolbar.add")}

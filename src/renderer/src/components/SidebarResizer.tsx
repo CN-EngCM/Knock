@@ -34,7 +34,8 @@ export function loadSidebar(): SidebarState {
     }
 }
 
-function saveSidebar(state: SidebarState): void {
+/** @param state 经拖动或按钮切换后的侧栏偏好。 */
+export function saveSidebar(state: SidebarState): void {
     try {
         localStorage.setItem(WIDTH_KEY, String(Math.round(state.width)));
         localStorage.setItem(COLLAPSED_KEY, state.collapsed ? "1" : "0");

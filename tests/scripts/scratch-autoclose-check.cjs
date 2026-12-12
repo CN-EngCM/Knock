@@ -146,9 +146,13 @@ function summonWindow() {
 
     // ── 1. 窗口藏起：小工具关，终端留 ──
     await openFromMenu("便签");
-    await openFromMenu("json");
+    await openFromMenu("JSON 格式化");
     await openFromMenu("终端");
-    check("打开 便签 + json + 终端 后窗口数为 3", (await panelCount(SCRATCH)) === 3, String(await panelCount(SCRATCH)));
+    check(
+        "打开便签、JSON 格式化和终端后窗口数为 3",
+        (await panelCount(SCRATCH)) === 3,
+        String(await panelCount(SCRATCH)),
+    );
     await hideWindow();
     check("界面收到了隐藏事件", (await events()).hidden === 1, JSON.stringify(await events()));
     await c.sleep(2200);
@@ -161,7 +165,7 @@ function summonWindow() {
     console.log(`      呼出耗时 ${ms}ms`);
     check("界面收到了显示事件", (await events()).shown === 1, JSON.stringify(await events()));
     await openFromMenu("便签");
-    await openFromMenu("json");
+    await openFromMenu("JSON 格式化");
     check("重新打开两个小工具，窗口数为 3", (await panelCount(SCRATCH)) === 3, String(await panelCount(SCRATCH)));
     await hideWindow();
     await c.sleep(700);
@@ -185,7 +189,7 @@ function summonWindow() {
     await clickRow(SCRATCH);
     await c.sleep(600);
     await openFromMenu("便签");
-    await openFromMenu("json");
+    await openFromMenu("JSON 格式化");
     await clickRow(OTHER);
     await c.sleep(1500);
     await clickRow(SCRATCH);
@@ -205,7 +209,7 @@ function summonWindow() {
     await clickRow(SCRATCH);
     await c.sleep(600);
     await openFromMenu("便签");
-    await openFromMenu("json");
+    await openFromMenu("JSON 格式化");
     await clickRow(OTHER);
     await c.sleep(3000);
     await c.eval(`(document.querySelector('[aria-label="设置"]') ?? document.querySelector('[title="设置"]')).click()`);

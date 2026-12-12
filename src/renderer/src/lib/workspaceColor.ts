@@ -1,6 +1,5 @@
 // ── 工作区标识色 ──
-// 侧栏标签、选中描边与停靠区边框共用同一份取色规则：一处定义，三处引用，
-// 避免调色板散落在组件里各写一份、改色时漏掉某处。
+// 侧栏文件夹与停靠区标签共用工作区颜色。
 // 没手选颜色的普通工作区按 id 取色而不是按列表下标——删掉一个工作区后，其余工作区的颜色不会跟着变。
 // 用户手选的颜色存在工作区行的 color 里（存色值不存下标，调色板日后增删也不影响已选的）；
 // 右键菜单里的可选色块就是这份调色板。
@@ -30,7 +29,6 @@ export function workspaceColor(workspace: ColorSource): string {
 
 // 描边用同色半透明：实色 1px 在高饱和色下会显得生硬，半透明叠在底色上更接近「染了一层光」。
 // 强度交给 CSS 令牌按主题给值（浅色背景要更实一点才看得清）。
-// 侧栏当前行的内描边与停靠区标签标识线共用同一个强度：同色，切换工作区时一眼呼应
 export function workspaceStroke(workspace: ColorSource): string {
     return `color-mix(in srgb, ${workspaceColor(workspace)} var(--ws-stroke), transparent)`;
 }

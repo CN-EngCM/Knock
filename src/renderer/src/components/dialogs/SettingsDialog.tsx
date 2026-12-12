@@ -1,6 +1,8 @@
 import { WifiSection } from "./settings/WifiSection";
 import { useEffect, useState } from "react";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./dialog";
+import { Blocks, Keyboard, Languages, Settings, SlidersHorizontal, Sparkles, Wifi } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "./dialog";
+import { Kbd } from "@/components/ui/kbd";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -47,14 +49,17 @@ type Props = {
 
 // 分节导航定义：新增设置分节 = 这里加一项 + dialogs/settings/ 下加分节组件 + 下方渲染分支补一段
 const SECTION_DEFS = [
-    { id: "wifi", labelKey: "wifi.title" },
-    { id: "basic", labelKey: "settings.basic" },
-    { id: "shortcuts", labelKey: "settings.shortcuts" },
-    { id: "tools", labelKey: "settings.tools" },
-    { id: "translate", labelKey: "settings.translate" },
-    { id: "ai", labelKey: "settings.ai" },
+    { id: "basic", labelKey: "settings.basic", icon: SlidersHorizontal },
+    { id: "shortcuts", labelKey: "settings.shortcuts", icon: Keyboard },
+    { id: "tools", labelKey: "settings.tools", icon: Blocks },
+    { id: "wifi", labelKey: "wifi.title", icon: Wifi },
+    { id: "translate", labelKey: "settings.translate", icon: Languages },
+    { id: "ai", labelKey: "settings.ai", icon: Sparkles },
 ] as const;
 export type SectionId = (typeof SECTION_DEFS)[number]["id"];
+
+// 每个分节只滚动自己的正文，切回时仍在之前编辑的位置。
+const sectionClass = "grid min-h-0 content-start gap-3 overflow-y-auto py-6 ps-6 pe-8 [scrollbar-gutter:stable]";
 
 // 外壳只管结构：弹窗骨架、分节导航、按 sec 渲染对应分节组件。
 // 各分节的表单状态/数据拉取/提交逻辑内聚在 settings/ 下的组件里，随开关挂卸载。
@@ -87,12 +92,7 @@ export function SettingsDialog({
 
     return (
         <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-            {/* 固定高度让各分节高度一致（切分节不跳动）；flex 能覆盖基类 grid 是因为 cn() 基于 tailwind-merge 同组后者胜 */}
-            <DialogContent className="flex h-[560px] max-h-[85vh] flex-col gap-0 p-0 sm:max-w-[680px]">
-                <DialogHeader className="border-b border-border bg-panel px-4 py-3">
-                    <DialogTitle>{t("settings.title")}</DialogTitle>
-                </DialogHeader>
-
+            <DialogContent className="flex h-[638px] max-h-[92vh] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[min(812px,calc(100%-2rem))] [&_[data-slot=dialog-close]]:size-7">
                 {/* 两栏：左=分节导航（SECTION_DEFS 驱动），右=当前分节内容。
                     forceMount 让各分节常驻，切走再切回不丢未提交的表单草稿；
                     非激活面板由库的 data-[state=inactive]:hidden 隐藏。 */}
@@ -102,56 +102,73 @@ export function SettingsDialog({
                     onValueChange={(value) => setSec(value as SectionId)}
                     className="flex min-h-0 flex-1 gap-0"
                 >
-                    {/* 定宽 144px（沿用原导航宽度）由 w-36 保持；表面继续用侧栏的 canvas + 右分隔线 */}
-                    <TabsList className="w-36 flex-none flex-col gap-0.5 rounded-none border-e border-line bg-canvas p-2 dark:bg-canvas">
-                        {SECTION_DEFS.filter((s) => s.id !== "wifi" || platform === "win32").map((s) => (
-                            <TabsTrigger key={s.id} value={s.id}>
-                                {t(s.labelKey)}
-                            </TabsTrigger>
-                        ))}
-                    </TabsList>
-                    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-5">
-                        {platform === "win32" && (
-                            <TabsContent value="wifi" forceMount className="grid content-start gap-3">
-                                <WifiSection />
-                            </TabsContent>
-                        )}
-                        <TabsContent value="basic" forceMount className="grid content-start gap-3">
-                            <BasicSection
-                                lang={lang}
-                                onChangeLang={onChangeLang}
-                                platform={platform}
-                                theme={theme}
-                                onTheme={onTheme}
-                                termCfg={termCfg}
-                                onTermPatch={onTermPatch}
-                                fontCfg={fontCfg}
-                                onFontPatch={onFontPatch}
-                                scratchMinutes={scratchMinutes}
-                                onScratchMinutes={onScratchMinutes}
-                            />
-                        </TabsContent>
-                        <TabsContent value="shortcuts" forceMount className="grid content-start gap-3">
-                            <ShortcutsSection />
-                        </TabsContent>
-                        <TabsContent value="tools" forceMount className="grid content-start gap-3">
-                            <ToolsSection toolAliases={toolAliases} onToolAlias={onToolAlias} />
-                        </TabsContent>
-                        <TabsContent value="translate" forceMount className="grid content-start gap-3">
-                            <TranslateSection />
-                        </TabsContent>
-                        <TabsContent value="ai" forceMount className="grid content-start gap-3">
-                            <AiSection />
-                        </TabsContent>
+                    <div className="flex w-44 flex-none flex-col gap-3 border-e border-line bg-sidebar p-3">
+                        <DialogTitle className="flex h-10 items-center gap-2 px-2 text-base font-semibold">
+                            <Settings className="size-5 text-primary" aria-hidden />
+                            {t("settings.title")}
+                        </DialogTitle>
+                        <TabsList
+                            aria-label={t("settings.title")}
+                            className="w-full gap-1 bg-transparent p-0 shadow-none! before:rounded-lg before:bg-(--state-selected) before:shadow-none! dark:before:bg-(--state-selected)"
+                        >
+                            {SECTION_DEFS.filter((s) => s.id !== "wifi" || platform === "win32").map((s) => (
+                                <TabsTrigger
+                                    key={s.id}
+                                    value={s.id}
+                                    className="h-9 gap-2.5 rounded-lg px-3 text-sm hover:text-foreground data-[state=active]:font-semibold data-[state=active]:text-primary [&_svg]:size-4"
+                                >
+                                    <s.icon aria-hidden className="shrink-0" />
+                                    {t(s.labelKey)}
+                                </TabsTrigger>
+                            ))}
+                        </TabsList>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            className="mt-auto h-9 justify-between px-3 text-muted-foreground"
+                            onClick={onClose}
+                        >
+                            {t("common.close")}
+                            <Kbd>Esc</Kbd>
+                        </Button>
                     </div>
+                    {platform === "win32" && (
+                        <TabsContent value="wifi" forceMount className={sectionClass}>
+                            <WifiSection />
+                        </TabsContent>
+                    )}
+                    <TabsContent value="basic" forceMount className={sectionClass}>
+                        <BasicSection
+                            lang={lang}
+                            onChangeLang={onChangeLang}
+                            platform={platform}
+                            theme={theme}
+                            onTheme={onTheme}
+                            termCfg={termCfg}
+                            onTermPatch={onTermPatch}
+                            fontCfg={fontCfg}
+                            onFontPatch={onFontPatch}
+                            scratchMinutes={scratchMinutes}
+                            onScratchMinutes={onScratchMinutes}
+                        />
+                    </TabsContent>
+                    <TabsContent value="shortcuts" forceMount className={sectionClass}>
+                        <ShortcutsSection />
+                    </TabsContent>
+                    <TabsContent
+                        value="tools"
+                        forceMount
+                        className={`${sectionClass} [@media(max-height:600px)]:gap-2`}
+                    >
+                        <ToolsSection toolAliases={toolAliases} onToolAlias={onToolAlias} />
+                    </TabsContent>
+                    <TabsContent value="translate" forceMount className={sectionClass}>
+                        <TranslateSection />
+                    </TabsContent>
+                    <TabsContent value="ai" forceMount className={sectionClass}>
+                        <AiSection />
+                    </TabsContent>
                 </Tabs>
-
-                {/* mx-0 mb-0 覆盖公共 Footer 配合默认 p-5 的 -mx-5 -mb-5（本弹窗 p-0，不覆盖会伸出弹窗边缘） */}
-                <DialogFooter className="mx-0 mb-0 px-4 py-2.5">
-                    <Button type="button" appearance="standard" variant="primary" onClick={onClose}>
-                        {t("common.close")}
-                    </Button>
-                </DialogFooter>
             </DialogContent>
         </Dialog>
     );

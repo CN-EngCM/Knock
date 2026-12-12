@@ -104,10 +104,9 @@ export function NoteItem({ note, onDelete, onChanged }: Props) {
 
     return (
         <div className="group rounded-md border border-line bg-background p-2.5">
-            <div className="mb-1 flex items-center gap-1">
-                <span className="flex-1 font-mono text-[11px] text-dim-foreground">{fmtTime(note.createdAt)}</span>
-                {/* 按钮只在鼠标移上去（或键盘聚焦到它们）时显示 */}
-                <div className="flex gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+            <div className="mb-1.5 flex flex-wrap items-center gap-1">
+                <span className="flex-1 font-mono text-small text-dim-foreground">{fmtTime(note.createdAt)}</span>
+                <div className="flex gap-0.5 text-muted-foreground group-focus-within:text-foreground group-hover:text-foreground">
                     {note.text !== "" && (
                         <TipButton
                             label={t("notes.copyText")}
@@ -154,7 +153,7 @@ export function NoteItem({ note, onDelete, onChanged }: Props) {
                     {/* 全局样式默认不让选中文字，便签要能选中复制，所以显式 select-text */}
                     <div
                         ref={textRef}
-                        className={`font-mono text-[12.5px] leading-5 break-words whitespace-pre-wrap text-foreground select-text ${
+                        className={`font-mono text-control leading-5 break-words whitespace-pre-wrap text-foreground select-text ${
                             expanded ? "" : "line-clamp-10"
                         }`}
                     >
@@ -166,7 +165,8 @@ export function NoteItem({ note, onDelete, onChanged }: Props) {
                             appearance="standard"
                             variant="ghost"
                             size="xs"
-                            className="mt-1 h-auto px-0 text-[11px] text-muted-foreground enabled:hover:text-foreground"
+                            aria-expanded={expanded}
+                            className="mt-1 h-6 px-1 text-xs text-muted-foreground enabled:hover:text-foreground"
                             onClick={() => setExpanded((v) => !v)}
                         >
                             {t(expanded ? "notes.collapse" : "notes.expand")}
@@ -179,13 +179,19 @@ export function NoteItem({ note, onDelete, onChanged }: Props) {
                 <div className={`flex flex-wrap gap-2 ${note.text !== "" ? "mt-2" : ""}`}>
                     {note.images.map((img) => (
                         <div key={img.id} className="group/img relative">
-                            <img
-                                src={`mpimg://note/${img.id}`}
-                                alt=""
-                                loading="lazy"
-                                className="max-h-[120px] max-w-full cursor-pointer rounded-md border border-line object-contain"
+                            <button
+                                type="button"
+                                aria-label={t("notes.openImage")}
+                                className="block max-w-full rounded-md"
                                 onClick={() => void openImage(img.id)}
-                            />
+                            >
+                                <img
+                                    src={`mpimg://note/${img.id}`}
+                                    alt=""
+                                    loading="lazy"
+                                    className="max-h-[120px] max-w-full cursor-pointer rounded-md border border-line object-contain"
+                                />
+                            </button>
                             <TipButton
                                 label={t("notes.copyImage")}
                                 aria-label={t("notes.copyImage")}

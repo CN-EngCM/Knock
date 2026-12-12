@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Copy, FoldVertical, UnfoldVertical } from "lucide-react";
 import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { StatusBar, StatusBarItem } from "@/components/ui/statusbar";
 import { Textarea } from "@/components/ui/textarea";
-import { Toolbar, ToolbarGroup, ToolbarSeparator } from "@/components/ui/toolbar";
+import { Toolbar, ToolbarGroup } from "@/components/ui/toolbar";
+import { ToolIcon } from "@/components/ToolIcon";
 import { useI18n } from "@/i18n/useI18n";
 import { useToolInput } from "./toolInput";
 
@@ -29,23 +31,49 @@ function locateError(input: string, e: unknown): { error: JsonError; pos: number
     return { error: { line: before.split("\n").length, col: pos - before.lastIndexOf("\n") }, pos };
 }
 
+/** @param text JSON.stringify 输出的完整结果。
+ * @returns 按键名、字符串和其他值区分颜色，保留原文供选取和复制。
+ */
+function highlightJson(text: string) {
+    // 大结果保留单个文本节点，避免海量标签拖慢输入和滚动。
+    if (text.length > 50000) return text;
+    const parts = text.split(/("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null)/g);
+    if (parts.length > 4001) return text;
+    return parts.map((part, i) => {
+        if (i % 2 === 0) return part;
+        const key = parts[i + 1].startsWith(":");
+        const color = key ? "text-info" : part.startsWith('"') ? "text-primary" : "text-warning";
+        return (
+            <span key={i} className={color}>
+                {part}
+            </span>
+        );
+    });
+}
+
 export default function JsonTool({ initialInput }: { initialInput?: string | null }) {
     const { t } = useI18n();
     const { toast } = useToastManager();
     const { text: input, setText: setInput } = useToolInput("json", initialInput);
     const [output, setOutput] = useState("");
+    const preview = useMemo(() => highlightJson(output), [output]);
     const [error, setError] = useState<JsonError | null>(null);
     const inputRef = useRef<HTMLTextAreaElement>(null);
+    const inputId = useId();
+    const timer = useRef<number | undefined>(undefined);
 
     // mode：format / minify 是用户点了按钮；auto 是输入停顿后自动格式化。
     // 出错时光标只在点按钮那种情况下才跳到出错处：自动格式化是边打边触发的，跳了会把正在打的字打断
     const run = useCallback((text: string, mode: "format" | "minify" | "auto") => {
+        // 手动压缩后不再让同一段输入的延时格式化覆盖结果。
+        window.clearTimeout(timer.current);
         try {
             const v = JSON.parse(text);
             setOutput(JSON.stringify(v, null, mode === "minify" ? 0 : 2));
             setError(null);
         } catch (e) {
             const { error: located, pos } = locateError(text, e);
+            setOutput("");
             setError(located);
             const el = inputRef.current;
             if (mode === "auto" || pos === null || !el) return;
@@ -59,13 +87,12 @@ export default function JsonTool({ initialInput }: { initialInput?: string | nul
 
     // 输入停顿后自动格式化：贴进来就能看到结果，错了只在状态条提示。空输入回到初始态
     useEffect(() => {
-        if (input.trim() === "") {
-            setOutput("");
-            setError(null);
-            return;
-        }
-        const timer = setTimeout(() => run(input, "auto"), AUTO_FORMAT_MS);
-        return () => clearTimeout(timer);
+        // 立即作废上一次的结果，防止等待自动格式化期间复制到旧文本。
+        setOutput("");
+        setError(null);
+        if (!input.trim()) return;
+        timer.current = window.setTimeout(() => run(input, "auto"), AUTO_FORMAT_MS);
+        return () => window.clearTimeout(timer.current);
     }, [input, run]);
 
     async function copy() {
@@ -88,60 +115,79 @@ export default function JsonTool({ initialInput }: { initialInput?: string | nul
                 : t("json.errAt").replace("{line}", String(error.line)).replace("{col}", String(error.col));
 
     return (
-        <div className="flex h-full flex-col">
-            {/* 工具栏：主操作蓝实心，次操作描边，轻量动作 ghost；状态文案跟在尾部 */}
-            <Toolbar className="gan-no-drag gap-2 px-3.5">
+        <div className="@container flex h-full min-h-0 flex-col">
+            <Toolbar className="gan-no-drag flex-none gap-3 px-3">
                 <ToolbarGroup>
-                    <Button appearance="standard" variant="primary" size="sm" onClick={() => run(input, "format")}>
+                    <Button variant="primary" size="sm" disabled={!input.trim()} onClick={() => run(input, "format")}>
+                        <UnfoldVertical aria-hidden className="size-3.5" />
                         {t("json.format")}
                     </Button>
-                    <Button appearance="standard" variant="outline" size="sm" onClick={() => run(input, "minify")}>
+                    <Button variant="outline" size="sm" disabled={!input.trim()} onClick={() => run(input, "minify")}>
+                        <FoldVertical aria-hidden className="size-3.5" />
                         {t("json.minify")}
                     </Button>
                 </ToolbarGroup>
-                <ToolbarSeparator />
-                <ToolbarGroup>
-                    <Button appearance="standard" variant="outline" size="sm" onClick={copy}>
-                        {t("json.copy")}
-                    </Button>
-                    <Button
-                        type="button"
-                        appearance="standard"
-                        variant="ghost"
-                        size="xs"
-                        className="h-auto px-0 text-[11px] text-muted-foreground enabled:hover:text-foreground"
-                        onClick={() => {
-                            setInput("");
-                            setOutput("");
-                            setError(null);
-                        }}
+                <StatusBar role="status" className="min-w-0 flex-1 border-t-0 bg-transparent px-0">
+                    <StatusBarItem
+                        status={errorText ? "error" : output ? "online" : undefined}
+                        className={errorText ? "text-destructive" : "text-muted-foreground"}
                     >
-                        {t("json.clear")}
-                    </Button>
-                </ToolbarGroup>
-                {input && (
-                    <StatusBar className="h-full min-w-0 grow shrink border-t-0 bg-transparent px-0">
-                        <StatusBarItem
-                            className={`truncate text-[11.5px] ${errorText ? "text-destructive" : "text-dim-foreground"}`}
-                        >
-                            {errorText ?? (output ? t("json.ok") : "")}
-                        </StatusBarItem>
-                    </StatusBar>
-                )}
+                        {errorText ?? (output ? t("json.ok") : "")}
+                    </StatusBarItem>
+                </StatusBar>
             </Toolbar>
-            {/* 双栏编辑器：左输入右结果，弱分隔线隔开；结果区用井底区分。
-                整栏 Textarea 覆盖圆角与内阴影，避免编辑区看起来像内嵌卡片 */}
-            <div className="flex min-h-0 flex-1">
-                <Textarea
-                    ref={inputRef}
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    spellCheck={false}
-                    placeholder={t("json.input")}
-                    className="min-w-0 flex-1 resize-none rounded-none p-3 font-mono text-[12.5px] shadow-none focus:bg-[var(--control-input-focus-background)] focus-visible:outline-none! dark:shadow-none"
-                />
-                <div className="min-w-0 flex-1 overflow-auto border-l border-line bg-well p-3 font-mono text-[12.5px]">
-                    <pre className="whitespace-pre text-foreground">{output}</pre>
+            {/* 窄分屏上下排，输入和结果各自滚动。 */}
+            <div className="grid min-h-0 flex-1 grid-rows-2 @xl:grid-cols-2 @xl:grid-rows-1">
+                <div className="flex min-h-0 min-w-0 flex-col">
+                    <div className="flex h-9 flex-none items-center justify-between bg-background px-3">
+                        <label htmlFor={inputId} className="text-xs font-medium">
+                            {t("json.input")}
+                        </label>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={!input}
+                            className="text-muted-foreground"
+                            onClick={() => {
+                                setInput("");
+                                inputRef.current?.focus();
+                            }}
+                        >
+                            {t("json.clear")}
+                        </Button>
+                    </div>
+                    <Textarea
+                        id={inputId}
+                        autoFocus
+                        ref={inputRef}
+                        value={input}
+                        aria-invalid={!!errorText}
+                        onChange={(e) => setInput(e.target.value)}
+                        spellCheck={false}
+                        placeholder={t("json.placeholder")}
+                        className="min-h-0 flex-1 resize-none rounded-none p-3 font-mono text-control leading-5 shadow-none focus-visible:outline-none! dark:shadow-none"
+                    />
+                </div>
+                <div className="flex min-h-0 min-w-0 flex-col border-t border-line bg-well @xl:border-t-0 @xl:border-l">
+                    <div className="flex h-9 flex-none items-center justify-between bg-background px-3">
+                        <span className="text-xs font-medium">{t("json.output")}</span>
+                        <Button variant="ghost" size="sm" disabled={!output} onClick={copy}>
+                            <Copy aria-hidden className="size-3.5" />
+                            {t("json.copy")}
+                        </Button>
+                    </div>
+                    <div className="flex min-h-0 flex-1 overflow-auto p-3">
+                        {output ? (
+                            <pre className="select-text font-mono text-control leading-5 whitespace-pre">{preview}</pre>
+                        ) : (
+                            !errorText && (
+                                <div className="m-auto flex flex-col items-center gap-3 text-center text-xs leading-5 text-muted-foreground">
+                                    <ToolIcon id="json" className="size-9" />
+                                    {t("json.preview")}
+                                </div>
+                            )
+                        )}
+                    </div>
                 </div>
             </div>
         </div>

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useToastManager } from "@/components/ui/toast";
-import { Badge } from "@/components/ui/badge";
+import { ChevronDown, File, Folder, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Separator } from "@/components/ui/separator";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusBar, StatusBarItem } from "@/components/ui/statusbar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -20,6 +19,8 @@ import { useToolInput } from "./toolInput";
 
 const LIMIT = 200;
 const DEBOUNCE_MS = 300;
+// 只允许选取接口能接受的后缀数，多选后仍可以逐个取消。
+const EXT_LIMIT = 20;
 
 // 常用后缀快捷过滤（多选 → ext:a;b）：集合固定，分组只为了让 chips 可扫读
 const EXT_GROUPS: { key: MessageKey; exts: string[] }[] = [
@@ -63,11 +64,12 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
     const { text: query, setText: setQuery } = useToolInput("files", initialInput);
     const [only, setOnly] = useState<Only>("all");
     const [exts, setExts] = useState<string[]>([]);
+    const [showExts, setShowExts] = useState(false);
     const [sortKey, setSortKey] = useState<SortKey>("dm");
     const [ascending, setAscending] = useState(false);
     const [hits, setHits] = useState<FileHit[]>([]);
-    // idle=还没搜过；loading；done；error=Everything 不可用；winOnly=平台不符
-    const [status, setStatus] = useState<"idle" | "loading" | "done" | "error" | "winOnly">("idle");
+    // 未启动 Everything 时有专门的安装引导，其他错误只提供重试。
+    const [status, setStatus] = useState<"idle" | "loading" | "done" | "everything" | "error" | "winOnly">("idle");
     const [selected, setSelected] = useState(0);
     const [retryTick, setRetryTick] = useState(0);
     const seq = useRef(0);
@@ -86,16 +88,17 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
 
     // 搜索主链路：空词回空态；非空防抖后查询，序号对不上的晚归结果丢弃
     useEffect(() => {
+        if (platform !== "win32" && platform !== "darwin") return;
+        // 立即作废上一次查询，避免防抖期间按回车打开旧文件。
+        const my = ++seq.current;
         const q = query.trim();
         if (q === "") {
-            seq.current++;
             setHits([]);
             setStatus("idle");
             return;
         }
         setStatus("loading");
         const timer = setTimeout(() => {
-            const my = ++seq.current;
             void api
                 .fileSearch({
                     query: q,
@@ -112,17 +115,14 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
                         setHits(r.data.hits);
                         setSelected(0);
                         setStatus("done");
-                    } else if (r.error.kind === "everything") {
-                        setStatus("error");
                     } else {
                         setHits([]);
-                        setStatus("done");
-                        toast({ title: t("toast.error"), variant: "error" });
+                        setStatus(r.error.kind === "everything" ? "everything" : "error");
                     }
                 });
         }, DEBOUNCE_MS);
         return () => clearTimeout(timer);
-    }, [query, only, exts, sortKey, ascending, retryTick, t, toast]);
+    }, [platform, query, only, exts, sortKey, ascending, retryTick]);
 
     // 键盘选中行滚进可视区（block:nearest 只在出界时滚动）
     useEffect(() => {
@@ -130,7 +130,7 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
     }, [selected]);
 
     function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-        if (hits.length === 0) return;
+        if (e.nativeEvent.isComposing || status !== "done" || hits.length === 0) return;
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             const delta = e.key === "ArrowDown" ? 1 : -1;
@@ -165,7 +165,7 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
         }
     }
 
-    // 排序状态机（缺口 G1）：Radix 的 single ToggleGroup 在「再次点击当前项」时
+    // Radix 的 single ToggleGroup 在「再次点击当前项」时
     // 不提供独立回调，只把 onValueChange 回调成空串 —— 空串即「同一项再点」，
     // 此时只切升降序、保持 sortKey 不变（受控 value 会把它重新按回选中）。
     function onSortChange(v: string) {
@@ -179,9 +179,10 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
     const arrow = (key: SortKey) => (sortKey === key ? (ascending ? " ↑" : " ↓") : "");
 
     return (
-        <div className="flex h-full flex-col gap-2 p-3">
+        <div className="@container flex h-full flex-col gap-3 overflow-auto p-3">
             <ToolbarSearch
-                type="text"
+                autoFocus
+                type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={onKeyDown}
@@ -191,10 +192,10 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
                 className="w-full flex-none"
             />
 
-            <div className="flex flex-none flex-wrap items-center gap-1.5">
+            <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-2">
                 <ToggleGroup
                     type="single"
-                    size="sm"
+                    aria-label={t("files.filter")}
                     variant="outline"
                     value={only}
                     onValueChange={(v) => {
@@ -208,8 +209,13 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
                         </ToggleGroupItem>
                     ))}
                 </ToggleGroup>
-                <Separator orientation="vertical" className="mx-1 h-4" />
-                <ToggleGroup type="single" size="sm" variant="outline" value={sortKey} onValueChange={onSortChange}>
+                <ToggleGroup
+                    type="single"
+                    aria-label={t("files.sort")}
+                    variant="outline"
+                    value={sortKey}
+                    onValueChange={onSortChange}
+                >
                     {(["name", "size", "dm"] as const).map((k) => (
                         <ToggleGroupItem key={k} value={k}>
                             {t(`files.sort.${k}`)}
@@ -217,59 +223,97 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
                         </ToggleGroupItem>
                     ))}
                 </ToggleGroup>
+                {only !== "folder" && (
+                    <div className="flex min-w-0 items-center gap-1">
+                        <Button
+                            variant="outline"
+                            aria-expanded={showExts}
+                            onClick={() => setShowExts(!showExts)}
+                            className="min-w-0 shrink"
+                        >
+                            {t("files.extensions")}
+                            {exts.length > 0 && <span className="max-w-36 truncate">{exts.join(", ")}</span>}
+                            <ChevronDown aria-hidden className={showExts ? "size-3.5 rotate-180" : "size-3.5"} />
+                        </Button>
+                        {exts.length > 0 && (
+                            <Button size="sm" variant="ghost" onClick={() => setExts([])}>
+                                {t("files.clearExts")}
+                            </Button>
+                        )}
+                    </div>
+                )}
             </div>
+            {showExts && only !== "folder" && (
+                <ToggleGroup
+                    type="multiple"
+                    size="sm"
+                    variant="outline"
+                    spacing={1}
+                    value={exts}
+                    onValueChange={setExts}
+                    aria-label={t("files.extensions")}
+                    className="max-h-40 w-full flex-none flex-col items-stretch gap-1.5 overflow-y-auto rounded-md bg-background p-2"
+                >
+                    {EXT_GROUPS.map((g) => (
+                        <span key={g.key} className="flex gap-2">
+                            <span className="w-16 flex-none text-xs leading-6 text-muted-foreground">{t(g.key)}</span>
+                            <span className="flex flex-wrap gap-1">
+                                {g.exts.map((e) => (
+                                    <ToggleGroupItem
+                                        key={e}
+                                        value={e}
+                                        disabled={exts.length >= EXT_LIMIT && !exts.includes(e)}
+                                    >
+                                        {e}
+                                    </ToggleGroupItem>
+                                ))}
+                            </span>
+                        </span>
+                    ))}
+                    {exts.length >= EXT_LIMIT && (
+                        <span role="status" className="order-first text-xs text-muted-foreground">
+                            {t("files.extLimit")}
+                        </span>
+                    )}
+                </ToggleGroup>
+            )}
 
-            <ToggleGroup
-                type="multiple"
-                size="sm"
-                variant="outline"
-                spacing={1}
-                value={exts}
-                onValueChange={setExts}
-                className={`flex flex-none flex-wrap items-center gap-x-3 gap-y-1 ${
-                    only === "folder" ? "pointer-events-none opacity-40" : ""
-                }`}
-            >
-                {EXT_GROUPS.map((g) => (
-                    <span key={g.key} className="flex items-center gap-1">
-                        <span className="text-[11px] text-dim-foreground">{t(g.key)}</span>
-                        {g.exts.map((e) => (
-                            <ToggleGroupItem key={e} value={e} className="h-(--size-control-xs) px-(--space-sm)">
-                                {e}
-                            </ToggleGroupItem>
-                        ))}
-                    </span>
-                ))}
-            </ToggleGroup>
-
-            <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto">
+            <div ref={listRef} className="flex min-h-24 flex-1 flex-col overflow-auto" aria-busy={status === "loading"}>
                 {status === "winOnly" && (
                     <Empty className="py-10">
-                        <EmptyDescription className="text-[12.5px]">{t("files.winOnly")}</EmptyDescription>
+                        <EmptyDescription className="text-xs">{t("files.winOnly")}</EmptyDescription>
                     </Empty>
                 )}
 
-                {status === "error" && (
-                    <Empty className="px-6 py-10">
+                {(status === "everything" || status === "error") && (
+                    <Empty role="alert" className="px-4 py-6">
                         <EmptyHeader>
-                            <EmptyTitle className="text-[13px]">{t("files.everything.title")}</EmptyTitle>
-                            <EmptyDescription className="max-w-md text-[12px] leading-relaxed">
-                                {t("files.everything.hint")}
-                            </EmptyDescription>
+                            <EmptyTitle>
+                                {t(status === "everything" ? "files.everything.title" : "files.failed")}
+                            </EmptyTitle>
+                            {status === "everything" && (
+                                <EmptyDescription className="max-w-md text-xs leading-relaxed">
+                                    {t("files.everything.hint")}
+                                </EmptyDescription>
+                            )}
                         </EmptyHeader>
                         <EmptyContent>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                                {status === "everything" && (
+                                    <Button
+                                        appearance="standard"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() =>
+                                            window.open("https://www.voidtools.com/", "_blank", "noreferrer")
+                                        }
+                                    >
+                                        {t("files.everything.site")}
+                                    </Button>
+                                )}
                                 <Button
                                     appearance="standard"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => window.open("https://www.voidtools.com/", "_blank", "noreferrer")}
-                                >
-                                    {t("files.everything.site")}
-                                </Button>
-                                <Button
-                                    appearance="standard"
-                                    variant="outline"
+                                    variant="primary"
                                     size="sm"
                                     onClick={() => setRetryTick((v) => v + 1)}
                                 >
@@ -282,21 +326,22 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
 
                 {status === "idle" && (
                     <Empty className="px-6 py-10">
-                        <EmptyHeader>
-                            <EmptyDescription className="text-[12.5px]">
+                        <EmptyHeader className="max-w-md">
+                            <EmptyMedia variant="icon">
+                                <Search />
+                            </EmptyMedia>
+                            <EmptyDescription className="text-control text-foreground">
                                 {t(platform === "darwin" ? "files.hintMac" : "files.hint")}
                             </EmptyDescription>
                             {platform !== "darwin" && (
-                                <EmptyDescription className="text-[11.5px] text-dim-foreground">
-                                    {t("files.hintEx")}
-                                </EmptyDescription>
+                                <EmptyDescription className="text-xs">{t("files.hintEx")}</EmptyDescription>
                             )}
                         </EmptyHeader>
                     </Empty>
                 )}
 
                 {status === "loading" && (
-                    <div className="flex items-center justify-center gap-2 py-10 text-[12.5px] text-muted-foreground">
+                    <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
                         <Spinner decorative />
                         {t("files.searching")}
                     </div>
@@ -304,7 +349,7 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
 
                 {status === "done" && hits.length === 0 && (
                     <Empty className="py-10">
-                        <EmptyDescription className="text-[12.5px]">{t("files.none")}</EmptyDescription>
+                        <EmptyDescription className="text-xs">{t("files.none")}</EmptyDescription>
                     </Empty>
                 )}
 
@@ -314,71 +359,48 @@ export default function FileSearchTool({ initialInput }: { initialInput?: string
                             key={`${i}-${h.path}`}
                             data-idx={i}
                             onClick={() => setSelected(i)}
-                            onDoubleClick={() => void openHit(h)}
+                            onDoubleClick={(event) => {
+                                if (!(event.target as Element).closest("button")) void openHit(h);
+                            }}
                             title={h.path}
-                            className={`flex flex-none cursor-default items-center gap-2.5 rounded-md border px-2.5 py-1.5 ${
-                                selected === i ? "border-border bg-(--state-selected)" : "border-line bg-background"
+                            className={`flex flex-none flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2.5 py-2 ${
+                                selected === i ? "bg-(--state-selected)" : "hover:bg-(--state-hover)"
                             }`}
                         >
-                            {h.isDir && (
-                                <Badge
-                                    variant="ghost"
-                                    className="flex-none bg-well px-1.5 font-mono text-[9.5px] text-muted-foreground"
-                                >
-                                    DIR
-                                </Badge>
+                            {h.isDir ? (
+                                <Folder className="size-4 text-muted-foreground" aria-hidden />
+                            ) : (
+                                <File className="size-4 text-muted-foreground" aria-hidden />
                             )}
-                            <span className="min-w-0 max-w-[45%] flex-none truncate text-[12.5px] text-foreground">
-                                {h.name}
-                            </span>
-                            {/* 目录从头截断（rtl + plaintext 让省略号落在左侧）：保住最末几级
-                                父目录——找文件时「在哪个文件夹」比盘符开头有价值 */}
-                            <span className="min-w-0 flex-1 truncate text-left text-[11px] text-muted-foreground [direction:rtl] [unicode-bidi:plaintext]">
-                                {dirOf(h)}
-                            </span>
-                            <span className="flex-none text-[11px] tabular-nums text-dim-foreground">
-                                {fmtSize(h.size)}
-                            </span>
-                            <span className="flex-none text-[11px] tabular-nums text-dim-foreground">
-                                {fmtMtime(h.mtime)}
-                            </span>
-                            <Button
-                                type="button"
-                                appearance="standard"
-                                variant="ghost"
-                                size="xs"
-                                className="h-auto px-0 text-[11px] text-muted-foreground enabled:hover:text-foreground"
-                                onClick={() => void openHit(h)}
-                            >
-                                {t("files.open")}
-                            </Button>
-                            <Button
-                                type="button"
-                                appearance="standard"
-                                variant="ghost"
-                                size="xs"
-                                className="h-auto px-0 text-[11px] text-muted-foreground enabled:hover:text-foreground"
-                                onClick={() => void revealHit(h)}
-                            >
-                                {t("files.reveal")}
-                            </Button>
-                            <Button
-                                type="button"
-                                appearance="standard"
-                                variant="ghost"
-                                size="xs"
-                                className="h-auto px-0 text-[11px] text-muted-foreground enabled:hover:text-foreground"
-                                onClick={() => copyPath(h)}
-                            >
-                                {t("files.copy")}
-                            </Button>
+                            <div className="flex min-w-0 flex-1 basis-2/3 flex-col gap-0.5 @xl:basis-0">
+                                <span className="truncate text-control font-medium">{h.name}</span>
+                                {/* 末级父目录比盘符更有助于区分同名文件。 */}
+                                <span className="truncate text-left text-small text-muted-foreground [direction:rtl] [unicode-bidi:plaintext]">
+                                    {dirOf(h)}
+                                </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-small text-muted-foreground tabular-nums">
+                                <span className="text-right @xl:w-16">{!h.isDir && fmtSize(h.size)}</span>
+                                <span className="@xl:w-28">{fmtMtime(h.mtime)}</span>
+                            </div>
+                            <div className="ms-auto flex flex-wrap">
+                                <Button variant="ghost" size="sm" onClick={() => void openHit(h)}>
+                                    {t("files.open")}
+                                </Button>
+                                <Button variant="ghost" size="sm" onClick={() => void revealHit(h)}>
+                                    {t("files.reveal")}
+                                </Button>
+                                <Button variant="ghost" size="sm" onClick={() => copyPath(h)}>
+                                    {t("files.copy")}
+                                </Button>
+                            </div>
                         </div>
                     ))}
             </div>
 
             {status === "done" && hits.length > 0 && (
                 <StatusBar className="flex-none border-t-0 bg-transparent px-0">
-                    <StatusBarItem className="text-[11px] text-dim-foreground">
+                    <StatusBarItem className="text-small text-muted-foreground">
                         {hits.length} {t("files.count")}
                         {hits.length === LIMIT ? ` · ${t("files.truncated")}` : ""}
                     </StatusBarItem>

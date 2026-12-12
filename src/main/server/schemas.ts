@@ -189,10 +189,10 @@ export type ToolId = (typeof TOOL_IDS)[number];
 
 // 别名是「空格/逗号分隔的多值字符串」，渲染端自行拆分参与搜索匹配
 export const toolAliasPatchSchema = z.object({
-    aliases: z.record(z.enum(TOOL_IDS), z.string().trim().max(200)),
+    // 每次失焦只提交当前工具的别名，其他工具保持原值。
+    aliases: z.partialRecord(z.enum(TOOL_IDS), z.string().trim().max(200)),
 });
-// zod 的 record 推导要求全键齐全，而补丁只带被改的键——手动标注为 Partial
-export type ToolAliasPatch = { aliases: Partial<Record<ToolId, string>> };
+export type ToolAliasPatch = z.infer<typeof toolAliasPatchSchema>;
 /** toolId → 别名串（只含有值的键，空 = 未设别名） */
 export type ToolAliases = Partial<Record<ToolId, string>>;
 

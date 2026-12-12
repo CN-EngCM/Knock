@@ -14,11 +14,11 @@ export function shortcutOf(e: KeyboardEvent): AppShortcut | null {
     return null;
 }
 
-/** 有弹窗、菜单、下拉这类浮层开着：Esc 该先留给它们，切换键也不该在弹窗后面悄悄生效。 */
+/** 弹窗、菜单和下拉列表优先处理按键，鼠标悬停的提示不占用快捷键。 */
 export function overlayOpen(): boolean {
     return (
         document.querySelector(
-            '[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper]',
+            '[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper]:not(:has([data-slot="tooltip-content"]))',
         ) !== null
     );
 }

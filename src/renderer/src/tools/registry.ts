@@ -4,15 +4,18 @@
 // 这是「工具多了也不卡」的两个前提：懒加载 + 关闭即卸载。
 // 新增工具 = 这里加一行 + i18n 补 nameKey/descKey + tools/ 下实现组件。
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
-import bracesIcon from "@/assets/icons/braces.svg";
-import fileSearchIcon from "@/assets/icons/file-search.svg";
-import globeIcon from "@/assets/icons/globe.svg";
-import languageIcon from "@/assets/icons/language.svg";
-import notesIcon from "@/assets/icons/notes.svg";
-import qrCodeIcon from "@/assets/icons/qr-code.svg";
-import scanIcon from "@/assets/icons/scan.svg";
-import sparklesIcon from "@/assets/icons/sparkles.svg";
-import terminalIcon from "@/assets/icons/terminal.svg";
+import {
+    Braces,
+    QrCode,
+    ScanLine,
+    FileSearch,
+    Languages,
+    Sparkles,
+    SquareTerminal,
+    StickyNote,
+    Globe,
+    type LucideIcon,
+} from "lucide-react";
 import type { MessageKey } from "@/i18n/zh";
 // ToolId 的事实来源在 server/schemas.TOOL_IDS（别名存库需要前后端共享 id 词汇）；
 // 此处仅 type import（编译期擦除），不会把 server 代码带进渲染进程
@@ -21,13 +24,16 @@ import type { ToolId } from "../../../main/server/schemas";
 export type { ToolId };
 
 export type ToolMeta = {
+    /** 稳定的工具命令和面板标识。 */
     id: ToolId;
+    /** 首页、菜单、搜索和标签共用的名称。 */
     nameKey: MessageKey;
+    /** 首页和菜单显示的用途。 */
     descKey: MessageKey;
-    /** 工具入口图标：SVG 资源地址（工具首页卡片 / 工具菜单 / 搜索候选共用） */
-    icon: string;
-    /** 能吃文本素材的工具：搜索框推荐区展示，选中时把素材注入其输入框 */
-    acceptsText?: boolean;
+    /** 在工具入口、设置和停靠标签使用同一个图标。 */
+    Icon: LucideIcon;
+    /** 在搜索框「带入文字」下显示的动作。没有此项的工具只提供直接打开入口。 */
+    textActionKey?: MessageKey;
     /** 终端与浏览器可多开，由 App 每次新建独立面板；其余工具按标签挂载组件 */
     Component: LazyExoticComponent<ComponentType<{ initialInput?: string | null; openSettings?: () => void }>> | null;
 };
@@ -37,71 +43,70 @@ export const TOOLS: readonly ToolMeta[] = [
         id: "json",
         nameKey: "tool.json.name",
         descKey: "tool.json.desc",
-        icon: bracesIcon,
-        acceptsText: true,
+        Icon: Braces,
+        textActionKey: "search.use.json",
         Component: lazy(() => import("./JsonTool")),
     },
     {
         id: "qr",
         nameKey: "tool.qr.name",
         descKey: "tool.qr.desc",
-        icon: qrCodeIcon,
-        acceptsText: true,
+        Icon: QrCode,
+        textActionKey: "search.use.qr",
         Component: lazy(() => import("./QrTool")),
     },
     {
         id: "scan",
         nameKey: "tool.scan.name",
         descKey: "tool.scan.desc",
-        icon: scanIcon,
+        Icon: ScanLine,
         Component: lazy(() => import("./ScanTool")),
     },
     {
         id: "files",
         nameKey: "tool.files.name",
         descKey: "tool.files.desc",
-        icon: fileSearchIcon,
-        acceptsText: true,
+        Icon: FileSearch,
+        textActionKey: "search.use.files",
         Component: lazy(() => import("./FileSearchTool")),
     },
     {
         id: "translate",
         nameKey: "tool.translate.name",
         descKey: "tool.translate.desc",
-        icon: languageIcon,
-        acceptsText: true,
+        Icon: Languages,
+        textActionKey: "search.use.translate",
         Component: lazy(() => import("./TranslateTool")),
     },
     {
         id: "ai",
         nameKey: "tool.ai.name",
         descKey: "tool.ai.desc",
-        icon: sparklesIcon,
-        // 不标 acceptsText（2026-08 用户决策）：ai 不以工具行进推荐区，推荐位只留给专家行；
-        // 素材注入不受影响——专家行走 onOpenTool("ai", text, expertId)，不经此标记。
+        Icon: Sparkles,
+        // 带入文字时必须指定 AI 专家，工具本身只提供直接打开入口。
         Component: lazy(() => import("./AiTool")),
     },
     {
         id: "terminal",
         nameKey: "tool.terminal.name",
         descKey: "tool.terminal.desc",
-        icon: terminalIcon,
+        Icon: SquareTerminal,
         Component: null,
     },
     {
         id: "notes",
         nameKey: "tool.notes.name",
         descKey: "tool.notes.desc",
-        icon: notesIcon,
-        // 排在数组末尾是为了不改工具首页与工具集菜单的顺序；搜索框推荐区把它排第一是 SearchBox 的事
-        acceptsText: true,
+        Icon: StickyNote,
+        // 便签在首页对应数字 8，搜索推荐顺序由 SearchBox 单独计算。
+        textActionKey: "search.use.notes",
         Component: lazy(() => import("./NotesTool")),
     },
     {
         id: "browser",
         nameKey: "tool.browser.name",
         descKey: "tool.browser.desc",
-        icon: globeIcon,
+        Icon: Globe,
         // 和终端一样没有 Component：可多开，由 App 每次新开一块空白网页面板（见 components/WebPanel.tsx）
         Component: null,
     },

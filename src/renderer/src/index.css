@@ -3,12 +3,8 @@
 @import "shadcn/tailwind.css";
 
 /* ─────────────────────────────────────────────────────────────
-   敲敲视觉体系：GaN.UI 中性灰（来源 D:\MyCode\GaN.UI v1.5.4，HEAD 0edf835）
-   深色为默认主主题（石墨），浅色固定薄雾（淡蓝灰底）。
-   只取两套配色与 regular 一档密度；上游其余配色、compact/comfortable、
-   窗口失焦块、面板焦点块、.gan-surface-* 局部皮肤均不启用。
+   敲敲使用 GaN.UI 的常规密度控件。深浅主题共享语义色，工作区使用各自的标识色。
    字体沿用敲敲自带体系（Outfit + IBM Plex Mono，本地 woff2 内嵌），不引入 MiSans / Geist Mono。
-   令牌值与 GaN.UI src/index.css 同源，仅追加敲敲应用层令牌（终端实色、悬停填充、行选中）。
    顺序固定：@theme 字体栈 → @theme static 字号档 → @theme inline 颜色/阴影映射 →
    :root/.dark 主题令牌 → 与主题无关的动效/图标/滚动条 → regular 密度尺寸 → elevation/state →
    应用层补充 → @layer base → 浅色材质覆盖 → @layer components。
@@ -115,7 +111,7 @@
     --color-secondary: var(--secondary);
     --color-primary-foreground: var(--primary-foreground);
     --color-primary: var(--primary);
-    --color-primary-fill: color-mix(in srgb, var(--primary) 74%, #162447);
+    --color-primary-fill: var(--primary);
     --color-popover-foreground: var(--popover-foreground);
     --color-popover: var(--popover);
     --color-card-foreground: var(--card-foreground);
@@ -159,59 +155,56 @@
     --shadow-modal: var(--elevation-modal);
 }
 
-/* 浅色令牌：Darwin UI 色系基础上降低整体亮度上限，中性色带极轻冷调；
-   表面阶梯为 窗口框架 < 页面 < 面板 < 卡片/画布 < 浮层 < 输入，纯白只留给聚焦的输入。 */
+/* 浅色以白色承载输入和卡片，侧栏使用较深的蓝灰色。 */
 :root {
     color-scheme: light;
-    --background: #eaeff5;
-    --foreground: #1d1d1e;
-    --card: #f5f8fa;
-    --card-foreground: #1d1d1e;
-    --popover: #f9fbfe;
-    --popover-foreground: #1d1d1e;
-    --primary: #4f46e5;
+    --background: #eff4f5;
+    --foreground: #192630;
+    --card: #ffffff;
+    --card-foreground: #192630;
+    --popover: #ffffff;
+    --popover-foreground: #192630;
+    --primary: #007663;
     --primary-foreground: #ffffff;
     --secondary: #d7dde4;
     --secondary-foreground: #181819;
-    --muted: #e2e8ef;
-    --muted-foreground: rgb(0 0 0 / 60%);
-    --accent: #dce2e9;
-    --accent-foreground: #181819;
+    --muted: #e6eef0;
+    --muted-foreground: #53626c;
+    --accent: #e2eeeb;
+    --accent-foreground: #0d382f;
     --destructive: #dc2626;
-    --border: rgb(22 23 24 / 13%);
-    --input: #e2e8ef;
-    --ring: color-mix(in srgb, #4f46e5 60%, transparent);
+    --border: #d2dde1;
+    --input: #eef3f5;
+    --ring: #007d6a;
     --chart-1: #3b82f6;
     --chart-2: #10b981;
     --chart-3: #f97316;
     --chart-4: #8b5cf6;
     --chart-5: #ec4899;
-    --radius: 0.3125rem;
-    --sidebar: #e4eaf1;
-    --sidebar-foreground: #1d1d1e;
-    --sidebar-primary: #4f46e5;
+    --radius: 0.5rem;
+    --sidebar: #e9f0f1;
+    --sidebar-foreground: #1b2d36;
+    --sidebar-primary: var(--primary);
     --sidebar-primary-foreground: #ffffff;
     --sidebar-accent: #d7dde4;
     --sidebar-accent-foreground: #1d1d1e;
-    --sidebar-border: rgb(22 23 24 / 12%);
-    --sidebar-ring: color-mix(in srgb, #4f46e5 60%, transparent);
-    --panel: #eef2f6;
-    --bar-top: #e7edf3;
-    --bar-bottom: #dde3ea;
-    /* 标题栏搜索井：井自身的渐变方向与标题栏一致（向下变深），整体比标题栏低约 10 级明度，
-       否则井底会浅于所在位置的栏底、看上去和周围连成一片。 */
-    --well-top: #dbe1e9;
-    --well-bottom: #d5dbe3;
-    --window-border: rgb(22 23 24 / 15%);
+    --sidebar-border: #d3dfe1;
+    --sidebar-ring: var(--ring);
+    --panel: #fafcfd;
+    --bar-top: #f7fafb;
+    --bar-bottom: #f4f8f9;
+    --well-top: #e6eef0;
+    --well-bottom: #e6eef0;
+    --window-border: var(--line);
     --window-control: rgb(0 0 0 / 35%);
-    --titlebar-foreground: #1d1d1e;
-    --well: #dfe5ec;
-    --canvas: #f1f5f8;
+    --titlebar-foreground: var(--foreground);
+    --well: #f1f5f7;
+    --canvas: #f6fafb;
     --bar: #e1e7ee;
-    --line: rgb(22 23 24 / 8%);
-    /* 当前工作区描边的混合强度：标签与停靠区共用；浅色底要更实才看得清 */
+    --line: #d8e2e5;
+    /* 工作区标签上标识线的颜色强度，浅色底要更实才看得清 */
     --ws-stroke: 60%;
-    --dim-foreground: rgb(0 0 0 / 40%);
+    --dim-foreground: #5b6b77;
     --text-selection: color-mix(in srgb, var(--primary) 20%, transparent);
     /* 桌面控件材质；浅色沿用本库结构，颜色取 Darwin 浅色基线。 */
     --knob-rotation-top: #e3e9f0;
@@ -221,8 +214,8 @@
     --control-indicator: #181819;
     --control-arc: #b6bbc1;
     --control-arc-track: #dfe5ec;
-    --menu-border: rgb(22 23 24 / 13%);
-    --menu-highlight: rgb(92 106 241 / 10%);
+    --menu-border: var(--border);
+    --menu-highlight: color-mix(in srgb, var(--primary) 11%, transparent);
     --meter-green: #047857;
     --control-chevron: rgb(0 0 0 / 45%);
     --slider-thumb-top: #ffffff;
@@ -257,19 +250,19 @@
     --sub-slider-well: rgb(0 0 0 / 8%);
     --sub-slider-track: var(--control-selection);
     --bar-bottom-line: var(--window-border);
-    --toolbar-surface: linear-gradient(#e7edf3, #dde3ea);
+    --toolbar-surface: linear-gradient(var(--panel), var(--panel));
     --toolbar-active: #ccd2d8;
-    --toolbar-separator: rgb(0 0 0 / 10%);
+    --toolbar-separator: var(--line);
     --toolbar-search: #f5f8fa;
     --scope-active: rgb(92 106 241 / 10%);
     --action-record: #dc2626;
     --action-loop: #a16207;
-    --control-selection: #ccd2d8;
+    --control-selection: #c8e8df;
     --slider-pointer: #525355;
     --slider-pointer-border: rgb(255 255 255 / 70%);
     --button-standard-secondary: #dce2e9;
     --button-standard-destructive: #dc2626;
-    --button-standard-link: #462dd1;
+    --button-standard-link: #006856;
     --button-primary-pressed: #462dd1;
     --button-invalid: #dc2626;
     /* ActionBar 未传 theme 时跟随应用主题：浅色为浅色栏，暗色为同调石墨材质。 */
@@ -277,7 +270,7 @@
     --action-auto-foreground: #181819;
     --action-auto-control: rgb(0 0 0 / 4%);
     /* 已弃用，等同 --elevation-overlay。 */
-    /* 侧栏选中态与语义状态色（主题刷新新增）。 */
+    /* 侧栏选中态与语义状态色。 */
     --sidebar-selected: #d0d6dc;
     --sidebar-selected-foreground: #1d1d1e;
     --success: #15803d;
@@ -292,62 +285,61 @@
     --file-button-top: #dce2e9;
     --file-button-bottom: #dce2e9;
     --file-button-edge: rgb(22 23 24 / 10%);
-    --switch-track: #79808a;
+    --switch-track: #768a91;
     --switch-thumb: #ffffff;
 }
 
-/* 暗色令牌：冷调石墨中性色，明度阶梯为 井 < 画布 < 侧栏 < 页面 < 面板 < 卡片 < 浮层 < 栏；
-   选中与高亮由主色着色；保留可见的键盘焦点环。 */
+/* 深色以墨蓝区分导航、画布和控件，薄荷色标记当前与可执行操作。 */
 .dark {
     color-scheme: dark;
-    --background: #26272b;
-    --foreground: #e8e9ec;
-    --card: #303136;
-    --card-foreground: #e8e9ec;
-    --popover: #35363b;
-    --popover-foreground: #e8e9ec;
-    --primary: #0a84ff;
-    --primary-foreground: #ffffff;
+    --background: #181d26;
+    --foreground: #f0f4fb;
+    --card: #1b222e;
+    --card-foreground: #f0f4fb;
+    --popover: #202733;
+    --popover-foreground: #f0f4fb;
+    --primary: #5ee6c4;
+    --primary-foreground: #082720;
     --secondary: #46474e;
     --secondary-foreground: #eceef1;
-    --muted: #34353a;
-    --muted-foreground: #a2a4ab;
-    --accent: #3f4047;
+    --muted: #27303f;
+    --muted-foreground: #adb7c9;
+    --accent: #2a3543;
     --accent-foreground: #ffffff;
     --destructive: #ef7770;
-    --border: #3a3b41;
-    --input: #1c1d20;
-    --ring: color-mix(in srgb, #0a84ff 70%, transparent);
+    --border: #354050;
+    --input: #11161e;
+    --ring: #5ee6c4;
     --chart-1: #4ea1ff;
     --chart-2: #5ccf8a;
     --chart-3: #efb359;
     --chart-4: #a78bfa;
     --chart-5: #f27d8b;
     --radius: 0.3125rem;
-    --sidebar: #222327;
-    --sidebar-foreground: #d9dae0;
-    --sidebar-primary: #0a84ff;
+    --sidebar: #10151c;
+    --sidebar-foreground: #d2dbe6;
+    --sidebar-primary: var(--primary);
     --sidebar-primary-foreground: #ffffff;
     --sidebar-accent: #36373d;
     --sidebar-accent-foreground: #ffffff;
-    --sidebar-border: #131417;
-    --sidebar-ring: color-mix(in srgb, #0a84ff 70%, transparent);
-    --well: #17181b;
-    --canvas: #1d1e21;
+    --sidebar-border: #242d39;
+    --sidebar-ring: var(--ring);
+    --well: #10151d;
+    --canvas: #141923;
     --bar: #36373c;
-    --line: #33343a;
-    /* 当前工作区描边的混合强度：标签与停靠区共用；深色底用略低的强度 */
+    --line: #2b3442;
+    /* 工作区标签上标识线的颜色强度，深色底用略低的强度 */
     --ws-stroke: 55%;
-    --dim-foreground: #6f717a;
+    --dim-foreground: #9aa7ba;
     --text-selection: color-mix(in srgb, var(--primary) 35%, transparent);
-    --panel: #2b2c31;
-    --bar-top: #3b3c42;
-    --bar-bottom: #313237;
-    --well-top: #1b1c1f;
-    --well-bottom: #212226;
-    --window-border: #131417;
+    --panel: #1b222d;
+    --bar-top: #1b222d;
+    --bar-bottom: #1b222d;
+    --well-top: #161e2b;
+    --well-bottom: #161e2b;
+    --window-border: var(--line);
     --window-control: #696a6c;
-    --titlebar-foreground: #dcdde2;
+    --titlebar-foreground: var(--foreground);
     /* 阶段 2：精密控件、栏、面板的共享材质与状态色。 */
     --knob-rotation-top: #64666d;
     --knob-rotation-bottom: #505259;
@@ -356,8 +348,8 @@
     --control-indicator: var(--input);
     --control-arc: #babcc3;
     --control-arc-track: #1f2024;
-    --menu-border: #101114;
-    --menu-highlight: color-mix(in srgb, var(--primary) 30%, transparent);
+    --menu-border: var(--border);
+    --menu-highlight: color-mix(in srgb, var(--primary) 17%, transparent);
     --meter-green: #5ccf8a;
     --control-chevron: #b9bbc2;
     --slider-thumb-top: #c3c5cc;
@@ -392,19 +384,19 @@
     --sub-slider-well: rgb(0 0 0 / 40%);
     --sub-slider-track: var(--control-selection);
     --bar-bottom-line: var(--window-border);
-    --toolbar-surface: linear-gradient(#3b3c42, #323338);
+    --toolbar-surface: linear-gradient(var(--panel), var(--panel));
     --toolbar-active: #52545c;
-    --toolbar-separator: #1d1e21;
+    --toolbar-separator: var(--border);
     --toolbar-search: #1e1f23;
     --scope-active: color-mix(in srgb, var(--primary) 18%, rgb(0 0 0 / 30%));
     --action-record: #a43131;
     --action-loop: #80651c;
-    --control-selection: #52545c;
+    --control-selection: #2c514d;
     --slider-pointer: #7d7f87;
     --slider-pointer-border: #141518;
     --button-standard-secondary: #52545b;
     --button-standard-destructive: #a94440;
-    --button-standard-link: #69b5ff;
+    --button-standard-link: #75e9cd;
     --button-invalid: #a96560;
     /* 未传 theme 的 ActionBar 在暗色下使用与界面同调的石墨材质，明度与 charcoal 相当；显式 charcoal 不变。 */
     --action-auto-surface: linear-gradient(#46474d, #3b3c42);
@@ -412,7 +404,7 @@
     --action-auto-slider-well: #1b1c1f;
     --action-auto-foreground: var(--sidebar-foreground);
     --action-auto-control: var(--action-control);
-    /* 侧栏选中态与语义状态色（主题刷新新增）。 */
+    /* 侧栏选中态与语义状态色。 */
     --sidebar-selected: color-mix(in srgb, var(--primary) 22%, #26272b);
     --sidebar-selected-foreground: #ffffff;
     --success: #5ccf8a;
@@ -427,7 +419,7 @@
     --file-button-top: #5c5e66;
     --file-button-bottom: #52545c;
     --file-button-edge: #2a2b30;
-    --switch-track: #7c8087;
+    --switch-track: #5a687a;
     --switch-thumb: #f5f6f8;
 }
 
@@ -561,7 +553,7 @@
     --state-hover-control: rgb(0 0 0 / 4%);
     --state-pressed: rgb(0 0 0 / 6%);
     --state-pressed-overlay: rgb(255 255 255 / 8%);
-    --state-selected: color-mix(in srgb, var(--primary) 14%, transparent);
+    --state-selected: color-mix(in srgb, var(--primary) 12%, transparent);
     --state-selected-foreground: var(--foreground);
     --state-selected-marker: var(--primary);
     --state-selected-inactive: rgb(0 0 0 / 7%);
@@ -576,7 +568,7 @@
     --state-hover-control: rgb(255 255 255 / 8%);
     --state-pressed: rgb(255 255 255 / 12%);
     --state-pressed-overlay: rgb(255 255 255 / 8%);
-    --state-selected: color-mix(in srgb, var(--primary) 22%, transparent);
+    --state-selected: color-mix(in srgb, var(--primary) 15%, transparent);
     --state-selected-foreground: #ffffff;
     --state-selected-inactive: rgb(255 255 255 / 9%);
     --state-selected-inactive-foreground: var(--foreground);
@@ -587,9 +579,9 @@
 /* 停靠工作区皮肤的表面层次：标签栏与页签取色，供 DockLayout 使用；
    本项目暂未引入 dock-* 组件，令牌先随默认主题带过来，避免后续同步时再补。 */
 :root {
-    --dock-tabs: #e1e7ee;
-    --dock-tab-active: #f5f8fa;
-    --dock-tab-inactive: #d9dfe6;
+    --dock-tabs: #e6eef0;
+    --dock-tab-active: #f5f9fa;
+    --dock-tab-inactive: #edf3f4;
     --dock-tab-highlight: rgb(255 255 255 / 75%);
     --dock-tab-shade: rgb(0 0 0 / 3%);
     --dock-tab-edge: rgb(0 0 0 / 14%);
@@ -615,9 +607,9 @@
     --dock-focus-lock: color-mix(in srgb, var(--primary) 60%, white);
 }
 .dark {
-    --dock-tabs: #1f2024;
-    --dock-tab-active: #2b2c31;
-    --dock-tab-inactive: #25262a;
+    --dock-tabs: #10151c;
+    --dock-tab-active: #212b39;
+    --dock-tab-inactive: #171e29;
     --dock-tab-highlight: rgb(255 255 255 / 13%);
     --dock-tab-shade: rgb(0 0 0 / 12%);
     --dock-tab-edge: rgb(0 0 0 / 50%);
@@ -643,31 +635,31 @@
 
 /* 阶段3公开预览实测材质（输入/选择/开关/头像/提示描述）。 */
 :root {
-    --control-input-background: #f9fbfe;
+    --control-input-background: #ffffff;
     --control-input-focus-background: #ffffff;
-    --control-input-edge: rgb(0 0 0 / 20%);
-    --control-select-background: #e4eaf1;
-    --control-neutral-selected: #ccd2d8;
-    --control-toggle-background: #dae0e7;
-    --control-toggle-selected: #ccd2d8;
+    --control-input-edge: #c8d6dc;
+    --control-select-background: #edf4f5;
+    --control-neutral-selected: #c5e7de;
+    --control-toggle-background: #e5eef1;
+    --control-toggle-selected: #c5e7de;
     --avatar-background: #dce2e9;
     --avatar-fallback: #e4eaf1;
     --alert-description: rgb(0 0 0 / 60%);
 }
 .dark {
-    --control-input-background: #1e1f23;
-    --control-input-focus-background: #232428;
-    --control-input-edge: #141518;
-    --control-select-background: #3f4047;
-    --control-neutral-selected: #5c5e66;
-    --control-toggle-background: #3c3d43;
-    --control-toggle-selected: #52545c;
+    --control-input-background: #121822;
+    --control-input-focus-background: #161f2b;
+    --control-input-edge: #374253;
+    --control-select-background: #273343;
+    --control-neutral-selected: #3c4a60;
+    --control-toggle-background: #1b2430;
+    --control-toggle-selected: #24514c;
     --avatar-background: #46474e;
     --avatar-fallback: #4c4d54;
     --alert-description: #b9bbc2;
 }
 
-/* 气泡：按公开气泡预览校准，随主题中性色阶与蓝色主色。 */
+/* 气泡：按公开气泡预览校准，随主题中性色阶与主色。 */
 :root {
     --bubble-secondary: #e4eaf1;
     --bubble-secondary-foreground: #09090a;
@@ -984,12 +976,12 @@
         :is(input[data-slot="input"], textarea[data-slot="textarea"]):focus-visible,
         [data-slot="input-group"]:has([data-slot="input-group-control"]:focus-visible)
     ) {
-    --focus-outline-width: 2px;
-    outline: var(--focus-outline-width) solid var(--muted-foreground);
+    --focus-outline-width: 1.5px;
+    outline: var(--focus-outline-width) solid var(--ring);
     outline-offset: calc(-1 * var(--focus-outline-width));
 }
 
-/* 标题栏搜索框通过背景色提示焦点。 */
+/* 标题栏搜索框由外层容器提示焦点。 */
 :where([data-slot="titlebar-well"] input):focus-visible {
     outline: none;
 }
@@ -1185,7 +1177,7 @@
             transparent var(--button-highlight-end, 3px)
         );
     }
-    [data-slot="button"][data-appearance="standard"]::before {
+    [data-slot="button"][data-appearance="standard"]:not([data-variant="ghost"])::before {
         content: "";
         position: absolute;
         pointer-events: none;
@@ -1234,6 +1226,41 @@
     }
 }
 
+/* 工具配色贯穿首页、搜索、菜单、设置和标签。浅底加深线条，保持小图标的辨识度。 */
+[data-tool="json"] {
+    --tool-color: #ffb657;
+}
+[data-tool="qr"] {
+    --tool-color: #b39aff;
+}
+[data-tool="scan"] {
+    --tool-color: #43e0c2;
+}
+[data-tool="files"] {
+    --tool-color: #72afff;
+}
+[data-tool="translate"] {
+    --tool-color: #ff887e;
+}
+[data-tool="ai"] {
+    --tool-color: #d391f9;
+}
+[data-tool="terminal"] {
+    --tool-color: #62dfaa;
+}
+[data-tool="notes"] {
+    --tool-color: #f7cd60;
+}
+[data-tool="browser"] {
+    --tool-color: #56cbee;
+}
+.tool-symbol {
+    color: var(--tool-color);
+}
+:root:not(.dark) .tool-symbol:not([data-dark]) {
+    color: color-mix(in srgb, var(--tool-color) 54%, #101c2c);
+}
+
 /* ── 停靠区标签图标 ──
    默认标签是上游原样文件，没有图标位，DockZone 的 DockTab 在它外面套一层 .gan-tab-row 横排。
    左边距由横排给（与默认标签原有的左内边距同值），默认标签自己的左内边距收窄成图标与标题的间距。 */
@@ -1252,6 +1279,17 @@
 }
 .gan-dockview .dv-tab .gan-tab-row .dv-default-tab {
     padding-inline-start: var(--space-sm);
+}
+/* 工具标签与空分组的关闭按钮都要能在 28px 高的标签栏里点中。 */
+.gan-dockview .dv-tab .gan-tab-row .gan-tab-close,
+.gan-dockview .dv-groupview .gan-empty-group-close {
+    width: 23px;
+    height: 23px;
+}
+.gan-dockview .gan-tab-row .gan-tab-close-icon,
+.gan-dockview .gan-empty-group-close svg {
+    width: 16px;
+    height: 16px;
 }
 /* 溢出下拉里的行，上游把左内边距定为 --space-lg，权重与上一条持平，这里单写一条压过 */
 .gan-dockview .dv-tabs-overflow-container .gan-tab-row {

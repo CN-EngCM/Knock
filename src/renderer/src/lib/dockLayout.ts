@@ -1,9 +1,9 @@
 import type { DockviewApi, SerializedDockview } from "@/components/ui/dock-layout";
 
 // 停靠区布局的记忆：只记「格子怎么排」（几列几行、各自多大、标签栏朝哪、最后激活哪一格），
-// 不记格子里开过什么面板。存 localStorage，每个工作区一份（TOOL_SPEC §5：只有界面记得住的东西进 localStorage），
+// 不记格子里开过什么面板。存 localStorage，每个工作区一份，
 // 读写都 try/catch。数据直接用 dockview 自己的 toJSON 结果，只是把面板之类的内容剔掉，恢复时 fromJSON 回去，
-// 恢复出来的格子全是空的（显示「空白分组」）。
+// 恢复出的格子均为空。单格显示工具箱，多格显示空白分组。
 
 const KEY_PREFIX = "mypage-dock-layout:";
 // 拖分隔条时布局事件很密，停一会儿再写，不让每一帧都落盘
@@ -98,16 +98,18 @@ export function cyclePanel(dock: DockviewApi, delta: 1 | -1) {
 }
 
 /**
- * 把键盘焦点交给面板里该接键盘的地方：网页面板给 <webview>，终端给 xterm 的输入框，其余取第一个输入框。
+ * 把键盘焦点交给面板里该接键盘的地方：网页面板给 <webview>，终端给 xterm 的输入框，文本工具优先聚焦编辑区，避开语言选择框。
  * dockview 激活面板只切显示，不会动键盘焦点；跨格子切面板时终端也不会自己重新聚焦（它只在「从隐藏变可见」时聚焦），
- * 不补这一步，切过去以后打字还落在原来的面板里。没有可聚焦的东西（扫码这类）就保持原样。
+ * 不补这一步，切过去以后打字还落在原来的面板里。扫码工具聚焦选图按钮。
  */
 export function focusPanel(panel: { view: { content: { element: HTMLElement } } }): void {
     const root = panel.view.content.element;
     const target =
         root.querySelector<HTMLElement>("webview") ??
         root.querySelector<HTMLElement>(".xterm-helper-textarea") ??
-        root.querySelector<HTMLElement>("textarea, input:not([type=file]):not([type=hidden])");
+        root.querySelector<HTMLElement>("[data-tool-focus]") ??
+        root.querySelector<HTMLElement>("textarea:not([disabled])") ??
+        root.querySelector<HTMLElement>("input:not([type=file], [type=hidden], [disabled], [role=combobox])");
     target?.focus();
 }
 

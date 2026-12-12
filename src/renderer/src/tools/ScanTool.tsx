@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ToolIcon } from "@/components/ToolIcon";
 import { BarcodeFormat, BrowserMultiFormatReader } from "@zxing/library";
 import { useToastManager } from "@/components/ui/toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Marker } from "@/components/ui/marker";
+import { Spinner } from "@/components/ui/spinner";
 import { useI18n } from "@/i18n/useI18n";
 import { useShortcutText } from "@/lib/shortcut";
 
@@ -16,32 +17,44 @@ export default function ScanTool() {
     const pasteShortcut = useShortcutText("mod+v");
     const [results, setResults] = useState<ScanResult[]>([]);
     const [dragOver, setDragOver] = useState(false);
+    const [status, setStatus] = useState<"idle" | "loading" | "invalid" | "fail">("idle");
+    const panel = useRef<HTMLDivElement>(null);
     const fileInput = useRef<HTMLInputElement>(null);
-    // reader 无状态可复用，放 ref 里避免每次渲染新建
-    const reader = useRef(new BrowserMultiFormatReader());
+    // 解码器可复用，每次挂载只初始化一次。
+    const [reader] = useState(() => new BrowserMultiFormatReader());
 
     const decodeFile = useCallback(
         async (file: File) => {
-            if (!file.type.startsWith("image/")) return;
+            if (status === "loading") return;
+            if (!file.type.startsWith("image/")) {
+                setStatus("invalid");
+                return;
+            }
+            setStatus("loading");
             const url = URL.createObjectURL(file);
             try {
-                const r = await reader.current.decodeFromImageUrl(url);
+                const r = await reader.decodeFromImageUrl(url);
                 // 枚举值反查名字（QR_CODE / CODE_128 / EAN_13 …），没有名字的位组合退回数字
                 const num = r.getBarcodeFormat() as number;
                 const format = BarcodeFormat[num] ?? String(num);
                 setResults((prev) => [{ text: r.getText(), format }, ...prev].slice(0, 8));
+                setStatus("idle");
             } catch {
-                toast({ title: t("scan.fail"), variant: "error" });
+                setStatus("fail");
             } finally {
                 URL.revokeObjectURL(url);
             }
         },
-        [t, toast],
+        [reader, status],
     );
 
     // 粘贴截图：paste 事件的 clipboardData 里取第一张图
     useEffect(() => {
         const onPaste = (e: ClipboardEvent) => {
+            // 隐藏的工作区不能读取当前面板正在粘贴的图片，分屏时也要避开其他工具的输入区。
+            const root = panel.current;
+            if (e.defaultPrevented || !root?.checkVisibility({ visibilityProperty: true })) return;
+            if (e.target instanceof Element && e.target !== document.body && !root.contains(e.target)) return;
             const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith("image/"));
             const file = item?.getAsFile();
             if (file) void decodeFile(file);
@@ -61,12 +74,15 @@ export default function ScanTool() {
 
     return (
         <div
-            className="flex h-full flex-col gap-3 overflow-auto p-4"
+            ref={panel}
+            className="@container flex h-full flex-col gap-4 overflow-auto p-4"
             onDragOver={(e) => {
                 e.preventDefault();
                 setDragOver(true);
             }}
-            onDragLeave={() => setDragOver(false)}
+            onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+            }}
             onDrop={(e) => {
                 e.preventDefault();
                 setDragOver(false);
@@ -75,16 +91,27 @@ export default function ScanTool() {
             }}
         >
             <div
-                className={`flex flex-none flex-col items-center gap-3 rounded-md border border-dashed px-6 py-8 text-center ${
-                    dragOver ? "border-border bg-(--state-selected)" : "border-line"
+                className={`flex min-h-44 flex-col items-center justify-center gap-4 rounded-xl border border-dashed p-4 text-center @xl:py-8 ${results.length ? "flex-none" : "flex-1"} ${
+                    dragOver ? "border-primary bg-(--state-selected)" : "border-border bg-background"
                 }`}
             >
-                <span className="text-[14px] text-muted-foreground">
-                    {t("scan.drop").replace("{shortcut}", pasteShortcut)}
-                </span>
-                <Button appearance="standard" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
-                    {t("scan.pick")}
+                <ToolIcon id="scan" className="size-10" />
+                <p className="text-control">{t("scan.drop").replace("{shortcut}", pasteShortcut)}</p>
+                <Button
+                    autoFocus
+                    data-tool-focus
+                    variant="primary"
+                    disabled={status === "loading"}
+                    onClick={() => fileInput.current?.click()}
+                >
+                    {status === "loading" && <Spinner decorative />}
+                    {t(status === "loading" ? "scan.loading" : "scan.pick")}
                 </Button>
+                {(status === "fail" || status === "invalid") && (
+                    <p role="alert" className="text-xs text-destructive">
+                        {t(status === "fail" ? "scan.fail" : "scan.invalid")}
+                    </p>
+                )}
                 <input
                     ref={fileInput}
                     type="file"
@@ -98,46 +125,43 @@ export default function ScanTool() {
                 />
             </div>
 
-            <Marker structure="separator" className="flex-none text-[11.5px] tracking-widest text-dim-foreground">
-                {t("scan.results")}
-                {results.length === 0 ? ` · ${t("scan.none")}` : ""}
-            </Marker>
-            {results.map((r, i) => (
-                <div
-                    key={`${i}-${r.text}`}
-                    className="flex flex-none items-center gap-2.5 rounded-md border border-line bg-background px-2.5 py-1.5"
-                >
-                    <Badge
-                        variant="ghost"
-                        className="flex-none bg-well px-1.5 font-mono text-[9.5px] text-muted-foreground"
-                    >
-                        {r.format}
-                    </Badge>
-                    <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground">{r.text}</span>
-                    <Button
-                        type="button"
-                        appearance="standard"
-                        variant="ghost"
-                        size="xs"
-                        className="h-auto px-0 text-[11px] text-muted-foreground enabled:hover:text-foreground"
-                        onClick={() => copyText(r.text)}
-                    >
-                        {t("scan.copy")}
-                    </Button>
-                    {/^https?:\/\//i.test(r.text) && (
-                        <Button
-                            type="button"
-                            appearance="standard"
-                            variant="ghost"
-                            size="xs"
-                            className="h-auto px-0 text-[11px] text-muted-foreground enabled:hover:text-foreground"
-                            onClick={() => window.open(r.text, "_blank", "noreferrer")}
-                        >
-                            {t("scan.open")}
-                        </Button>
-                    )}
-                </div>
-            ))}
+            {results.length > 0 && (
+                <section className="min-w-0" aria-live="polite">
+                    <h3 className="flex items-center gap-2 pb-2 text-control font-medium">
+                        {t("scan.results")}
+                        <Badge variant="ghost" className="bg-background text-small tabular-nums">
+                            {results.length}
+                        </Badge>
+                    </h3>
+                    {results.map((r, i) => (
+                        <div key={i} className="flex flex-wrap items-center gap-2 border-t border-line py-2.5">
+                            <Badge
+                                variant="ghost"
+                                className="bg-well px-1.5 font-mono text-small text-muted-foreground"
+                            >
+                                {r.format}
+                            </Badge>
+                            <span className="order-last max-h-32 w-full min-w-0 overflow-auto text-control whitespace-pre-wrap select-text wrap-anywhere @md:order-none @md:flex-1">
+                                {r.text}
+                            </span>
+                            <div className="ms-auto flex flex-wrap gap-1">
+                                <Button variant="ghost" size="sm" onClick={() => copyText(r.text)}>
+                                    {t("scan.copy")}
+                                </Button>
+                                {/^https?:\/\//i.test(r.text) && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => window.open(r.text, "_blank", "noreferrer")}
+                                    >
+                                        {t("scan.open")}
+                                    </Button>
+                                )}
+                            </div>
+                        </div>
+                    ))}
+                </section>
+            )}
         </div>
     );
 }

@@ -1,6 +1,6 @@
 import { createElement, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, RotateCw, X } from "lucide-react";
-import { useToastManager } from "@/components/ui/toast";
+import { ToolIcon } from "@/components/ToolIcon";
 import type { IDockviewPanelProps } from "@/components/ui/dock-layout";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
@@ -21,7 +21,7 @@ type WebParams = { url?: string };
 
 export default function WebPanel({ api, params }: IDockviewPanelProps) {
     const { t } = useI18n();
-    const { toast } = useToastManager();
+    const [invalid, setInvalid] = useState(false);
     const wvRef = useRef<Electron.WebviewTag | null>(null);
     const addressRef = useRef<HTMLInputElement>(null);
     // <webview> 的初始地址；null 表示还没输入过网址。此后的跳转直接改元素的 src，不再动这个状态
@@ -118,9 +118,11 @@ export default function WebPanel({ api, params }: IDockviewPanelProps) {
         event.preventDefault();
         const url = normalizeUrl(address);
         if (!url) {
-            toast({ title: t("web.invalidUrl"), variant: "error" });
+            setInvalid(true);
+            addressRef.current?.focus();
             return;
         }
+        setInvalid(false);
         editing.current = false;
         go(url);
     }
@@ -183,12 +185,24 @@ export default function WebPanel({ api, params }: IDockviewPanelProps) {
                         value={address}
                         onChange={(e) => {
                             editing.current = true;
+                            setInvalid(false);
                             setAddress(e.target.value);
                         }}
                         onFocus={(e) => e.target.select()}
+                        aria-invalid={invalid}
+                        onKeyDown={(event) => {
+                            // Esc 放弃本次编辑，选中当前地址，方便直接重输。
+                            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                            event.preventDefault();
+                            editing.current = false;
+                            setInvalid(false);
+                            setAddress(current);
+                            requestAnimationFrame(() => addressRef.current?.select());
+                        }}
                         onBlur={() => {
                             // 不提交就离开：还原成当前网址，免得留着半截输入
                             editing.current = false;
+                            setInvalid(false);
                             setAddress(current);
                         }}
                         placeholder={t("web.addressPlaceholder")}
@@ -210,10 +224,17 @@ export default function WebPanel({ api, params }: IDockviewPanelProps) {
                     <ExternalLink className="size-3.5" />
                 </TipButton>
             </Scopebar>
+            {invalid && (
+                <div role="alert" className="border-b border-line bg-background px-3 py-1.5 text-xs text-destructive">
+                    {t("web.invalidUrl")}
+                </div>
+            )}
             <div className="relative min-h-0 flex-1">
                 {startUrl === null ? (
-                    <Empty className="py-10">
-                        <EmptyDescription className="text-[12.5px]">{t("web.blankHint")}</EmptyDescription>
+                    <Empty className="h-full overflow-y-auto">
+                        <ToolIcon id="browser" className="size-10" />
+                        <EmptyTitle>{t("web.blankHint")}</EmptyTitle>
+                        <EmptyDescription>{t("web.addressHint")}</EmptyDescription>
                     </Empty>
                 ) : (
                     // 用 createElement 而不是 JSX：allowpopups 在 React 里必须传字符串，
@@ -228,16 +249,16 @@ export default function WebPanel({ api, params }: IDockviewPanelProps) {
                 {/* 加载中的细进度线：没有真实进度，用 Progress 的不定态 */}
                 {loading && <Progress className="absolute inset-x-0 top-0 z-10 h-0.5 rounded-none" />}
                 {fail && (
-                    <div className="absolute inset-0 z-20 bg-background">
-                        <Empty className="px-6 py-10">
-                            <EmptyTitle className="text-[13px]">{t("web.failTitle")}</EmptyTitle>
-                            <EmptyDescription className="max-w-md break-all font-mono text-[12px]">
+                    <div className="absolute inset-0 z-20 overflow-y-auto bg-background">
+                        <Empty className="min-h-full px-4 py-8">
+                            <EmptyTitle>{t("web.failTitle")}</EmptyTitle>
+                            <EmptyDescription className="max-w-md break-all font-mono text-xs select-text">
                                 {current}
                             </EmptyDescription>
-                            <EmptyDescription className="text-[11.5px] text-dim-foreground">
+                            <EmptyDescription className="text-xs text-muted-foreground select-text">
                                 {fail.desc}
                             </EmptyDescription>
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap justify-center gap-2">
                                 <Button
                                     type="button"
                                     appearance="standard"

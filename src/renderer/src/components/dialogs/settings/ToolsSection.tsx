@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { type ToolAliasPatch, type ToolAliases, type ToolId } from "@/api/client";
@@ -18,31 +18,42 @@ export function ToolsSection({ toolAliases, onToolAlias }: Props) {
     // 工具别名本地编辑态：失焦提交
     const [aliasEdits, setAliasEdits] = useState<Partial<Record<ToolId, string>>>({});
 
-    // toolAliases 变化（含保存回填）时同步本地编辑态
-    useEffect(() => {
-        if (!toolAliases) return;
-        setAliasEdits({ ...toolAliases });
-    }, [toolAliases]);
-
-    /** 别名失焦提交：空串 = 清除；没改动不请求；失败回滚 */
+    /** 每行只清理自己提交的草稿，避免上一个保存结果覆盖正在输入的其他行。 */
     async function commitAlias(id: ToolId) {
-        const v = (aliasEdits[id] ?? "").trim();
-        if (!toolAliases || v === (toolAliases[id] ?? "")) return;
-        const ok = await onToolAlias({ aliases: { [id]: v } });
-        if (!ok) setAliasEdits((prev) => ({ ...prev, [id]: toolAliases[id] ?? "" }));
+        const edit = aliasEdits[id];
+        if (!toolAliases || edit === undefined) return;
+        const value = edit.trim();
+        if (value !== (toolAliases[id] ?? "")) {
+            const saved = await onToolAlias({ aliases: { [id]: value } });
+            if (!saved) return;
+        }
+        setAliasEdits((prev) => {
+            if (prev[id] !== edit) return prev;
+            const next = { ...prev };
+            delete next[id];
+            return next;
+        });
     }
 
     return (
         <>
+            <div className="grid gap-1 pb-1">
+                <h3 className="text-sm font-semibold">{t("settings.tools.aliasTitle")}</h3>
+                <FieldDescription>{t("settings.tools.aliasHint")}</FieldDescription>
+            </div>
             {toolAliases === null ? (
                 <Spinner decorative className="m-1 size-3.5 text-dim-foreground" />
             ) : (
                 TOOLS.map((tool) => (
-                    <FormRow key={tool.id}>
-                        <FieldLabel htmlFor={`alias-${tool.id}`}>{t(tool.nameKey)}</FieldLabel>
+                    <FormRow key={tool.id} className="grid-cols-[8rem_minmax(0,1fr)]">
+                        <FieldLabel htmlFor={`alias-${tool.id}`} className="items-center gap-2">
+                            <tool.Icon aria-hidden data-tool={tool.id} className="tool-symbol size-[18px] shrink-0" />
+                            {t(tool.nameKey)}
+                        </FieldLabel>
                         <CommitInput
                             id={`alias-${tool.id}`}
-                            value={aliasEdits[tool.id] ?? ""}
+                            maxLength={200}
+                            value={aliasEdits[tool.id] ?? toolAliases[tool.id] ?? ""}
                             onChange={(v) => setAliasEdits((prev) => ({ ...prev, [tool.id]: v }))}
                             onCommit={() => void commitAlias(tool.id)}
                             placeholder={t("settings.tools.aliasPlaceholder")}
@@ -50,9 +61,6 @@ export function ToolsSection({ toolAliases, onToolAlias }: Props) {
                     </FormRow>
                 ))
             )}
-            <FieldDescription className="-mt-1 px-1 text-small text-dim-foreground">
-                {t("settings.tools.aliasHint")}
-            </FieldDescription>
         </>
     );
 }

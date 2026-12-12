@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Check, Eye, EyeOff } from "lucide-react";
+import { Check, Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { OptionCombobox } from "@/components/OptionCombobox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, type AiModelConfig, type AiProviderId } from "@/api/client";
@@ -55,10 +56,14 @@ export function AiSection() {
     /** 只改本地编辑态；落库统一由「保存」整表提交 */
     function patchCard(id: string, patch: Partial<AiModelConfig>): void {
         setList((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+        // 连接结果只适用于测试时的模型和密钥。
+        if (tests[id]) setTests((prev) => ({ ...prev, [id]: { state: "idle" } }));
     }
 
     function addCard(): void {
-        setList((prev) => [...prev, { id: crypto.randomUUID(), provider: "deepseek", model: "", apiKey: "" }]);
+        const id = crypto.randomUUID();
+        setList((prev) => [...prev, { id, provider: "deepseek", model: "", apiKey: "" }]);
+        requestAnimationFrame(() => document.getElementById(`ai-model-${id}`)?.focus());
     }
 
     function removeCard(id: string): void {
@@ -91,8 +96,7 @@ export function AiSection() {
         else toast({ title: t("toast.error"), variant: "error" });
     }
 
-    // 配置未就绪时不渲染任何行（外壳的分节容器保持空态）
-    if (!aiModels) return null;
+    if (!aiModels) return <Spinner decorative className="text-muted-foreground" />;
 
     return (
         <div className="flex flex-col gap-3">
@@ -103,81 +107,91 @@ export function AiSection() {
                 ))}
             </datalist>
 
-            <FieldDescription className="-mt-1 px-1 text-small text-dim-foreground">
-                {t("settings.ai.hint")}
-            </FieldDescription>
+            <div className="grid gap-1">
+                <h3 className="text-sm font-semibold">{t("settings.ai.title")}</h3>
+                <FieldDescription>{t("settings.ai.hint")}</FieldDescription>
+            </div>
 
             {list.map((cfg) => {
                 const test = tests[cfg.id] ?? { state: "idle" as const };
                 return (
                     <Card key={cfg.id} size="sm" className="gap-2">
-                        <CardContent className="flex flex-col gap-2">
-                            <FormRow>
-                                <FieldLabel htmlFor={`ai-provider-${cfg.id}`}>{t("settings.ai.provider")}</FieldLabel>
-                                <OptionCombobox
-                                    id={`ai-provider-${cfg.id}`}
-                                    value={cfg.provider}
-                                    onValueChange={(provider) => patchCard(cfg.id, { provider })}
-                                    options={PROVIDER_IDS.map((provider) => ({
-                                        value: provider,
-                                        label: PROVIDER_LABEL[provider],
-                                    }))}
-                                />
-                            </FormRow>
+                        <CardContent>
+                            <fieldset className="grid min-w-0 gap-3" disabled={test.state === "testing" || saving}>
+                                <FormRow>
+                                    <FieldLabel htmlFor={`ai-provider-${cfg.id}`}>
+                                        {t("settings.ai.provider")}
+                                    </FieldLabel>
+                                    <OptionCombobox
+                                        id={`ai-provider-${cfg.id}`}
+                                        value={cfg.provider}
+                                        onValueChange={(provider) => patchCard(cfg.id, { provider })}
+                                        options={PROVIDER_IDS.map((provider) => ({
+                                            value: provider,
+                                            label: PROVIDER_LABEL[provider],
+                                        }))}
+                                    />
+                                </FormRow>
 
-                            <FormRow>
-                                <FieldLabel htmlFor={`ai-model-${cfg.id}`}>{t("settings.ai.model")}</FieldLabel>
-                                <Input
-                                    id={`ai-model-${cfg.id}`}
-                                    list="mp-ai-model-suggestions"
-                                    value={cfg.model}
-                                    maxLength={100}
-                                    placeholder={MODEL_SUGGESTIONS[0]}
-                                    onChange={(e) => patchCard(cfg.id, { model: e.target.value })}
-                                />
-                            </FormRow>
+                                <FormRow>
+                                    <FieldLabel htmlFor={`ai-model-${cfg.id}`}>{t("settings.ai.model")}</FieldLabel>
+                                    <Input
+                                        id={`ai-model-${cfg.id}`}
+                                        list="mp-ai-model-suggestions"
+                                        value={cfg.model}
+                                        maxLength={100}
+                                        placeholder={MODEL_SUGGESTIONS[0]}
+                                        onChange={(e) => patchCard(cfg.id, { model: e.target.value })}
+                                    />
+                                </FormRow>
 
-                            <FormRow>
-                                <FieldLabel htmlFor={`ai-key-${cfg.id}`}>{t("settings.ai.apiKey")}</FieldLabel>
-                                <ApiKeyInput
-                                    id={`ai-key-${cfg.id}`}
-                                    value={cfg.apiKey}
-                                    onChange={(v) => patchCard(cfg.id, { apiKey: v })}
-                                />
-                            </FormRow>
+                                <FormRow>
+                                    <FieldLabel htmlFor={`ai-key-${cfg.id}`}>{t("settings.ai.apiKey")}</FieldLabel>
+                                    <ApiKeyInput
+                                        id={`ai-key-${cfg.id}`}
+                                        value={cfg.apiKey}
+                                        onChange={(v) => patchCard(cfg.id, { apiKey: v })}
+                                    />
+                                </FormRow>
 
-                            <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 pl-[7rem]">
-                                <span className="mr-auto flex items-center gap-1 text-[12px] text-dim-foreground">
-                                    {test.state === "ok" && (
-                                        <>
-                                            <Check size={13} />
-                                            {t("settings.ai.testOk")}
-                                        </>
-                                    )}
-                                    {test.state === "fail" && <span className="text-destructive">{test.msg}</span>}
-                                </span>
-                                <Button
-                                    type="button"
-                                    appearance="standard"
-                                    variant="primary"
-                                    size="default"
-                                    className="w-fit px-4"
-                                    disabled={!complete(cfg) || test.state === "testing"}
-                                    onClick={() => void testCard(cfg)}
-                                >
-                                    {test.state === "testing" ? t("settings.ai.testing") : t("settings.ai.test")}
-                                </Button>
-                                <Button
-                                    type="button"
-                                    appearance="standard"
-                                    variant="outline"
-                                    size="default"
-                                    className="w-fit px-3"
-                                    onClick={() => removeCard(cfg.id)}
-                                >
-                                    {t("settings.ai.remove")}
-                                </Button>
-                            </div>
+                                <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
+                                    <span
+                                        role="status"
+                                        className="mr-auto flex items-center gap-1 text-xs text-muted-foreground"
+                                    >
+                                        {!complete(cfg) && t("settings.ai.incomplete")}
+                                        {test.state === "ok" && (
+                                            <>
+                                                <Check size={13} />
+                                                {t("settings.ai.testOk")}
+                                            </>
+                                        )}
+                                        {test.state === "fail" && <span className="text-destructive">{test.msg}</span>}
+                                    </span>
+                                    <Button
+                                        type="button"
+                                        appearance="standard"
+                                        variant="outline"
+                                        size="default"
+                                        className="w-fit px-4"
+                                        disabled={!complete(cfg) || test.state === "testing"}
+                                        onClick={() => void testCard(cfg)}
+                                    >
+                                        {test.state === "testing" ? t("settings.ai.testing") : t("settings.ai.test")}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        appearance="standard"
+                                        variant="ghost"
+                                        size="default"
+                                        className="w-fit px-3 text-muted-foreground enabled:hover:text-destructive"
+                                        onClick={() => removeCard(cfg.id)}
+                                    >
+                                        <Trash2 aria-hidden className="size-3.5" />
+                                        {t("settings.ai.remove")}
+                                    </Button>
+                                </div>
+                            </fieldset>
                         </CardContent>
                     </Card>
                 );
@@ -189,21 +203,31 @@ export function AiSection() {
                 </Empty>
             )}
 
-            <div className="flex justify-between">
-                <Button type="button" appearance="standard" variant="outline" size="default" onClick={addCard}>
-                    ＋ {t("settings.ai.add")}
-                </Button>
+            <div className={list.length || aiModels.length ? "flex justify-between" : "flex justify-center"}>
                 <Button
                     type="button"
                     appearance="standard"
-                    variant="primary"
+                    variant={list.length || aiModels.length ? "outline" : "primary"}
                     size="default"
-                    className="w-fit px-6"
-                    disabled={saving || !list.every(complete)}
-                    onClick={() => void save()}
+                    disabled={saving}
+                    onClick={addCard}
                 >
-                    {t("settings.ai.save")}
+                    <Plus aria-hidden className="size-3.5" />
+                    {t("settings.ai.add")}
                 </Button>
+                {(list.length > 0 || aiModels.length > 0) && (
+                    <Button
+                        type="button"
+                        appearance="standard"
+                        variant="primary"
+                        size="default"
+                        className="w-fit px-6"
+                        disabled={saving || !list.every(complete)}
+                        onClick={() => void save()}
+                    >
+                        {t("settings.ai.save")}
+                    </Button>
+                )}
             </div>
         </div>
     );
@@ -229,9 +253,8 @@ function ApiKeyInput({ id, value, onChange }: { id: string; value: string; onCha
                         type="button"
                         appearance="standard"
                         variant="ghost"
-                        size="xs"
+                        size="icon"
                         active={show}
-                        className="h-auto flex-none px-0 text-[11px]"
                         aria-label={t("settings.translate.toggleSecret")}
                         onClick={() => setShow((v) => !v)}
                     >

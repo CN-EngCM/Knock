@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronRight, Copy, SlidersHorizontal, Sparkles } from "lucide-react";
+import { ChevronRight, Copy, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
 import Markdown, { type Components } from "react-markdown";
 import { useToastManager } from "@/components/ui/toast";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +21,7 @@ import { Titlebar } from "@/components/ui/titlebar";
 import { api, type AiEffortId, type AiProviderId, type Expert } from "@/api/client";
 import { useI18n } from "@/i18n/useI18n";
 import type { MessageKey } from "@/i18n/zh";
+import { ToolIcon } from "@/components/ToolIcon";
 import { useAiModels } from "@/lib/aiModels";
 import { useExperts } from "@/lib/experts";
 import {
@@ -92,7 +93,7 @@ function ReasoningRow({ text, live }: { text: string; live: boolean }) {
                 type="button"
                 aria-expanded={open}
                 onClick={() => setOpen((v) => !v)}
-                className="flex w-fit cursor-default items-center gap-1 rounded-sm text-[11px] leading-4 text-dim-foreground transition-colors hover:text-foreground"
+                className="flex w-fit cursor-default items-center gap-1 rounded-sm text-small leading-4 text-dim-foreground transition-colors hover:text-foreground"
             >
                 <ChevronRight
                     aria-hidden="true"
@@ -117,10 +118,10 @@ const MARKDOWN_COMPONENTS: Components = {
     pre: ({ node: _node, ...rest }) => (
         <pre
             {...rest}
-            className="overflow-auto rounded-lg bg-[var(--control-input-background)] p-2 font-mono text-[12.5px]"
+            className="overflow-auto rounded-lg bg-[var(--control-input-background)] p-2 font-mono text-control"
         />
     ),
-    code: ({ node: _node, ...rest }) => <code {...rest} className="font-mono text-[12.5px]" />,
+    code: ({ node: _node, ...rest }) => <code {...rest} className="font-mono text-control" />,
 };
 
 // 消息行：用户侧右对齐气泡 + 分钟时间；AI 侧头像 + 气泡 + footer（时间 / 状态 / 复制）。
@@ -131,7 +132,7 @@ const UserMsg = memo(function UserMsg({ m }: { m: Msg }) {
         <Message side="end">
             <MessageContent>
                 <Bubble side="end" variant="primary" className="max-w-[80%]">
-                    <BubbleContent className="rounded-xl rounded-br-[4px] px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap">
+                    <BubbleContent className="rounded-xl rounded-br-[4px] px-3 py-2 text-control leading-relaxed whitespace-pre-wrap">
                         {m.content}
                     </BubbleContent>
                 </Bubble>
@@ -184,7 +185,7 @@ const AssistantMsg = memo(function AssistantMsg({
                 {/* 没有正文的错误/停止不画空气泡，footer 自己交代状态 */}
                 {(isStreaming || !!m.content) && (
                     <Bubble variant="secondary">
-                        <BubbleContent className="rounded-xl rounded-bl-[4px] px-3 py-2 text-[12.5px] leading-relaxed [&_li]:ml-4 [&_ul]:list-disc">
+                        <BubbleContent className="rounded-xl rounded-bl-[4px] px-3 py-2 text-control leading-relaxed [&_li]:ml-4 [&_ul]:list-disc">
                             {isStreaming && !m.content ? (
                                 <Spinner decorative className="size-3.5 text-muted-foreground" />
                             ) : (
@@ -395,7 +396,7 @@ export default function AiTool({
     }
 
     // ── 素材注入：seq 边沿信号驱动（见 useToolInput 注释）。
-    // 单轮专家 → 立即自动发送；多轮专家 → 只预填输入框并聚焦；
+    // 已配置模型的单轮专家自动发送。多轮和未配置的专家预填输入框。
     // 未指明专家（工具行进入）→ 落到当前选中专家后同规则分叉。
     // 两类「未就绪」都不消费序号，effect 随依赖到位重跑重试——此时消费掉会让首次注入静默蒸发：
     //   experts 未就绪：共享 store 还在异步拉取；
@@ -410,11 +411,14 @@ export default function AiTool({
         const injected = text.trim();
         setActive(eid);
         setGate(null);
-        if (!expert.multi) {
-            if (injected) void send(injected, eid); // 单轮自动发送
+        const configured = aiModels.some((model) => model.id === effectiveModel(expert));
+        if (!expert.multi && configured) {
+            if (injected) void send(injected, eid); // 单轮的模型可用时直接发送
         } else {
-            setDraft(text); // 多轮预填聚焦
-            requestAnimationFrame(() => textareaRef.current?.focus());
+            // 多轮或尚未配置模型时保留素材，便于配置后继续编辑。
+            setDraft(text);
+            if (configured) requestAnimationFrame(() => textareaRef.current?.focus());
+            else setGate("unbound");
         }
     }, [seq, experts, aiModels]);
 
@@ -425,6 +429,7 @@ export default function AiTool({
     const noModelsConfigured = aiModels !== null && aiModels.length === 0;
     // 「停止」态看的是当前活跃会话末条 assistant 是否仍在流式（后台专家的流不影响按钮语义）
     const streaming = activeId != null && convStreaming(activeId);
+    const canSend = activeExpert !== null && !!aiModels?.length && !!draft.trim();
 
     // 会话消息流折叠成 turn；单轮/多轮共用。memo 依赖 msgs 引用，后台专家的增量不重算
     const activeEid = activeExpert?.id ?? null;
@@ -465,16 +470,14 @@ export default function AiTool({
     const onOpenSettings = useCallback(() => openSettingsRef.current?.(), []);
 
     return (
-        <div className="flex h-full">
-            {/* ── 左栏:专家列表(顶部小标签 + 选中行填充 + 模式 chip) ── */}
-            <aside className="flex w-[148px] flex-none flex-col border-e border-line bg-background">
-                <span className="px-2.5 pb-1 pt-2.5 text-[11px] font-semibold tracking-wider text-dim-foreground">
-                    {t("search.expert")}
-                </span>
-                <div className="min-h-0 flex-1 overflow-y-auto px-1.5">
+        <div className="flex h-full flex-col @xl:flex-row">
+            {/* 分屏宽度不足时专家横向排列，保留消息和输入区的可用宽度。 */}
+            <aside className="flex min-w-0 flex-none items-center border-b border-line bg-background @xl:w-44 @xl:flex-col @xl:items-stretch @xl:border-e @xl:border-b-0">
+                <span className="hidden px-3 py-3 text-control font-semibold @xl:block">{t("search.expert")}</span>
+                <div className="flex min-h-0 min-w-0 flex-1 gap-1 overflow-auto p-1.5 @xl:flex-col @xl:pt-0">
                     {experts.length === 0 ? (
                         <Empty className="px-3 py-6">
-                            <EmptyDescription className="text-[12px] text-dim-foreground">
+                            <EmptyDescription className="text-xs text-dim-foreground">
                                 {t("ai.noExperts")}
                             </EmptyDescription>
                         </Empty>
@@ -486,9 +489,12 @@ export default function AiTool({
                                     <Item
                                         role="button"
                                         tabIndex={0}
+                                        aria-pressed={e.id === activeId}
+                                        title={e.name}
                                         onClick={() => {
                                             setActive(e.id);
                                             setGate(null);
+                                            if (!noModelsConfigured) textareaRef.current?.focus();
                                         }}
                                         onKeyDown={(ev) => {
                                             if (ev.key === "Enter" || ev.key === " ") {
@@ -497,9 +503,9 @@ export default function AiTool({
                                                 setGate(null);
                                             }
                                         }}
-                                        className={`flex w-full cursor-default flex-nowrap items-center gap-2 rounded-[4px] px-2 py-[7px] text-left text-[12px] transition-colors ${
+                                        className={`flex max-w-full shrink-0 cursor-default flex-nowrap items-center gap-1.5 rounded-md px-2 py-2 text-left text-xs transition-colors duration-(--motion-quick-in) @xl:w-full ${
                                             e.id === activeId
-                                                ? "bg-(--state-selected) font-semibold text-primary"
+                                                ? "bg-(--state-selected) font-semibold text-(--state-selected-foreground)"
                                                 : "text-muted-foreground hover:bg-(--state-hover) hover:text-foreground"
                                         }`}
                                     >
@@ -507,13 +513,13 @@ export default function AiTool({
                                         {convStreaming(e.id) && (
                                             <span className="size-1.5 flex-none animate-pulse rounded-full bg-current" />
                                         )}
-                                        <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                                        <span className="min-w-0 truncate @xl:flex-1">{e.name}</span>
                                         {/* 模式 chip:选中行强调色,普通行井底 */}
                                         <Badge
                                             variant="ghost"
-                                            className={`flex-none rounded-md px-1.5 py-[3px] font-mono text-[9.5px] font-normal leading-none ${
+                                            className={`flex-none rounded-md px-1.5 py-[3px] text-small font-normal leading-none ${
                                                 e.id === activeId
-                                                    ? "bg-primary/15 text-primary"
+                                                    ? "bg-primary/15 text-foreground"
                                                     : "bg-well text-dim-foreground"
                                             }`}
                                         >
@@ -536,15 +542,17 @@ export default function AiTool({
                     appearance="standard"
                     variant="outline"
                     size="sm"
-                    className="mx-2 mb-2.5 mt-1"
+                    className="mx-1 @xl:mx-2 @xl:mb-2.5 @xl:mt-1"
+                    aria-label={t("ai.newExpert")}
                     onClick={() => setEditing("new")}
                 >
-                    ＋ {t("ai.newExpert")}
+                    <Plus aria-hidden />
+                    <span className="hidden @sm:inline">{t("ai.newExpert")}</span>
                 </Button>
             </aside>
 
             {/* ── 右栏:标题栏 + 会话 + 输入 ── */}
-            <section className="flex min-w-0 flex-1 flex-col">
+            <section className="flex min-h-0 min-w-0 flex-1 flex-col">
                 {!noModelsConfigured && activeExpert && (
                     /* 头部用库的 Titlebar：34px、底部一条描边、通栏，模型/强度/清空都收进弹层 */
                     <Titlebar
@@ -553,12 +561,12 @@ export default function AiTool({
                         windowControls="none"
                         left={
                             <>
-                                <span className="min-w-0 truncate text-small font-semibold text-titlebar-foreground">
+                                <span className="min-w-0 truncate text-control font-semibold text-titlebar-foreground">
                                     {activeExpert.name}
                                 </span>
                                 <Badge
                                     variant="ghost"
-                                    className="flex-none rounded-md bg-well px-1.5 py-[3px] font-mono text-[9.5px] font-normal leading-none text-dim-foreground"
+                                    className="flex-none rounded-md bg-well px-1.5 py-[3px] text-small font-normal leading-none text-dim-foreground"
                                 >
                                     {t(activeExpert.multi ? "ai.modeMulti" : "ai.modeSingle")}
                                 </Badge>
@@ -650,44 +658,47 @@ export default function AiTool({
 
                 <div className="flex min-h-0 flex-1 flex-col gap-2.5 p-3">
                     {noModelsConfigured ? (
-                        /* 无任何模型配置：TranslateTool 式引导直达设置页（实心 CTA） */
-                        <Empty className="min-h-0 flex-1">
+                        <Empty className="min-h-0 flex-1 justify-start overflow-auto py-4">
+                            <ToolIcon id="ai" className="mt-auto size-10 shrink-0" />
                             <EmptyHeader>
-                                <EmptyTitle className="text-[13px]">{t("ai.errNoModels")}</EmptyTitle>
+                                <EmptyTitle>{t("ai.errNoModels")}</EmptyTitle>
+                                <EmptyDescription>{t("ai.setupHint")}</EmptyDescription>
                             </EmptyHeader>
-                            <EmptyContent>
+                            <EmptyContent className="mb-auto">
                                 <Button
                                     type="button"
                                     appearance="standard"
                                     variant="primary"
                                     size="sm"
                                     className="px-4"
+                                    autoFocus
+                                    data-tool-focus
                                     onClick={() => openSettings?.()}
                                 >
-                                    {t("translate.openSettings")}
+                                    {t("ai.configure")}
                                 </Button>
                             </EmptyContent>
                         </Empty>
                     ) : !activeExpert ? (
                         <Empty className="min-h-0 flex-1">
-                            <EmptyDescription className="text-[12px] text-dim-foreground">
+                            <EmptyDescription className="text-xs text-dim-foreground">
                                 {experts.length === 0 ? t("ai.noExperts") : ""}
                             </EmptyDescription>
                         </Empty>
                     ) : turns.length === 0 ? (
                         /* 空态：单轮/多轮的差别在界面上看不出来，这里说清模式语义 */
-                        <Empty className="min-h-0 flex-1">
+                        <Empty className="min-h-0 flex-1 overflow-auto">
                             <EmptyMedia variant="icon">
                                 <Sparkles aria-hidden="true" />
                             </EmptyMedia>
                             <EmptyHeader>
-                                <EmptyTitle className="text-[13px]">{activeExpert.name}</EmptyTitle>
-                                <EmptyDescription className="text-[12px] text-dim-foreground">
+                                <EmptyTitle className="text-control">{activeExpert.name}</EmptyTitle>
+                                <EmptyDescription className="text-xs text-dim-foreground">
                                     {t("ai.emptyTitle")}
                                 </EmptyDescription>
                             </EmptyHeader>
                             <EmptyContent>
-                                <p className="text-[11px] text-dim-foreground">
+                                <p className="text-small text-dim-foreground">
                                     {t(activeExpert.multi ? "ai.emptyMulti" : "ai.emptySingle")}
                                 </p>
                             </EmptyContent>
@@ -745,7 +756,7 @@ export default function AiTool({
 
                     {/* 行内门禁提示（有界问题就地给出路） */}
                     {gate === "unbound" && !noModelsConfigured && activeExpert && (
-                        <div className="flex flex-none items-center gap-2 text-[12px] text-destructive">
+                        <div className="flex flex-none flex-wrap items-center gap-2 text-xs text-destructive">
                             {t("ai.errUnbound")}
                             <Button
                                 type="button"
@@ -766,16 +777,18 @@ export default function AiTool({
                         <InputGroup className="items-stretch p-1.5">
                             <InputGroupTextarea
                                 ref={textareaRef}
+                                autoFocus={!!aiModels?.length}
+                                aria-label={t("ai.placeholder")}
                                 rows={1}
-                                className="field-sizing-content max-h-32 min-h-7 py-1 text-[12.5px] leading-5 placeholder:text-dim-foreground"
+                                className="field-sizing-content max-h-32 min-h-7 py-1 text-control leading-5 placeholder:text-dim-foreground"
                                 value={draft}
                                 placeholder={t("ai.placeholder")}
                                 spellCheck={false}
                                 onChange={(e) => setDraft(e.target.value)}
                                 onKeyDown={(e) => {
-                                    if (e.key !== "Enter" || e.shiftKey) return;
+                                    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
                                     e.preventDefault();
-                                    if (!draft.trim()) return;
+                                    if (!canSend) return;
                                     void send(draft); // send 内部处理 stop-then-send 与守卫
                                 }}
                             />
@@ -783,20 +796,22 @@ export default function AiTool({
                                 align="block-end"
                                 className="flex-wrap justify-between gap-2 ps-2 pe-0 pb-0 pt-1.5"
                             >
-                                <span className="flex items-center gap-1 whitespace-nowrap text-[11px] text-dim-foreground">
-                                    <Kbd>Enter</Kbd>
-                                    <span>{t("ai.send")}</span>
-                                    <span className="px-0.5 text-muted-foreground/40">·</span>
-                                    <Kbd>Shift+Enter</Kbd>
-                                    <span>{t("ai.newline")}</span>
-                                </span>
+                                {!noModelsConfigured && (
+                                    <span className="flex flex-wrap items-center gap-1 text-small text-dim-foreground">
+                                        <Kbd>Enter</Kbd>
+                                        <span>{t("ai.send")}</span>
+                                        <span className="px-0.5 text-muted-foreground/40">·</span>
+                                        <Kbd>Shift+Enter</Kbd>
+                                        <span>{t("ai.newline")}</span>
+                                    </span>
+                                )}
                                 {/* 发送/停止同一颗按钮随流式状态切换(禁用态半透明由 Button 自带) */}
                                 <Button
                                     appearance="standard"
                                     variant="primary"
                                     size="sm"
                                     className="ms-auto flex-none"
-                                    disabled={!streaming && !draft.trim()}
+                                    disabled={!streaming && !canSend}
                                     onClick={() => {
                                         if (streaming && activeId != null) stopExpertStreams(activeId);
                                         else void send(draft);

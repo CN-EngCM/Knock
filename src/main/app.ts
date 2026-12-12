@@ -35,7 +35,7 @@ let summonSeq = 0;
 // 窗口预绘底色随主题走；渲染端令牌见 src/renderer/src/index.css（同源值）
 type Theme = "dark" | "light";
 let currentTheme: Theme = "dark";
-const THEME_BG: Record<Theme, string> = { dark: "#26272b", light: "#eaeff5" };
+const THEME_BG: Record<Theme, string> = { dark: "#181d26", light: "#eff4f5" };
 
 /** 数据目录引导完成后由 index.ts 调用：注册 IPC、协议、权限，建窗口、托盘与热键 */
 export function startApp(): void {

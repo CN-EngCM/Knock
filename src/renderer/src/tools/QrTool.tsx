@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Copy, Download } from "lucide-react";
 import QRCode from "qrcode";
 import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { OptionCombobox } from "@/components/OptionCombobox";
+import { ToolIcon } from "@/components/ToolIcon";
 import { useI18n } from "@/i18n/useI18n";
 import { useToolInput } from "./toolInput";
 
@@ -16,24 +18,25 @@ import { useToolInput } from "./toolInput";
 export default function QrTool({ initialInput }: { initialInput?: string | null }) {
     const { t } = useI18n();
     const { toast } = useToastManager();
-    const { text, setText } = useToolInput("qr", initialInput, "https://");
+    const { text, setText } = useToolInput("qr", initialInput);
+    const id = useId();
+    const inputRef = useRef<HTMLTextAreaElement>(null);
     const [size, setSize] = useState(216);
     const [ec, setEc] = useState<"L" | "M" | "Q" | "H">("M");
     const [url, setUrl] = useState("");
+    const [failed, setFailed] = useState(false);
 
     useEffect(() => {
         let alive = true;
-        if (!text.trim()) {
-            setUrl("");
-            return;
-        }
+        setFailed(false);
+        setUrl("");
+        if (!text.trim()) return;
         QRCode.toDataURL(text, { width: size, margin: 2, errorCorrectionLevel: ec })
             .then((u) => {
                 if (alive) setUrl(u);
             })
             .catch(() => {
-                /* 内容编码失败（极少）按空预览处理 */
-                if (alive) setUrl("");
+                if (alive) setFailed(true);
             });
         return () => {
             alive = false;
@@ -61,79 +64,96 @@ export default function QrTool({ initialInput }: { initialInput?: string | null 
     }
 
     return (
-        <div className="flex h-full gap-4 p-4">
-            <div className="flex min-w-0 flex-1 flex-col gap-3 text-[12.5px]">
-                <Field orientation="horizontal" className="gap-2.5">
-                    <FieldLabel
-                        htmlFor="qr-content"
-                        className="w-12 flex-none! justify-start text-[12.5px] font-normal text-dim-foreground"
-                    >
-                        {t("qr.content")}
-                    </FieldLabel>
-                    <Input
-                        id="qr-content"
-                        type="text"
-                        value={text}
-                        onChange={(e) => setText(e.target.value)}
-                        className="min-w-0 flex-1"
-                    />
-                </Field>
-                <div className="flex flex-wrap items-center gap-2.5">
-                    <Field orientation="horizontal" className="w-auto gap-2.5">
-                        <FieldLabel className="w-12 flex-none! justify-start text-[12.5px] font-normal text-dim-foreground">
-                            {t("qr.size")}
-                        </FieldLabel>
-                        <OptionCombobox
-                            size="sm"
-                            className="w-24"
-                            aria-label={t("qr.size")}
-                            value={String(size)}
-                            onValueChange={(value) => setSize(Number(value))}
-                            options={[128, 216, 512].map((pixels) => ({
-                                value: String(pixels),
-                                label: `${pixels} px`,
-                            }))}
+        <div className="@container flex h-full flex-col overflow-auto">
+            <div className="m-auto grid w-full max-w-4xl gap-4 p-3 @xl:grid-cols-[minmax(0,1fr)_42%] @xl:gap-6 @xl:p-5 @2xl:gap-9 @2xl:p-7">
+                <div className="flex min-w-0 flex-col gap-3 @xl:gap-4">
+                    <Field>
+                        <div className="flex items-center justify-between">
+                            <FieldLabel htmlFor={id}>{t("qr.content")}</FieldLabel>
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-muted-foreground"
+                                disabled={!text}
+                                onClick={() => {
+                                    setText("");
+                                    inputRef.current?.focus();
+                                }}
+                            >
+                                {t("qr.clear")}
+                            </Button>
+                        </div>
+                        <Textarea
+                            id={id}
+                            ref={inputRef}
+                            autoFocus
+                            spellCheck={false}
+                            value={text}
+                            aria-invalid={failed}
+                            placeholder={t("qr.placeholder")}
+                            onChange={(e) => setText(e.target.value)}
+                            className="h-16 resize-y p-3 text-sm leading-6 @xl:h-40 @2xl:h-52"
                         />
                     </Field>
-                    <Field orientation="horizontal" className="w-auto gap-2.5">
-                        <FieldLabel className="flex-none! justify-start text-[12.5px] font-normal text-dim-foreground">
-                            {t("qr.ec")}
-                        </FieldLabel>
-                        <OptionCombobox
-                            size="sm"
-                            className="w-16"
-                            aria-label={t("qr.ec")}
-                            value={ec}
-                            onValueChange={setEc}
-                            options={(["L", "M", "Q", "H"] as const).map((level) => ({ value: level, label: level }))}
+                    <div className="flex flex-wrap items-end gap-3">
+                        <Field className="min-w-24 flex-1">
+                            <FieldLabel htmlFor={`${id}-size`}>{t("qr.size")}</FieldLabel>
+                            <OptionCombobox
+                                id={`${id}-size`}
+                                aria-label={t("qr.size")}
+                                value={String(size)}
+                                onValueChange={(value) => setSize(Number(value))}
+                                options={[128, 216, 512].map((pixels) => ({
+                                    value: String(pixels),
+                                    label: `${pixels} px`,
+                                }))}
+                            />
+                        </Field>
+                        <Field className="min-w-24 flex-1">
+                            <FieldLabel htmlFor={`${id}-ec`}>{t("qr.ec")}</FieldLabel>
+                            <OptionCombobox
+                                id={`${id}-ec`}
+                                aria-label={t("qr.ec")}
+                                value={ec}
+                                onValueChange={setEc}
+                                options={(["L", "M", "Q", "H"] as const).map((level) => ({
+                                    value: level,
+                                    label: level,
+                                }))}
+                            />
+                        </Field>
+                    </div>
+                    <div className="flex flex-wrap gap-2 @xl:mt-auto">
+                        <Button variant="primary" className="h-8" onClick={copyImage} disabled={!url}>
+                            <Copy className="size-3.5" aria-hidden />
+                            {t("qr.copy")}
+                        </Button>
+                        <Button variant="outline" className="h-8" onClick={save} disabled={!url}>
+                            <Download className="size-3.5" aria-hidden />
+                            {t("qr.save")}
+                        </Button>
+                    </div>
+                </div>
+                {/* 预览跟随面板缩放，复制和保存始终使用所选尺寸的原图。 */}
+                <div
+                    className="grid min-h-40 min-w-0 place-items-center rounded-xl border border-line bg-well bg-[radial-gradient(var(--line)_1px,transparent_1px)] bg-size-[12px_12px] p-3 @xl:p-5"
+                    role="status"
+                >
+                    {url ? (
+                        <img
+                            src={url}
+                            alt={t("qr.preview")}
+                            className="h-auto max-h-48 max-w-full rounded-md object-contain @xl:max-h-none"
                         />
-                    </Field>
+                    ) : (
+                        <Empty className="px-1 py-2">
+                            <ToolIcon id="qr" className="size-12" />
+                            <EmptyDescription className={failed ? "text-destructive" : undefined}>
+                                {t(failed ? "qr.failed" : "qr.empty")}
+                            </EmptyDescription>
+                        </Empty>
+                    )}
                 </div>
-                <div className="flex gap-2 text-[12px]">
-                    <Button appearance="standard" variant="outline" size="sm" onClick={copyImage}>
-                        {t("qr.copy")}
-                    </Button>
-                    <Button appearance="standard" variant="outline" size="sm" onClick={save}>
-                        {t("qr.save")}
-                    </Button>
-                </div>
-                {!text.trim() && <span className="text-[11.5px] text-dim-foreground">{t("qr.empty")}</span>}
-            </div>
-            <div className="flex flex-none items-start justify-center">
-                {url ? (
-                    <img
-                        src={url}
-                        alt="QR"
-                        style={{ width: size }}
-                        className="max-w-full rounded-md border border-border bg-white p-1"
-                    />
-                ) : (
-                    <Empty className="justify-center border-line" style={{ width: size, height: size }}>
-                        <EmptyDescription className="text-[11.5px] text-dim-foreground">
-                            {t("qr.empty")}
-                        </EmptyDescription>
-                    </Empty>
-                )}
             </div>
         </div>
     );

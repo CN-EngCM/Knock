@@ -1,0 +1,248 @@
+/* 首页随停靠区的可用尺寸排版，侧栏宽度和窗口高度都能单独改变。 */
+.tool-home {
+    container-type: size;
+    height: 100%;
+    overflow: auto;
+    background:
+        radial-gradient(ellipse at 76% 2%, color-mix(in srgb, var(--primary) 7%, transparent), transparent 54%),
+        var(--canvas);
+}
+.tool-home-body {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: clamp(12px, 2.6cqh, 24px);
+    min-height: 100%;
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: clamp(12px, 2.6cqh, 36px) clamp(18px, 5cqw, 56px);
+}
+.tool-heading {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: clamp(76px, 19cqh, 154px);
+}
+.shortcut-keys {
+    position: absolute;
+    inset-inline-end: 0;
+    width: 53%;
+    height: 115%;
+    color: var(--primary);
+    pointer-events: none;
+    user-select: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .shortcut-keys .number-key {
+        animation: tool-key-press 180ms var(--motion-ease);
+    }
+}
+@keyframes tool-key-press {
+    40% {
+        transform: translateY(4px);
+    }
+}
+.tool-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(9px, 1.65cqw, 18px);
+}
+.tool-key {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    flex-direction: column;
+    justify-content: center;
+    gap: clamp(9px, 2cqh, 18px);
+    min-height: clamp(108px, 19.8cqh, 156px);
+    padding: clamp(12px, 2.15cqh, 22px) clamp(14px, 2.1cqw, 22px);
+    text-align: start;
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    background-color: var(--card);
+    background-image: radial-gradient(
+        ellipse at 4% 0%,
+        color-mix(in srgb, var(--tool-color) 6%, transparent),
+        transparent 72%
+    );
+    box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 3%),
+        0 2px 4px rgb(9 20 39 / 4%);
+    transition:
+        border-color var(--motion-standard-in),
+        background-color var(--motion-standard-in),
+        transform var(--motion-standard-in) var(--motion-ease);
+}
+.tool-glyph {
+    display: grid;
+    place-items: center;
+    width: clamp(36px, 6.5cqh, 48px);
+    aspect-ratio: 1;
+    border-radius: 12px;
+    color: var(--tool-color);
+    background: color-mix(in srgb, var(--tool-color) 12%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tool-color) 11%, transparent);
+}
+:root:not(.dark) .tool-glyph {
+    color: color-mix(in srgb, var(--tool-color) 54%, #101c2c);
+    background: color-mix(in srgb, var(--tool-color) 24%, white);
+}
+.tool-glyph svg {
+    width: 56%;
+    height: 56%;
+}
+.tool-label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.tool-label strong {
+    font-size: var(--text-base);
+    font-weight: 600;
+    line-height: 1.25;
+}
+.tool-index {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    display: grid;
+    place-items: center;
+    color: var(--muted-foreground);
+}
+.tool-index kbd {
+    height: 22px;
+    width: 22px;
+    background: transparent;
+    box-shadow: none;
+    border-color: var(--border);
+}
+.tool-index svg {
+    position: absolute;
+    opacity: 0;
+    right: 27px;
+    color: var(--tool-color);
+}
+.tool-key:is(:hover, :focus-visible) {
+    background-color: color-mix(in srgb, var(--card) 94%, var(--tool-color));
+    border-color: color-mix(in srgb, var(--tool-color) 58%, var(--border));
+    transform: translateY(-2px);
+}
+.tool-key:is(:hover, :focus-visible) .tool-index svg {
+    opacity: 1;
+}
+.tool-key:active {
+    transform: translateY(1px);
+}
+.tool-hints {
+    padding: 8px 0;
+}
+
+@container (height < 650px) {
+    .tool-home-body {
+        padding-block: 10px;
+        gap: 12px;
+    }
+    .tool-heading {
+        min-height: 17cqh;
+    }
+    .tool-glyph {
+        width: 36px;
+    }
+    .tool-key {
+        padding-block: 10px;
+        gap: 10px;
+    }
+    .tool-hints {
+        padding: 3px 0;
+    }
+}
+@container (height < 580px) or (width < 680px) {
+    .tool-home-body {
+        gap: 12px;
+        padding: 10px 3.5cqw 14px;
+    }
+    .tool-heading {
+        min-height: clamp(66px, 19cqh, 96px);
+    }
+    .tool-heading h2 {
+        font-size: var(--text-readout);
+        line-height: 1.2;
+    }
+    .tool-grid {
+        gap: 9px;
+    }
+    .tool-key {
+        min-height: 90px;
+        gap: 7px;
+        padding: 10px 12px;
+        border-radius: 12px;
+    }
+    .tool-label {
+        gap: 2px;
+    }
+    .tool-label strong {
+        font-size: var(--text-sm);
+    }
+    .tool-glyph {
+        width: 30px;
+        border-radius: 8px;
+    }
+    .tool-glyph svg {
+        width: 65%;
+        height: 65%;
+    }
+    .tool-index {
+        top: 11px;
+        right: 11px;
+    }
+    .tool-hints {
+        padding: 0;
+    }
+}
+@container (height < 500px) {
+    .tool-home-body {
+        padding-block: 6px;
+        gap: 7px;
+    }
+    .tool-heading {
+        min-height: 64px;
+    }
+    .tool-key {
+        min-height: 82px;
+        padding: 8px 11px;
+        gap: 5px;
+    }
+    .tool-label strong {
+        line-height: 18px;
+    }
+    .tool-glyph {
+        width: 28px;
+    }
+    .tool-index {
+        top: 10px;
+        right: 10px;
+    }
+}
+@container (height < 410px) {
+    .tool-hints {
+        display: none;
+    }
+}
+@container (width < 480px) {
+    .tool-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .shortcut-keys,
+    .tool-hints {
+        display: none;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .tool-key {
+        transition: none;
+    }
+    .tool-key:is(:hover, :focus-visible, :active) {
+        transform: none;
+    }
+}

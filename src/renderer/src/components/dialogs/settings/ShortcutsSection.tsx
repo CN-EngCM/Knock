@@ -1,11 +1,9 @@
 import { FieldDescription } from "@/components/ui/field";
 import { Kbd } from "@/components/ui/kbd";
-import { Marker } from "@/components/ui/marker";
 import { useI18n } from "@/i18n/useI18n";
 import type { MessageKey } from "@/i18n";
 
 // 快捷键分节：只读说明，不能改键。键名是键盘上印的字，不翻译；说明走 i18n。
-// 新增或改了快捷键，这里和 docs/spec/ui.md 一起改。
 // 键盘上印的是 Ctrl，macOS 上写 Cmd 的几个键（保存、粘贴）在说明里单独注明。
 
 type Row = {
@@ -24,6 +22,7 @@ const GROUPS: { title: MessageKey; rows: Row[] }[] = [
         title: "shortcut.group.window",
         rows: [
             { keys: ["/"], desc: "shortcut.slash" },
+            { keys: ["Ctrl+1–9"], desc: "shortcut.toolNumber" },
             { keys: ["↑", "↓", "Enter"], desc: "shortcut.pick" },
             { keys: ["Esc"], desc: "shortcut.esc" },
             { keys: ["Ctrl+`", "Ctrl+Shift+`"], desc: "shortcut.workspace" },
@@ -33,6 +32,7 @@ const GROUPS: { title: MessageKey; rows: Row[] }[] = [
     {
         title: "shortcut.group.tools",
         rows: [
+            { keys: ["Esc"], desc: "shortcut.browser" },
             { keys: ["Ctrl+Enter"], desc: "shortcut.notes" },
             { keys: ["Ctrl+Enter"], desc: "shortcut.translate" },
             { keys: ["Ctrl+Enter"], desc: "shortcut.files" },
@@ -48,12 +48,10 @@ export function ShortcutsSection() {
     return (
         <>
             {GROUPS.map((group) => (
-                <div key={group.title} className="grid gap-2">
-                    <Marker structure="separator" variant="muted" className="text-caption">
-                        {t(group.title)}
-                    </Marker>
+                <section key={group.title} className="grid gap-3 border-b border-line pb-4">
+                    <h3 className="text-sm font-semibold">{t(group.title)}</h3>
                     {group.rows.map((row) => (
-                        <div key={row.desc} className="grid grid-cols-[11rem_1fr] items-start gap-3">
+                        <div key={row.desc} className="grid grid-cols-[11rem_minmax(0,1fr)] items-start gap-4">
                             <span className="flex flex-wrap items-center gap-1">
                                 {row.label && <span className="text-xs text-foreground">{t(row.label)}</span>}
                                 {row.keys?.map((k) => (
@@ -63,9 +61,9 @@ export function ShortcutsSection() {
                             <span className="text-xs leading-5 text-muted-foreground">{t(row.desc)}</span>
                         </div>
                     ))}
-                </div>
+                </section>
             ))}
-            <FieldDescription className="px-1 text-small text-dim-foreground">{t("shortcut.note")}</FieldDescription>
+            <FieldDescription>{t("shortcut.note")}</FieldDescription>
         </>
     );
 }

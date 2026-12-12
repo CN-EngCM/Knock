@@ -1,63 +1,120 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { TOOLS, type ToolId } from "@/tools/registry";
-import { Button } from "@/components/ui/button";
-import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { isTextEntry, overlayOpen } from "@/lib/appShortcuts";
 import { useI18n } from "@/i18n/useI18n";
+import { ShortcutKeys } from "./ShortcutKeys";
+import "./ToolHome.css";
 
 type Props = {
-    /** 点卡片开工具 tab（与工具菜单同一条路径，不带素材） */
+    /** 打开工具，终端和浏览器始终新建面板。 */
     onOpen: (id: ToolId) => void;
 };
 
-// 无标签时提供工具入口，终端卡片与菜单共用新建会话流程。
 export function ToolHome({ onOpen }: Props) {
     const { t } = useI18n();
+    const gridRef = useRef<HTMLDivElement>(null);
+    const [preview, setPreview] = useState(1);
+
+    useEffect(() => {
+        /** @param event 只在工具首页可见时处理，不占用终端、网页、搜索和弹窗的按键。 */
+        function navigate(event: KeyboardEvent) {
+            const grid = gridRef.current;
+            if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.shiftKey) return;
+            const digit = event.ctrlKey && /^Digit[1-9]$/.test(event.code);
+            if (!digit && (event.ctrlKey || !event.key.startsWith("Arrow"))) return;
+            if (!grid?.checkVisibility({ visibilityProperty: true }) || overlayOpen()) return;
+
+            const search = document.getElementById("search") as HTMLInputElement | null;
+            if (isTextEntry(event.target) && event.target !== search) return;
+            if (search?.value || search?.hasAttribute("data-clip")) return;
+            const buttons = Array.from(grid.querySelectorAll("button"));
+            if (digit) {
+                event.preventDefault();
+                if (!event.repeat) buttons[Number(event.code.slice(-1)) - 1]?.click();
+                return;
+            }
+            const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            if (index < 0) {
+                if (event.key !== "ArrowDown" || (event.target !== search && event.target !== document.body)) return;
+                event.preventDefault();
+                buttons[0]?.focus();
+                return;
+            }
+            event.preventDefault();
+            // 按实际列数移动，侧栏拖动和窗口缩放后无需维护第二份断点。
+            const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+            if (event.key === "ArrowUp" && index < columns) {
+                search?.focus();
+                return;
+            }
+            const steps: Record<string, number> = {
+                ArrowDown: columns,
+                ArrowUp: -columns,
+                ArrowLeft: -1,
+                ArrowRight: 1,
+            };
+            buttons[index + steps[event.key]]?.focus();
+        }
+        window.addEventListener("keydown", navigate);
+        return () => window.removeEventListener("keydown", navigate);
+    }, []);
+
     return (
-        // h-full 把高度锚到定位父容器（flex-1 已给出确定高度）：
-        // 没有 h-full 时根节点按内容展开、溢出工作区且无法滚动
-        <section className="flex h-full justify-center overflow-y-auto" aria-label={t("tools.home")}>
-            <div className="w-full max-w-[760px] px-8 pb-6 pt-9">
-                <div className="mb-1.5 flex items-baseline justify-between gap-4">
-                    <h2 className="text-xl font-medium tracking-wide">{t("home.title")}</h2>
-                    <span className="text-[11px] text-dim-foreground">{t("home.sub")}</span>
+        <section className="tool-home" aria-label={t("tools.home")}>
+            <div className="tool-home-body">
+                <div className="tool-heading">
+                    <div>
+                        <h2 className="text-display font-semibold tracking-tight">{t("home.title")}</h2>
+                        <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <Kbd>Ctrl</Kbd> + <Kbd>1–9</Kbd>
+                            <span className="ms-1">{t("home.quickKeys")}</span>
+                        </div>
+                    </div>
+                    <ShortcutKeys number={preview} />
                 </div>
-                <p className="mb-6 text-xs text-muted-foreground">{t("home.desc")}</p>
-                <div className="grid grid-cols-2 gap-x-4">
-                    {TOOLS.map((tool) => {
-                        return (
-                            <Item key={tool.id} asChild size="sm" className="min-h-[74px] border-0 p-0">
-                                <Button
-                                    variant="ghost"
-                                    className="h-auto min-h-[74px] w-full justify-start gap-3 rounded-md border-b border-line px-2 py-3 text-left"
-                                    onClick={() => onOpen(tool.id)}
-                                >
-                                    <ItemMedia variant="icon" className="[&_img]:size-[22px]">
-                                        <img src={tool.icon} alt="" />
-                                    </ItemMedia>
-                                    <ItemContent className="gap-0.5">
-                                        <ItemTitle>{t(tool.nameKey)}</ItemTitle>
-                                        <ItemDescription className="line-clamp-1 text-[11px] text-dim-foreground">
-                                            {t(tool.descKey)}
-                                        </ItemDescription>
-                                    </ItemContent>
-                                </Button>
-                            </Item>
-                        );
-                    })}
+                <div className="tool-grid" ref={gridRef}>
+                    {TOOLS.map((tool, index) => (
+                        <button
+                            key={tool.id}
+                            type="button"
+                            data-tool={tool.id}
+                            className="tool-key"
+                            aria-keyshortcuts={`Control+${index + 1}`}
+                            onPointerEnter={() => setPreview(index + 1)}
+                            onFocus={() => setPreview(index + 1)}
+                            onClick={() => onOpen(tool.id)}
+                        >
+                            <span className="tool-glyph">
+                                <tool.Icon aria-hidden strokeWidth={1.85} />
+                            </span>
+                            <span className="tool-label">
+                                <strong>{t(tool.nameKey)}</strong>
+                                <span className="text-xs leading-4 text-muted-foreground">{t(tool.descKey)}</span>
+                            </span>
+                            <span className="tool-index" aria-hidden>
+                                <Kbd>{index + 1}</Kbd>
+                                <ArrowUpRight className="size-4" />
+                            </span>
+                        </button>
+                    ))}
                 </div>
-                <div className="mt-7 flex flex-wrap justify-center gap-x-4 gap-y-1.5 text-[11px] text-dim-foreground">
-                    <span className="flex items-center gap-1.5">
+                <div className="tool-hints flex items-center justify-center gap-6 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-2">
                         <Kbd>/</Kbd>
                         {t("home.kbd.search")}
                     </span>
-                    <span className="flex items-center gap-1.5">
+                    <span className="flex items-center gap-2">
                         <KbdGroup>
                             <Kbd>↑</Kbd>
                             <Kbd>↓</Kbd>
+                            <Kbd>←</Kbd>
+                            <Kbd>→</Kbd>
                         </KbdGroup>
                         {t("home.kbd.select")}
                     </span>
-                    <span className="flex items-center gap-1.5">
+                    <span className="flex items-center gap-2">
                         <Kbd>Enter</Kbd>
                         {t("home.kbd.open")}
                     </span>

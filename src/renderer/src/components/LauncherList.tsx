@@ -108,7 +108,7 @@ export function LauncherList({
             aria-activedescendant={sorted.length > 0 ? rowId(listId, sorted[boundedIndex].id) : undefined}
             tabIndex={0}
             // 图标条只有 52px：隐藏滚动条（10px 会把图标挤偏），滚轮和触摸板照常能滚；左右内边距也收窄
-            className={cn("h-full overflow-y-auto py-3 outline-none", collapsed ? "no-scrollbar px-1.5" : "px-2.5")}
+            className={cn("h-full overflow-y-auto py-1.5 outline-none", collapsed ? "no-scrollbar px-1.5" : "px-2.5")}
             onKeyDown={handleKeyDown}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
@@ -196,9 +196,9 @@ function LauncherRow({
                     // 图标条里行内没有文字，读屏需要标题当名字
                     aria-label={collapsed ? item.title : undefined}
                     className={cn(
-                        "flex h-[26px] cursor-default items-center rounded-sm",
-                        collapsed ? "justify-center" : "gap-2 ps-1.5 pe-2",
-                        "text-xs text-foreground select-none",
+                        "flex h-[34px] cursor-default items-center rounded-lg",
+                        collapsed ? "justify-center" : "gap-2.5 px-2.5",
+                        "text-control text-sidebar-foreground select-none",
                         active && focused
                             ? "bg-(--state-selected) text-(--state-selected-foreground)"
                             : "hover:bg-(--state-hover)",
@@ -231,8 +231,12 @@ function LauncherRow({
                                 <TooltipTrigger asChild>
                                     <span className="min-w-0 flex-1 truncate">{item.title}</span>
                                 </TooltipTrigger>
-                                <TooltipContent className="max-w-64 break-all font-mono text-caption">
-                                    {item.target}
+                                <TooltipContent
+                                    side="right"
+                                    className="max-w-72 flex-col items-start gap-1 break-all text-xs"
+                                >
+                                    <span>{item.title}</span>
+                                    <span className="font-mono text-small">{item.target}</span>
                                 </TooltipContent>
                             </Tooltip>
                         </>

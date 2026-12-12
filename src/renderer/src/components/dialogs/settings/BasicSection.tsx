@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Check } from "lucide-react";
 import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -267,245 +268,265 @@ export function BasicSection({
     }
 
     return (
-        <>
-            <FormRow>
-                <FieldLabel>{t("settings.language")}</FieldLabel>
-                <OptionCombobox
-                    value={lang}
-                    onValueChange={onChangeLang}
-                    aria-label={t("settings.language")}
-                    options={[
-                        { value: "zh", label: t("settings.lang.zh") },
-                        { value: "en", label: t("settings.lang.en") },
-                    ]}
-                />
-            </FormRow>
-
-            {/* 主题：分段控件，即点即换（App 落库 + 全局换装）；单选取值不变，焦点改为 roving */}
-            <FormRow>
-                <FieldLabel>{t("settings.theme")}</FieldLabel>
-                <ToggleGroup
-                    type="single"
-                    value={theme}
-                    onValueChange={(value) => {
-                        if (value) onTheme(value as ThemeId);
-                    }}
-                    aria-label={t("settings.theme")}
-                    className="w-fit"
-                >
-                    {THEME_OPTIONS.map((opt) => (
-                        <ToggleGroupItem key={opt.id} value={opt.id}>
-                            {t(opt.labelKey)}
-                        </ToggleGroupItem>
-                    ))}
-                </ToggleGroup>
-            </FormRow>
-            <FieldDescription className="-mt-1 px-1 text-small text-dim-foreground">
-                {t("settings.themeHint")}
-            </FieldDescription>
-
-            <FormRow>
-                <FieldLabel>{t("settings.hotkey")}</FieldLabel>
-                {hotkey === null ? (
-                    <Spinner decorative className="size-3.5 text-dim-foreground" />
-                ) : (
+        <div className="grid gap-5 divide-y divide-line">
+            <section className="grid min-w-0 gap-3 pb-5 last:pb-0">
+                <h3 className="text-sm font-semibold">{t("settings.group.interface")}</h3>
+                <FormRow>
+                    <FieldLabel>{t("settings.language")}</FieldLabel>
                     <OptionCombobox
-                        value={hotkey}
-                        onValueChange={changeHotkey}
-                        aria-label={t("settings.hotkey")}
-                        options={(Object.keys(HOTKEY_LABEL) as HotkeyId[]).map((id) => ({
-                            value: id,
-                            label: t(HOTKEY_LABEL[id]),
-                        }))}
+                        value={lang}
+                        onValueChange={onChangeLang}
+                        aria-label={t("settings.language")}
+                        options={[
+                            { value: "zh", label: t("settings.lang.zh") },
+                            { value: "en", label: t("settings.lang.en") },
+                        ]}
                     />
-                )}
-            </FormRow>
+                </FormRow>
 
-            {/* 前台程序屏蔽名单：只有 Windows 能查到前台程序，其他平台不显示，免得设了不生效 */}
-            {platform === "win32" && (
-                <>
-                    <FormRow className="items-start">
-                        <FieldLabel htmlFor="hotkey-block" className="pt-1.5">
-                            {t("settings.hotkeyBlock")}
-                        </FieldLabel>
-                        {blockSaved === null ? (
-                            <Spinner decorative className="size-3.5 text-dim-foreground" />
-                        ) : (
-                            <Textarea
-                                id="hotkey-block"
-                                rows={3}
-                                spellCheck={false}
-                                value={blockText}
-                                placeholder="game.exe"
-                                onChange={(e) => setBlockText(e.target.value)}
-                                onBlur={() => void commitBlock()}
-                                className="font-mono"
+                {/* 缩略图保持各自的主题颜色，切换前后都能比较亮度。 */}
+                <FormRow>
+                    <FieldLabel>{t("settings.theme")}</FieldLabel>
+                    <ToggleGroup
+                        type="single"
+                        value={theme}
+                        onValueChange={(value) => {
+                            if (value) onTheme(value as ThemeId);
+                        }}
+                        aria-label={t("settings.theme")}
+                        className="grid w-full grid-cols-2"
+                        spacing={3}
+                    >
+                        {THEME_OPTIONS.map((opt) => (
+                            <ToggleGroupItem
+                                key={opt.id}
+                                value={opt.id}
+                                className="h-14 justify-start gap-3 rounded-lg border border-line px-2.5 data-[state=on]:border-primary data-[state=on]:bg-primary/8 data-[state=on]:shadow-none"
+                            >
+                                <span
+                                    aria-hidden
+                                    className={`grid h-9 w-16 shrink-0 grid-cols-[12px_1fr_1fr_1fr] grid-rows-[6px_1fr_1fr] gap-0.5 overflow-hidden rounded border border-black/15 p-1 ps-0 ${opt.id === "dark" ? "bg-[#1b2330] text-[#a2b3c9]" : "bg-[#f4f8fa] text-[#71869a]"}`}
+                                >
+                                    <span className="row-span-3 -my-1 me-0.5 bg-current/30" />
+                                    <span className="col-span-3 mb-0.5 rounded-full bg-current/40" />
+                                    <span className="rounded-xs bg-[#38c7a5]" />
+                                    {Array.from({ length: 5 }, (_, i) => (
+                                        <span key={i} className="rounded-xs bg-current/25" />
+                                    ))}
+                                </span>
+                                {t(opt.labelKey)}
+                                {theme === opt.id && <Check aria-hidden className="ms-auto size-4 text-primary" />}
+                            </ToggleGroupItem>
+                        ))}
+                    </ToggleGroup>
+                </FormRow>
+
+                <FormRow className="items-start">
+                    <FieldLabel className="pt-1">{t("settings.font.ui")}</FieldLabel>
+                    <FontPicker value={fontCfg?.uiFont ?? ""} onCommit={(v) => void commitFont({ uiFont: v })} />
+                </FormRow>
+
+                <FormRow className="items-start">
+                    <FieldLabel className="pt-1">{t("settings.font.mono")}</FieldLabel>
+                    <FontPicker
+                        mono
+                        value={fontCfg?.monoFont ?? ""}
+                        onCommit={(v) => void commitFont({ monoFont: v })}
+                    />
+                </FormRow>
+            </section>
+            <section className="grid min-w-0 gap-3 pb-5 last:pb-0">
+                <h3 className="text-sm font-semibold">{t("settings.group.launch")}</h3>
+                <FormRow>
+                    <FieldLabel htmlFor="autostart-switch">{t("settings.autostart")}</FieldLabel>
+                    {autostart === null ? (
+                        <Spinner decorative className="size-3.5 text-dim-foreground" />
+                    ) : !autostart.supported ? (
+                        <span className="text-xs text-dim-foreground">{t("settings.autostart.unsupported")}</span>
+                    ) : (
+                        <span className="flex min-h-(--size-control-md) items-center gap-2.5">
+                            <Switch
+                                id="autostart-switch"
+                                checked={autostart.enabled}
+                                disabled={busy}
+                                onCheckedChange={() => void toggleAutostart()}
                             />
-                        )}
-                    </FormRow>
-                    <FieldDescription className="-mt-1 px-1 text-small text-dim-foreground">
-                        {t("settings.hotkeyBlockHint")}
-                    </FieldDescription>
-                </>
-            )}
-
-            <FormRow>
-                <FieldLabel htmlFor="clip-sec">{t("settings.clip")}</FieldLabel>
-                <div className="flex items-center gap-2">
-                    <CommitInput
-                        id="clip-sec"
-                        type="number"
-                        value={clipSecEdit}
-                        onChange={setClipSecEdit}
-                        onCommit={() => void commitClipSec()}
-                        className="w-24"
-                    />
-                    <span className="text-xs">{t("settings.clip.unit")}</span>
-                </div>
-            </FormRow>
-            <FieldDescription className="-mt-1 px-1 text-small text-dim-foreground">
-                {t("settings.clipHint")}
-            </FieldDescription>
-
-            <FormRow>
-                <FieldLabel htmlFor="scratch-close">{t("settings.scratchClose")}</FieldLabel>
-                {scratchMinutes === null ? (
-                    <Spinner decorative className="size-3.5 text-dim-foreground" />
-                ) : (
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                            <label
+                                htmlFor="autostart-switch"
+                                className="cursor-pointer text-xs font-normal text-muted-foreground"
+                            >
+                                {autostart.enabled ? t("settings.autostart.enabled") : t("settings.autostart.disabled")}
+                            </label>
+                        </span>
+                    )}
+                </FormRow>
+                <FieldDescription className="-mt-1 ps-27">{t("settings.autostart.moveHint")}</FieldDescription>
+                <FormRow>
+                    <FieldLabel>{t("settings.hotkey")}</FieldLabel>
+                    {hotkey === null ? (
+                        <Spinner decorative className="size-3.5 text-dim-foreground" />
+                    ) : (
                         <OptionCombobox
-                            id="scratch-close"
-                            aria-describedby="scratch-close-warning"
-                            className="w-28"
-                            value={String(scratchMinutes)}
-                            onValueChange={(value) => void onScratchMinutes(Number(value))}
-                            options={SCRATCH_MINUTES_OPTIONS.map((minutes) => ({
-                                value: String(minutes),
-                                label:
-                                    minutes === 0
-                                        ? t("settings.scratchClose.off")
-                                        : `${minutes} ${t("settings.scratchClose.unit")}`,
+                            value={hotkey}
+                            onValueChange={changeHotkey}
+                            aria-label={t("settings.hotkey")}
+                            options={(Object.keys(HOTKEY_LABEL) as HotkeyId[]).map((id) => ({
+                                value: id,
+                                label: t(HOTKEY_LABEL[id]),
                             }))}
                         />
-                        <FieldDescription id="scratch-close-warning" className="font-medium text-foreground">
-                            {t("settings.scratchClose.warning")}
-                        </FieldDescription>
-                    </div>
-                )}
-            </FormRow>
-            <FieldDescription className="-mt-1 px-1 text-small text-dim-foreground">
-                {t("settings.scratchCloseHint")}
-            </FieldDescription>
+                    )}
+                </FormRow>
 
-            <FormRow>
-                <FieldLabel>{t("settings.autostart")}</FieldLabel>
-                {autostart === null ? (
-                    <Spinner decorative className="size-3.5 text-dim-foreground" />
-                ) : !autostart.supported ? (
-                    <span className="text-xs text-dim-foreground">{t("settings.autostart.unsupported")}</span>
-                ) : (
-                    <span className="flex min-h-[25px] items-center gap-2.5">
-                        <Switch
-                            id="autostart-switch"
-                            checked={autostart.enabled}
-                            disabled={busy}
-                            onCheckedChange={() => void toggleAutostart()}
+                {/* 前台程序屏蔽名单：只有 Windows 能查到前台程序，其他平台不显示，免得设了不生效 */}
+                {platform === "win32" && (
+                    <>
+                        <FormRow className="items-start">
+                            <FieldLabel htmlFor="hotkey-block" className="pt-1.5">
+                                {t("settings.hotkeyBlock")}
+                            </FieldLabel>
+                            {blockSaved === null ? (
+                                <Spinner decorative className="size-3.5 text-dim-foreground" />
+                            ) : (
+                                <Textarea
+                                    id="hotkey-block"
+                                    rows={2}
+                                    spellCheck={false}
+                                    value={blockText}
+                                    placeholder={t("settings.hotkeyBlockPlaceholder")}
+                                    onChange={(e) => setBlockText(e.target.value)}
+                                    onBlur={() => void commitBlock()}
+                                    className="min-h-14 font-mono"
+                                />
+                            )}
+                        </FormRow>
+                        <FieldDescription className="-mt-1 ps-27">{t("settings.hotkeyBlockHint")}</FieldDescription>
+                    </>
+                )}
+
+                <FormRow>
+                    <FieldLabel htmlFor="clip-sec">{t("settings.clip")}</FieldLabel>
+                    <div className="flex items-center gap-2">
+                        <CommitInput
+                            id="clip-sec"
+                            type="number"
+                            value={clipSecEdit}
+                            onChange={setClipSecEdit}
+                            onCommit={() => void commitClipSec()}
+                            className="w-24"
                         />
-                        <label
-                            htmlFor="autostart-switch"
-                            className="cursor-pointer text-xs font-normal text-muted-foreground"
-                        >
-                            {autostart.enabled ? t("settings.autostart.enabled") : t("settings.autostart.disabled")}
-                        </label>
-                    </span>
-                )}
-            </FormRow>
-            <FieldDescription className="-mt-1 px-1 text-small text-dim-foreground">
-                {t("settings.autostart.moveHint")}
-            </FieldDescription>
+                        <span className="text-xs">{t("settings.clip.unit")}</span>
+                    </div>
+                </FormRow>
+                <FieldDescription className="-mt-1 ps-27">{t("settings.clipHint")}</FieldDescription>
+            </section>
+            <section className="grid min-w-0 gap-3 pb-5 last:pb-0">
+                <h3 className="text-sm font-semibold">{t("settings.group.workspace")}</h3>
+                <FormRow>
+                    <FieldLabel htmlFor="scratch-close">{t("settings.scratchClose")}</FieldLabel>
+                    {scratchMinutes === null ? (
+                        <Spinner decorative className="size-3.5 text-dim-foreground" />
+                    ) : (
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                            <OptionCombobox
+                                id="scratch-close"
+                                aria-describedby={scratchMinutes > 0 ? "scratch-close-warning" : undefined}
+                                className="w-28"
+                                value={String(scratchMinutes)}
+                                onValueChange={(value) => void onScratchMinutes(Number(value))}
+                                options={SCRATCH_MINUTES_OPTIONS.map((minutes) => ({
+                                    value: String(minutes),
+                                    label:
+                                        minutes === 0
+                                            ? t("settings.scratchClose.off")
+                                            : `${minutes} ${t("settings.scratchClose.unit")}`,
+                                }))}
+                            />
+                            {scratchMinutes > 0 && (
+                                <FieldDescription id="scratch-close-warning" className="font-medium text-foreground">
+                                    {t("settings.scratchClose.warning")}
+                                </FieldDescription>
+                            )}
+                        </div>
+                    )}
+                </FormRow>
+                <FieldDescription className="-mt-1 ps-27">{t("settings.scratchCloseHint")}</FieldDescription>
+            </section>
+            <section className="grid min-w-0 gap-3 pb-5 last:pb-0">
+                <h3 className="text-sm font-semibold">{t("tool.terminal.name")}</h3>
+                <FormRow>
+                    <FieldLabel>{t("settings.term.shell")}</FieldLabel>
+                    {shell === null || termCfg === null ? (
+                        <Spinner decorative className="size-3.5 text-dim-foreground" />
+                    ) : (
+                        <OptionCombobox
+                            value={shell}
+                            onValueChange={changeShell}
+                            aria-label={t("settings.term.shell")}
+                            options={termCfg.shells.map(({ id }) => ({
+                                value: id,
+                                label: id === "auto" ? `${id} · ${t("settings.term.shellAuto")}` : id,
+                            }))}
+                        />
+                    )}
+                </FormRow>
+                <FieldDescription className="-mt-1 ps-27">{t("settings.term.shellHint")}</FieldDescription>
 
-            <FormRow>
-                <FieldLabel>{t("settings.font.ui")}</FieldLabel>
-                <FontPicker value={fontCfg?.uiFont ?? ""} onCommit={(v) => void commitFont({ uiFont: v })} />
-            </FormRow>
-
-            <FormRow>
-                <FieldLabel>{t("settings.font.mono")}</FieldLabel>
-                <FontPicker mono value={fontCfg?.monoFont ?? ""} onCommit={(v) => void commitFont({ monoFont: v })} />
-            </FormRow>
-
-            <FormRow>
-                <FieldLabel>{t("settings.term.shell")}</FieldLabel>
-                {shell === null || termCfg === null ? (
-                    <Spinner decorative className="size-3.5 text-dim-foreground" />
-                ) : (
-                    <OptionCombobox
-                        value={shell}
-                        onValueChange={changeShell}
-                        aria-label={t("settings.term.shell")}
-                        options={termCfg.shells.map(({ id }) => ({
-                            value: id,
-                            label: id === "auto" ? `${id} · ${t("settings.term.shellAuto")}` : id,
-                        }))}
+                <FormRow>
+                    <FieldLabel htmlFor="term-size">{t("settings.term.fontSize")}</FieldLabel>
+                    <CommitInput
+                        id="term-size"
+                        type="number"
+                        value={fontSize}
+                        onChange={setFontSize}
+                        onCommit={() => void commitFontSize()}
+                        className="w-24"
                     />
-                )}
-            </FormRow>
-            <FieldDescription className="-mt-1 px-1 text-small text-dim-foreground">
-                {t("settings.term.shellHint")}
-            </FieldDescription>
-
-            <FormRow>
-                <FieldLabel htmlFor="term-size">{t("settings.term.fontSize")}</FieldLabel>
-                <CommitInput
-                    id="term-size"
-                    type="number"
-                    value={fontSize}
-                    onChange={setFontSize}
-                    onCommit={() => void commitFontSize()}
-                    className="w-24"
-                />
-            </FormRow>
-
-            <FormRow>
-                <FieldLabel>{t("settings.dataDir")}</FieldLabel>
-                {migrating ? (
-                    <span className="text-xs text-dim-foreground">{t("settings.dataDir.migrating")}</span>
-                ) : dataDirInfo === null ? (
-                    <Spinner decorative className="size-3.5 text-dim-foreground" />
-                ) : (
-                    <span className="flex min-h-[25px] min-w-0 items-center gap-2">
-                        {/* 长路径截断展示，悬停看全名；min-w-0 让 1fr 列允许收缩触发截断 */}
-                        <span title={dataDirInfo.dir} className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                            {dataDirInfo.dir}
-                        </span>
-                        <Button
-                            type="button"
-                            appearance="standard"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => void pickAndChangeDataDir()}
-                        >
-                            {t("settings.dataDir.change")}
-                        </Button>
-                        {!dataDirInfo.isDefault && (
+                </FormRow>
+            </section>
+            <section className="grid min-w-0 gap-3 pb-5 last:pb-0">
+                <h3 className="text-sm font-semibold">{t("settings.group.data")}</h3>
+                <FormRow>
+                    <FieldLabel>{t("settings.dataDir")}</FieldLabel>
+                    {migrating ? (
+                        <span className="text-xs text-dim-foreground">{t("settings.dataDir.migrating")}</span>
+                    ) : dataDirInfo === null ? (
+                        <Spinner decorative className="size-3.5 text-dim-foreground" />
+                    ) : (
+                        <span className="flex min-h-(--size-control-md) min-w-0 items-center gap-2">
+                            {/** 数据迁移前要能核对完整路径。 */}
+                            <span className="min-w-0 flex-1 select-text break-all font-mono text-xs text-muted-foreground">
+                                {dataDirInfo.dir}
+                            </span>
                             <Button
                                 type="button"
                                 appearance="standard"
                                 variant="outline"
                                 size="sm"
-                                onClick={() => void changeDataDir(null)}
+                                onClick={() => void pickAndChangeDataDir()}
                             >
-                                {t("settings.dataDir.reset")}
+                                {t("settings.dataDir.change")}
                             </Button>
-                        )}
-                    </span>
-                )}
-            </FormRow>
+                            {!dataDirInfo.isDefault && (
+                                <Button
+                                    type="button"
+                                    appearance="standard"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => void changeDataDir(null)}
+                                >
+                                    {t("settings.dataDir.reset")}
+                                </Button>
+                            )}
+                        </span>
+                    )}
+                </FormRow>
 
-            <FormRow>
-                <FieldLabel>{t("settings.info")}</FieldLabel>
-                <span className="text-xs text-muted-foreground">Electron · {platform}</span>
-            </FormRow>
-        </>
+                <FormRow>
+                    <FieldLabel>{t("settings.info")}</FieldLabel>
+                    <span className="text-xs text-muted-foreground">Electron · {platform}</span>
+                </FormRow>
+            </section>
+        </div>
     );
 }

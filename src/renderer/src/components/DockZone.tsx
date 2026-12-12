@@ -13,8 +13,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./dialogs/dialog";
 import { FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { DockLayout, GanDockviewTab } from "@/components/ui/dock-layout";
+import { DockLayout, GanDockviewEmptyGroup, GanDockviewTab } from "@/components/ui/dock-layout";
 import type {
+    DockEmptyGroupProps,
     DockLayoutTabMenuItem,
     DockviewApi,
     DockviewReadyEvent,
@@ -30,6 +31,7 @@ import { cleanTermTitle, TERM_TITLE_MAX } from "@/lib/termTitle";
 import { useI18n } from "@/i18n/useI18n";
 import { FormRow } from "./dialogs/settings/shared";
 import { ToolWorkspaceContext } from "@/tools/toolInput";
+import { ToolIcon } from "./ToolIcon";
 import { ToolHome } from "./ToolHome";
 
 const DockTerm = lazy(() => import("./DockTerm").then((m) => ({ default: m.DockTerm })));
@@ -70,11 +72,13 @@ function useIsFocusTab(api: IDockviewPanelHeaderProps["api"]): boolean {
     return focus;
 }
 
-function panelIcon(panelId: string, iconName: string | undefined, light: boolean): string {
-    if (iconName) return itemIconUrl(iconName, light);
-    if (panelId.startsWith("term:")) return toolMeta("terminal").icon;
-    if (panelId.startsWith("web:")) return toolMeta("browser").icon;
-    return toolMeta(panelId.slice("tool:".length) as ToolId).icon;
+/** @param panelId 面板标识。
+ * @returns 用于检索工具图标的注册表标识。
+ */
+function panelToolId(panelId: string): ToolId {
+    if (panelId.startsWith("term:")) return "terminal";
+    if (panelId.startsWith("web:")) return "browser";
+    return panelId.slice("tool:".length) as ToolId;
 }
 
 // 标签：图标 + 默认标签。默认标签（GanDockviewTab）是 GaN.UI 上游原样文件、没有图标位，
@@ -90,7 +94,11 @@ function DockTab(props: IDockviewPanelHeaderProps) {
     return (
         <div className="gan-tab-row">
             {/* draggable=false：标签本身可拖，图片自带的拖拽会抢手势 */}
-            <img src={panelIcon(props.api.id, iconName, light)} alt="" draggable={false} className="gan-tab-icon" />
+            {iconName ? (
+                <img src={itemIconUrl(iconName, light)} alt="" draggable={false} className="gan-tab-icon" />
+            ) : (
+                <ToolIcon id={panelToolId(props.api.id)} dark={!light} className="gan-tab-icon" />
+            )}
             <GanDockviewTab {...props} />
         </div>
     );
@@ -122,7 +130,7 @@ export function DockZone({ workspaces, activeId, light, onReady, onOpenTool, onO
                 const C = meta.Component;
                 if (!C) return null;
                 return (
-                    <div className="h-full min-h-0 overflow-auto">
+                    <div className="@container h-full min-h-0 overflow-auto">
                         <Suspense
                             fallback={
                                 <div className="p-3">
@@ -158,6 +166,27 @@ export function DockZone({ workspaces, activeId, light, onReady, onOpenTool, onO
                 <ToolHome onOpen={onOpenTool} />
             </div>
         ),
+        [onOpenTool],
+    );
+
+    // 只有一格且空着时可直接再选工具。分屏保留独立的空格和关闭入口。
+    const emptyGroup = useMemo<FunctionComponent<DockEmptyGroupProps>>(
+        () =>
+            function EmptyWorkspaceGroup(props) {
+                const { containerApi } = props;
+                const [single, setSingle] = useState(() => containerApi.groups.length === 1);
+                useEffect(() => {
+                    const sync = () => setSingle(containerApi.groups.length === 1);
+                    const sub = containerApi.onDidLayoutChange(sync);
+                    sync();
+                    return () => sub.dispose();
+                }, [containerApi]);
+                return single && props.group.api.location.type === "grid" ? (
+                    <ToolHome onOpen={onOpenTool} />
+                ) : (
+                    <GanDockviewEmptyGroup {...props} />
+                );
+            },
         [onOpenTool],
     );
 
@@ -206,6 +235,7 @@ export function DockZone({ workspaces, activeId, light, onReady, onOpenTool, onO
                             components={components}
                             defaultTabComponent={DockTab}
                             watermarkComponent={watermark}
+                            emptyGroupComponent={emptyGroup}
                             extendTabContextMenu={extendTabContextMenu}
                             // 组间距参与布局计算，只能走属性；缝的颜色由皮肤 --dock-gap 提供
                             groupGap={0}

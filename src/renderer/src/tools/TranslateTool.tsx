@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowLeftRight } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ArrowLeftRight, Copy } from "lucide-react";
 import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
+import { ToolIcon } from "@/components/ToolIcon";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { OptionCombobox } from "@/components/OptionCombobox";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusBar, StatusBarItem } from "@/components/ui/statusbar";
 import { Textarea } from "@/components/ui/textarea";
-import { Toolbar, ToolbarGroup, ToolbarSeparator } from "@/components/ui/toolbar";
+import { Toolbar } from "@/components/ui/toolbar";
 import { api, type ApiResult, type TranslateResult, type YoudaoLangId } from "@/api/client";
+import { useShortcutText } from "@/lib/shortcut";
 import { useI18n } from "@/i18n/useI18n";
 import { TipButton } from "./TipButton";
 import { useToolInput } from "./toolInput";
@@ -70,6 +72,9 @@ export default function TranslateTool({
     const [status, setStatus] = useState<"idle" | "loading" | "done" | "error" | "noConfig">("idle");
     const [errCode, setErrCode] = useState("");
     const seq = useRef(0);
+    const inputId = useId();
+    const inputRef = useRef<HTMLTextAreaElement>(null);
+    const shortcut = useShortcutText("mod+enter");
 
     // 语言选择落盘（换 origin 会重置，与主题/布局同款已知限制）
     function pickFrom(v: FromId) {
@@ -106,29 +111,30 @@ export default function TranslateTool({
 
     // 翻译主链路：空输入回初始态；非空防抖后请求
     useEffect(() => {
+        // 切换文本或语种时立即作废旧结果，防止防抖期间收到上一条译文。
+        const my = ++seq.current;
         const q = text.trim();
+        setResult(null);
         if (q === "") {
-            seq.current++;
-            setResult(null);
             setStatus("idle");
             return;
         }
         setStatus("loading");
         const timer = setTimeout(() => {
-            const my = ++seq.current;
+            if (my !== seq.current) return;
             void api.translate({ text: q, from, to }).then((r) => applyResult(my, r));
         }, DEBOUNCE_MS);
         return () => clearTimeout(timer);
     }, [text, from, to]);
 
     function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-        if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+        if (e.nativeEvent.isComposing || e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
         e.preventDefault();
         const q = text.trim();
         if (q === "") return;
-        // 立即翻译：序号推进，防抖链路上尚未发出的定时器请求会被清理函数取消，
-        // 已发出的晚归包被 applyResult 丢弃
+        // 手动提交使待发定时器与已发请求同时失效。
         const my = ++seq.current;
+        setResult(null);
         setStatus("loading");
         void api.translate({ text: q, from, to }).then((r) => applyResult(my, r));
     }
@@ -145,7 +151,7 @@ export default function TranslateTool({
     }
 
     async function copyResult() {
-        if (!result?.text) return;
+        if (status !== "done" || !result?.text) return;
         try {
             await navigator.clipboard.writeText(result.text);
             toast({ title: t("json.copied"), variant: "success" });
@@ -154,32 +160,22 @@ export default function TranslateTool({
         }
     }
 
-    function clearInput() {
-        setText("");
-    }
-
     return (
-        <div className="flex h-full flex-col">
-            {/* 语言栏：源/目标选择 + 交换方向，工具条吃满宽度 */}
-            <Toolbar className="gan-no-drag gap-2 px-3.5">
-                <ToolbarGroup>
-                    <OptionCombobox
-                        className="w-36"
-                        aria-label={t("translate.from")}
-                        value={from}
-                        onValueChange={pickFrom}
-                        options={[
-                            { value: "auto", label: t("translate.lang.auto") },
-                            ...LANGS.map((id) => ({ value: id, label: t(`translate.lang.${id}`) })),
-                        ]}
-                    />
-                </ToolbarGroup>
-                <ToolbarSeparator />
+        <div className="@container flex h-full min-h-0 flex-col">
+            <Toolbar className="gan-no-drag flex-none justify-center gap-2 px-3">
+                <OptionCombobox
+                    className="min-w-0 flex-1 @xl:max-w-52"
+                    aria-label={t("translate.from")}
+                    value={from}
+                    onValueChange={pickFrom}
+                    options={[
+                        { value: "auto", label: t("translate.lang.auto") },
+                        ...LANGS.map((id) => ({ value: id, label: t(`translate.lang.${id}`) })),
+                    ]}
+                />
                 <TipButton
-                    type="button"
                     label={t("translate.swap")}
                     aria-label={t("translate.swap")}
-                    appearance="standard"
                     variant="ghost"
                     size="icon"
                     className="size-7 flex-none text-muted-foreground enabled:hover:text-foreground"
@@ -187,130 +183,132 @@ export default function TranslateTool({
                 >
                     <ArrowLeftRight />
                 </TipButton>
-                <ToolbarSeparator />
-                <ToolbarGroup>
-                    <OptionCombobox
-                        className="w-36"
-                        aria-label={t("translate.to")}
-                        value={to}
-                        onValueChange={pickTo}
-                        options={LANGS.map((id) => ({ value: id, label: t(`translate.lang.${id}`) }))}
-                    />
-                </ToolbarGroup>
-            </Toolbar>
-
-            {/* 双栏编辑：左原文右译文，弱分隔线隔开。整栏 Textarea 覆盖圆角与内阴影，
-                避免编辑区看起来像内嵌卡片 */}
-            <div className="flex min-h-0 flex-1">
-                <Textarea
-                    value={text}
-                    onChange={(e) => setText(e.target.value)}
-                    onKeyDown={onKeyDown}
-                    spellCheck={false}
-                    placeholder={t("translate.placeholder")}
-                    className="min-w-0 flex-1 resize-none rounded-none px-4 py-3.5 text-sm leading-relaxed shadow-none focus:bg-[var(--control-input-focus-background)] focus-visible:outline-none! dark:shadow-none"
+                <OptionCombobox
+                    className="min-w-0 flex-1 @xl:max-w-52"
+                    aria-label={t("translate.to")}
+                    value={to}
+                    onValueChange={pickTo}
+                    options={LANGS.map((id) => ({ value: id, label: t(`translate.lang.${id}`) }))}
                 />
+            </Toolbar>
+            <div className="grid min-h-0 flex-1 grid-rows-2 @xl:grid-cols-2 @xl:grid-rows-1">
+                <div className="flex min-h-0 min-w-0 flex-col">
+                    <div className="flex h-9 flex-none items-center justify-between bg-background px-3">
+                        <label htmlFor={inputId} className="text-xs font-medium">
+                            {t("translate.source")}
+                        </label>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={!text}
+                            className="text-muted-foreground"
+                            onClick={() => {
+                                setText("");
+                                inputRef.current?.focus();
+                            }}
+                        >
+                            {t("translate.clear")}
+                        </Button>
+                    </div>
+                    <Textarea
+                        autoFocus
+                        ref={inputRef}
+                        id={inputId}
+                        value={text}
+                        onChange={(e) => setText(e.target.value)}
+                        onKeyDown={onKeyDown}
+                        spellCheck={false}
+                        placeholder={t("translate.placeholder").replace("{shortcut}", shortcut)}
+                        className="min-h-0 flex-1 resize-none rounded-none p-3 text-sm leading-relaxed shadow-none focus-visible:outline-none! dark:shadow-none"
+                    />
+                </div>
+                <div className="flex min-h-0 min-w-0 flex-col border-t border-line bg-well @xl:border-t-0 @xl:border-l">
+                    <div className="flex h-9 flex-none items-center justify-between bg-background px-3">
+                        <span className="text-xs font-medium">{t("translate.output")}</span>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={status !== "done" || !result?.text}
+                            onClick={copyResult}
+                        >
+                            <Copy aria-hidden className="size-3.5" />
+                            {t("translate.copy")}
+                        </Button>
+                    </div>
+                    <div className="min-h-0 flex-1 overflow-auto p-3" role="status">
+                        {status === "idle" && (
+                            <p className="text-xs leading-5 text-muted-foreground">{t("translate.hint")}</p>
+                        )}
 
-                <div className="min-w-0 flex-1 overflow-auto border-l border-line px-4 py-3.5">
-                    {status === "idle" && (
-                        <Empty className="px-1 py-6">
-                            <EmptyDescription className="text-[12px] text-dim-foreground">
-                                {t("translate.hint")}
-                            </EmptyDescription>
-                        </Empty>
-                    )}
-
-                    {status === "loading" && (
-                        <div className="flex items-center justify-center gap-2 px-1 py-6 text-[12px] text-dim-foreground">
-                            <Spinner decorative />
-                            {t("translate.loading")}
-                        </div>
-                    )}
-
-                    {status === "noConfig" && (
-                        <Empty className="px-6 py-10">
-                            <EmptyHeader>
-                                <EmptyTitle className="text-[13px]">{t("translate.noConfig")}</EmptyTitle>
-                            </EmptyHeader>
-                            <EmptyContent>
-                                <Button
-                                    appearance="standard"
-                                    variant="primary"
-                                    size="sm"
-                                    className="px-4"
-                                    onClick={() => openSettings?.()}
-                                >
-                                    {t("translate.openSettings")}
-                                </Button>
-                            </EmptyContent>
-                        </Empty>
-                    )}
-
-                    {status === "error" && (
-                        <Empty className="px-1 py-6">
-                            <EmptyDescription className="text-[12.5px]">
-                                {(() => {
-                                    const k = youdaoErrKey(errCode);
-                                    return k ? t(k) : `${t("translate.errFallback")}: ${errCode}`;
-                                })()}
-                            </EmptyDescription>
-                        </Empty>
-                    )}
-
-                    {status === "done" && result && (
-                        <div className="flex flex-col gap-2 px-1">
-                            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
-                                {result.text}
+                        {status === "loading" && (
+                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                                <Spinner decorative />
+                                {t("translate.loading")}
                             </div>
-                            {result.dictUrl && (
-                                <a
-                                    href={result.dictUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="w-fit text-[12px] text-muted-foreground underline hover:text-foreground"
-                                >
-                                    {t("translate.dict")}
-                                </a>
-                            )}
-                        </div>
-                    )}
+                        )}
+
+                        {status === "noConfig" && (
+                            <Empty className="px-1 py-4">
+                                <ToolIcon id="translate" className="size-9" />
+                                <EmptyHeader>
+                                    <EmptyTitle>{t("translate.noConfig")}</EmptyTitle>
+                                </EmptyHeader>
+                                <EmptyContent>
+                                    <Button
+                                        appearance="standard"
+                                        variant="primary"
+                                        size="sm"
+                                        className="px-4"
+                                        onClick={() => openSettings?.()}
+                                    >
+                                        {t("translate.openSettings")}
+                                    </Button>
+                                </EmptyContent>
+                            </Empty>
+                        )}
+
+                        {status === "error" && (
+                            <Empty className="px-1 py-6">
+                                <EmptyDescription className="text-destructive">
+                                    {(() => {
+                                        const k = youdaoErrKey(errCode);
+                                        return k ? t(k) : `${t("translate.errFallback")}: ${errCode}`;
+                                    })()}
+                                </EmptyDescription>
+                            </Empty>
+                        )}
+
+                        {status === "done" && result && (
+                            <div className="flex flex-col gap-2 select-text">
+                                <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
+                                    {result.text}
+                                </div>
+                                {result.dictUrl && (
+                                    <a
+                                        href={result.dictUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="w-fit text-xs text-muted-foreground underline hover:text-foreground"
+                                    >
+                                        {t("translate.dict")}
+                                    </a>
+                                )}
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
-
-            {/* 状态条：检测语言 + 轻量动作 */}
-            <StatusBar className="gap-2 px-3.5">
-                <StatusBarItem className="min-w-0 flex-1 text-[11px] text-dim-foreground">
-                    {status === "done" && result
-                        ? `${t("translate.detected")}: ${
-                              (LANGS as readonly string[]).includes(result.detected)
-                                  ? t(`translate.lang.${result.detected as YoudaoLangId}`)
-                                  : result.detected
-                          }`
-                        : ""}
-                </StatusBarItem>
-                <div className="flex flex-none items-center gap-2">
-                    <Button
-                        type="button"
-                        appearance="standard"
-                        variant="ghost"
-                        size="xs"
-                        className="h-auto px-0 text-[11px] text-muted-foreground enabled:hover:text-foreground"
-                        onClick={clearInput}
-                    >
-                        {t("translate.clear")}
-                    </Button>
-                    <Button
-                        type="button"
-                        appearance="standard"
-                        variant="ghost"
-                        size="xs"
-                        className="h-auto px-0 text-[11px] text-muted-foreground enabled:hover:text-foreground"
-                        onClick={() => void copyResult()}
-                    >
-                        {t("translate.copy")}
-                    </Button>
-                </div>
-            </StatusBar>
+            {status === "done" && result?.detected && (
+                <StatusBar className="px-3">
+                    <StatusBarItem className="text-muted-foreground">
+                        {`${t("translate.detected")}: ${
+                            (LANGS as readonly string[]).includes(result.detected)
+                                ? t(`translate.lang.${result.detected as YoudaoLangId}`)
+                                : result.detected
+                        }`}
+                    </StatusBarItem>
+                </StatusBar>
+            )}
         </div>
     );
 }

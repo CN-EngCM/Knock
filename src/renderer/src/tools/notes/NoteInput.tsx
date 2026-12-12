@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/useI18n";
 import { TipButton } from "../TipButton";
@@ -94,7 +95,7 @@ export function NoteInput({ draft, textareaRef, saving, onSave, onCancel }: Prop
                 spellCheck={false}
                 placeholder={t("notes.placeholder")}
                 aria-label={t("notes.placeholder")}
-                className="min-h-[56px] resize-none select-text font-mono text-[12.5px]"
+                className="min-h-16 resize-none select-text font-mono text-control leading-5"
             />
 
             {(draft.kept.length > 0 || draft.added.length > 0) && (
@@ -143,8 +144,8 @@ export function NoteInput({ draft, textareaRef, saving, onSave, onCancel }: Prop
                         textareaRef.current?.focus();
                     }}
                 />
-                <span className="min-w-0 flex-1 truncate text-[11px] text-dim-foreground">
-                    {isMac ? "⌘" : "Ctrl"}+Enter {t("notes.hintSave")}
+                <span className="min-w-0 flex-1 truncate text-small text-muted-foreground">
+                    <Kbd>{isMac ? "⌘" : "Ctrl"}+Enter</Kbd> {t("notes.hintSave")}
                 </span>
                 {onCancel && (
                     <Button type="button" appearance="standard" variant="outline" size="sm" onClick={onCancel}>
@@ -159,7 +160,7 @@ export function NoteInput({ draft, textareaRef, saving, onSave, onCancel }: Prop
                     disabled={draft.isEmpty || saving}
                     onClick={onSave}
                 >
-                    {t("common.save")}
+                    {saving ? t("notes.saving") : t("common.save")}
                 </Button>
             </div>
         </div>

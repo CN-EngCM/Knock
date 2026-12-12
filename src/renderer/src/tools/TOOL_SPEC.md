@@ -1,6 +1,5 @@
 # 内置工具设计规范
 
-> 版本：v1（2026-08-27，从 json / qr / scan / files / translate 五个工具的实现提炼成文）
 > 适用范围：以后新增或改动的一切内置工具。规范与现有代码一一对应；两者冲突时先改这里的对应条目，再动代码。
 
 ## 1. 工具的两种形态
@@ -16,37 +15,40 @@
 
 ## 2. id 与注册（唯一事实来源链）
 
-新增工具按固定顺序改三处，漏一处 `pnpm typecheck` 即报错：
+新增工具时更新以下位置，并在首页与搜索中验证图标和名称。
 
 1. `src/main/server/schemas.ts`：`TOOL_IDS` 尾部追加 id（小写短词）。工具别名按 `toolAlias:<id>` 存库，id 词汇必须前后端共享，所以事实来源在 schemas 而非 registry。带主进程的工具把请求/配置的 zod schema 也写在这里。
-2. `src/renderer/src/tools/registry.ts`：`TOOLS` 数组追加一条 `ToolMeta`（必填 `icon`：Lucide 图标组件，工具首页卡片与工具菜单共用）。
-3. `src/renderer/src/i18n/zh.ts` 与 `en.ts` **同时**补 `tool.<id>.name` / `tool.<id>.desc`（en 用 `Record<MessageKey, string>` 强制对齐）。
+2. `src/renderer/src/tools/registry.ts`：`TOOLS` 数组追加一条 `ToolMeta`。`Icon` 使用 `lucide-react` 的图标组件，首页、工具菜单、搜索、设置与停靠标签共用。
+3. `src/renderer/src/i18n/zh.ts` 与 `src/renderer/src/i18n/en.ts` **同时**补 `tool.<id>.name` / `tool.<id>.desc`。英文由 `Record<MessageKey, string>` 校验键名。
+4. `src/renderer/src/index.css` 用 `[data-tool]` 选择器为工具指定 `--tool-color`，浅色主题会加深图标线条。
 
-`acceptsText` 只给「能吃文本素材」的工具标（见 §4）。新工具要排进搜索框推荐区的特定位置时，在 `SearchBox.tsx` 里排，不要为此挪 `TOOLS` 数组（它决定工具首页和工具集菜单的顺序，便签就是追加在数组末尾）。
+`textActionKey` 指向搜索框「带入文字」分组中的动作文案。只有接受文字的工具填写。工具首页与工具集菜单按 `TOOLS` 的顺序展示，搜索优先级由 `src/renderer/src/components/SearchBox.tsx` 决定。
 
 ## 3. 组件契约（src/renderer/src/tools/）
 
-- 文件放 `src/renderer/src/tools/<Name>Tool.tsx`：语义名 + Tool 后缀（先例：id 是 `files`，文件叫 `FileSearchTool.tsx`），**默认导出**组件（React.lazy 的要求）。
+- 文件放 `src/renderer/src/tools/<Name>Tool.tsx`：语义名 + Tool 后缀（先例：id 是 `files`，文件叫 `src/renderer/src/tools/FileSearchTool.tsx`），**默认导出**组件（React.lazy 的要求）。
 - props 签名固定为 `{ initialInput?: string | null; openSettings?: () => void }`——registry 的 `ToolMeta.Component` 类型就是它，多传的 props 没人给你传进去。
   - `openSettings` 由 App → DockZone 透传，供「缺配置」类状态直达设置页；用不上的工具不接。
 - 组件在 registry 里一律 `lazy(() => import(...))`；工具的重依赖在组件文件里**静态 import** 即可——chunk 本身就是懒加载的，关闭即整体卸载。
 - 生命周期铁律：**关闭 tab = 卸载组件**，状态与代码库一起释放，重开回初始态；切换 tab 是 `display:none` 保活，草稿不丢。禁止做「重开还原上次内容」——每次启动从空开始是用户决策。
-- 面板所在的工作区 id 经 `ToolWorkspaceContext`（`toolInput.ts`）提供：`App.openTool` 把它放进面板 `params`，`DockZone` 用 context 包住工具组件。工具代码不用感知，`useToolInput` 与 `useToolFocus` 自己从 context 读。
+- 面板所在的工作区 id 经 `ToolWorkspaceContext`（`src/renderer/src/tools/toolInput.ts`）提供：`App.openTool` 把它放进面板 `params`，`DockZone` 用 context 包住工具组件。工具代码不用感知，`useToolInput` 与 `useToolFocus` 自己从 context 读。
 - 终端是可多开的工具：注册表只提供入口信息，`Component` 为 `null`，由 App 每次新建独立会话，开成独立 dock 面板（xterm 实例归 termStore，见 components/DockTerm.tsx）。工具菜单、首页卡片和工具搜索共用该入口；关闭面板结束对应会话。
-- 浏览器（`browser`）同样可多开、`Component` 为 `null`：`App.openTool` 遇到它就调 `openWeb()` 新开一块空白网页面板（`web:<号>`，组件 `components/WebPanel.tsx`），不走 `tool:<id>` 面板，不注入素材。网页收藏也开成同样的面板，细节见 `docs/spec/ui.md` 的「网页面板」。
+- 浏览器（`browser`）同样可多开、`Component` 为 `null`：`App.openTool` 遇到它就调 `openWeb()` 新开一块空白网页面板（`web:<号>`，组件 `src/renderer/src/components/WebPanel.tsx`），不走 `tool:<id>` 面板，不注入素材。网页收藏也开成同样的面板。
 - 唯一例外（同为用户决策，2026-08）：AI 助手的会话经模块级内存 store（`src/renderer/src/tools/aiSessions.ts`）在关 tab 后保留、流继续推进、重开恢复；应用重启仍从空开始（不落盘）。
 
-## 4. 素材注入（acceptsText）
+## 4. 搜索与素材注入
 
-搜索框推荐区会把呼出时限内复制的文本注入工具。约定：
+「带入文字」使用呼出时限内复制的文本或手动输入的文字。
 
 - 文本输入框的值一律来自 `useToolInput(id, initialInput)`（toolInput.ts），它把「挂载吃 pending」与「实时事件」两条通道对组件透明。**不要**自己监听 `TOOL_INPUT_EVENT` 或读模块级 pending——那两个通道的时序坑已经收口在 hook 里。
 - **素材按工作区投递**：每个工作区一套独立的停靠区，同一个工具可以在多个工作区同时开着。`ToolInputDetail` 带 `workspaceId`，挂载消费和实时事件两条通道都要比对，素材只给投递时当前工作区里的面板，别的工作区开着同一工具也收不到、更抢不走。
 - **挂载通道的读和清分开**：渲染必须是纯的，React 可能把一次渲染丢掉重来；在渲染里就清 pending，重来的那次就拿不到素材（懒加载 chunk 首次下载时实测会丢）。所以 hook 在渲染里只读（`peekToolInput`），提交后的 effect 才清。
 - **聚焦事件**：面板已开着时再被「打开」，组件不会重新挂载，也收不到 dockview 的激活事件。`App.openTool` 每次都会发一个按工作区投递的聚焦事件（`dispatchToolFocus`），要在这时聚焦的工具用 `useToolFocus` 接收（目前只有便签）。
-- **搜索框里带字与否看行在哪个区**：推荐区的行带入文字，命中区的行（所有工具都能在这里按名称、id、别名搜到，描述不参与）只打开。规则对所有工具一样，详见 `docs/spec/ui.md` 的「搜索框」。
-- 便签（`NotesTool.tsx`）是「把草稿和注入管道分开」的先例：像 AiTool 一样用 `seq` 边沿追加到草稿，`handledSeq` 避开 StrictMode 重复执行；已有草稿时换行追加，不覆盖。
-- `initialInput` 只是 props 契约的一部分（兼容直接挂载的场景），正常链路下素材走 pending 通道；组件只管把它透传给 `useToolInput` 第二参。没有素材时要显示默认内容就用第三参 `fallback`（qrcode 的 `https://`），不要塞进第二参：第二参非 null 会跳过挂载通道，首次打开就收不到素材。
+- 「直接打开」按名称、英文命令、别名匹配工具，描述不参与。条目字面匹配在前，完整工具名、命令和别名排在条目拼音匹配前。二维码工具支持 `qr` 和 `qrcode`。
+- 「带入文字」的操作名说明文字用途。手动输入且没有匹配项时不预选。剪贴板素材优先选中推荐工具。本机路径存在时，路径操作始终在前。
+- 「AI 专家」单独成组。单轮专家已配置模型时直接发送，多轮专家或未配置模型时预填草稿。
+- 便签（`src/renderer/src/tools/NotesTool.tsx`）是「把草稿和注入管道分开」的先例：像 AiTool 一样用 `seq` 边沿追加到草稿，`handledSeq` 避开 StrictMode 重复执行；已有草稿时换行追加，不覆盖。
+- `initialInput` 只是 props 契约的一部分（兼容直接挂载的场景），正常链路下素材走 pending 通道；组件只管把它透传给 `useToolInput` 第二参。没有素材时要显示默认内容就用第三参 `fallback`，不要塞进第二参：第二参非 null 会跳过挂载通道，首次打开就收不到素材。
 
 ## 5. 状态分层（三层，别放错层）
 
@@ -60,7 +62,7 @@
 
 ## 6. 带主进程的工具（src/main/server/）
 
-- 业务模块放 `src/main/server/<name>.ts`，纯函数风格；失败返回判别联合（参考 `youdao.ts` 的 `YoudaoResult`），不抛异常。
+- 业务模块放 `src/main/server/<name>.ts`，纯函数风格；失败返回判别联合（参考 `src/main/server/youdao.ts` 的 `YoudaoResult`），不抛异常。
 - 接口三连是全项目固定动作：`MpApi`（src/main/server/api.ts）→ 同文件 `apiHandlers` → `src/renderer/src/api/client.ts` 转发，三方签名由类型串起来。
 - 入参 zod schema 放 schemas.ts，处理器入口 `guard()` 校验；schema 顺带兜住注入面（如 files 的 exts 只放行 `[a-z0-9]`，防注入 Everything 语法）。
 - 返回 `ApiResult<T>`。新错误 kind 的命名：依赖名或场景名的小写单词（`everything` / `youdao` / `not-configured`），要附带信息就带字段（`code` / `path`），并在 `ApiError` 的注释里补一行语义。
@@ -68,39 +70,46 @@
 - 渲染端需要与 schema 对齐的词汇表（如语言下拉）时**手工复制一份**——渲染进程禁止运行时 import src/main/server/ 的值，zod 在主进程兜底。
 - 外部依赖不可用属可预期错误，走工具内的行内引导，不要只 toast：files 的 Everything 引导页（官网 + 重试）、translate 的 `noConfig` 态（`openSettings` 直达设置）是两个范式。
 - 平台受限的工具做双层守卫：前端进 `winOnly` 之类的提示态后不再发请求，主进程对非目标平台返回错误兜底。
-- 带配置的工具新增设置分节时，在 `src/renderer/src/components/dialogs/settings/` 下加一个分节组件 + `SettingsDialog.tsx` 的 `SECTION_DEFS` 登记一行。
+- 带配置的工具新增设置分节时，在 `src/renderer/src/components/dialogs/settings/` 下加一个分节组件 + `src/renderer/src/components/dialogs/SettingsDialog.tsx` 的 `SECTION_DEFS` 登记一行。
 
 ## 7. 交互与 UI 约定
 
 - **状态机**：`"idle" | "loading" | "done" | "error"` 为基线，按需加工具特定态（`winOnly` / `noConfig`），一个 useState 字符串判别联合，渲染按态分支。
-- **异步竞态**（输入驱动请求的工具必备）：防抖 300–600ms + `seq` ref 序号，晚归旧包直接丢弃；清理函数取消定时器；输入清空时推进序号并回 idle。FileSearchTool / TranslateTool 是同款范式。
-- **操作反馈**：使用 GaN.UI 的 `useToastManager`。成功通知使用具体文案和 `success` 样式，失败通知使用 `error` 样式。复制走 `navigator.clipboard` + try/catch（`app.ts` 只放行了写权限，读剪贴板走 `api.clipboardRead`）。
-- **视觉骨架**（GaN.UI 中性灰体系，令牌见 `src/renderer/src/index.css`，与现有工具保持一致，具体值可微调但不要另起炉灶）：
+- **异步竞态**（输入驱动请求的工具必备）：防抖 300–600ms + `seq` ref 序号，晚归旧包直接丢弃；清理函数取消定时器；输入清空时推进序号并回 idle。可参照 `FileSearchTool` 和 `TranslateTool`。
+- **操作反馈**：使用 GaN.UI 的 `useToastManager`。成功通知使用具体文案和 `success` 样式，失败通知使用 `error` 样式。复制走 `navigator.clipboard` + try/catch（`src/main/app.ts` 只放行了写权限，读剪贴板走 `api.clipboardRead`）。
+- **工具页布局**
+  - 首页由 `src/renderer/src/components/ToolHome.css` 根据可用空间排列，默认三列，宽度小于 480px 时为两列。单个空分组显示工具箱，多个空分组保留分屏布局。
+  - 数字按 `TOOLS` 顺序分配。工具箱可见且搜索框为空时，`Ctrl` 加主键盘数字 `1` 至 `9` 直接打开工具。在空搜索框按 `↓` 选中第一个工具，方向键移动，`Enter` 打开，第一行按 `↑` 返回搜索框。弹窗、菜单和其他输入区域单独处理按键。
+  - 首页工具名使用 `text-base`，紧凑布局使用 `text-sm`，说明使用 `text-xs`，计数使用 `text-small`。界面字体使用 Outfit，等宽字体使用 IBM Plex Mono，颜色与动效取自 `src/renderer/src/index.css`。
+  - JSON 和翻译把清空放在输入一侧，复制放在结果一侧。窄面板上下排列，输入变化后清空旧结果。JSON 输出按键名和值着色，内容超过 50000 个字符或 2000 个值与键名时使用纯文本。二维码内容为空时显示预览提示，扫码识别只处理可见面板内的粘贴或页面空白处的粘贴。
+  - 文件后缀筛选按需展开，最多选 20 个。搜索失败和无结果分别提示。
+  - 打开文字工具时聚焦输入区。激活已打开的工具时由 `focusPanel` 处理，便签通过聚焦事件定位草稿。扫码工具聚焦选图按钮，AI 未配置模型时聚焦设置入口。
+- **控件与颜色**使用 GaN.UI 组件和 `src/renderer/src/index.css` 中的主题变量。深色使用墨蓝底和薄荷色，浅色使用白底和松绿色。
   - 工具区是 GaN.UI DockLayout 停靠区（components/DockZone.tsx），面板内容铺满标签页：停靠区不提供外围留白，留白由各工具的根容器自己给（见下条），组边框与标签规格归 dock 皮肤；
   - 根容器吃满 `h-full`；工具栏一律用 `@/components/ui/toolbar` 的 `Toolbar`（高度取 `--size-toolbar`，regular 43px）+ `ToolbarGroup` / `ToolbarSeparator`，搜索框用 `ToolbarSearch`；默认纵向流 `flex flex-col gap-2 p-3`，表单/画布类可 `p-4`（qr 先例）；
-  - 结果区 `min-h-0 flex-1 overflow-auto`，工具条 `flex-none`；双栏编辑器中间用 `border-l border-line` 分隔，代码/结果区底 `bg-well`；
-  - 按钮用 `@/components/ui/button` 的 Button 组件（GaN.UI v1.0.0 版）：主操作 `appearance="standard" variant="primary"`（蓝实心），次操作 `appearance="standard" variant="outline"`；工具内默认 **size sm**（h-22px，紧凑工具栏密度），弹窗底部主/次按钮用 **size default**（25px）。按钮文案直接写动词短语，不加方括号装饰；
-  - 行内轻量文字动作（复制/打开/清空等）用 `Button appearance="standard" variant="ghost" size="xs"`，11px 与零内边距用 `className` 覆写（`h-auto px-0 text-[11px]`）；危险动作用 `text-destructive`，不再有 `.tbtn` / `.tbtn-danger` 应用类；
+  - 结果区独立滚动，工具条使用 `flex-none`。双栏编辑器用 `border-line` 分隔，结果区底色用 `bg-well`。
+  - 按钮用 `@/components/ui/button` 的 Button 组件：主操作 `appearance="standard" variant="primary"`（使用主题主色），次操作 `appearance="standard" variant="outline"`；工具内默认 **size sm**（h-22px，紧凑工具栏密度），弹窗底部主/次按钮用 **size default**（25px）。按钮文案直接写动词短语，不加方括号装饰；
+  - 清空、复制、打开使用 `Button` 的 `ghost` 样式，保留可点击的内边距。危险动作用 `text-destructive`。
   - 图标动作（工具栏图标按钮、行内小图标操作）用 `Button size="icon"`（25px）或紧凑场景 `className="size-7"`（28px）；用 `active` 表达选中（自动写 `data-active` 与 `aria-pressed`）；悬停文案用 `Tooltip`，不要退回原生 `title`；
   - 文字档位：主 `text-foreground` / 次级 `text-muted-foreground` / 较弱 `text-dim-foreground`；悬停填充 `bg-(--state-hover)`、选中行 `bg-(--state-selected)`（库令牌，不要再引入应用层填充令牌）；
   - 空态用 `Empty` 族，加载用 `Spinner`，计数用 `Badge`，章节分隔用 `Marker structure="separator"` 或 `Separator`，底部固定信息条用 `StatusBar` + `StatusBarItem`，长任务进度用 `Progress`；
-  - 表单行用 `Field` + `FieldLabel`（定宽标签列由 `shared.tsx` 的 `FormRow` 提供），`htmlFor`/`id` 必须成对，点标签要能聚焦控件；
+  - 表单行用 `Field` + `FieldLabel`（定宽标签列由 `src/renderer/src/components/dialogs/settings/shared.tsx` 的 `FormRow` 提供），`htmlFor`/`id` 必须成对，点标签要能聚焦控件；
   - 表单控件一律复用 GaN.UI 公共组件：普通单行输入用 `@/components/ui/input` 的 `Input`，固定选项使用基于 Combobox 的 `OptionCombobox`，普通多行输入用 `@/components/ui/textarea` 的 `Textarea`——输入面材质、焦点背景与错误态由组件提供，调用处只保留宽度/高度/布局类。多控件组合的复合输入（输入区内嵌按钮等）用 `@/components/ui/input-group` 的 `InputGroup` 系列，焦点与错误只由容器表达。占满整栏的编辑区 `Textarea` 覆盖 `rounded-none shadow-none dark:shadow-none`，避免内嵌卡片观感；隐藏文件入口 `input type="file"` 保留原生写法（另有可见按钮触发）。
-- **键盘**：Enter 执行首选项/打开，Ctrl+Enter 绕过防抖立即提交（translate 先例），列表用方向键移动选中。Ctrl+Enter 的含义随工具定：便签是保存，文件搜索是「在文件夹里显示」（Enter 是打开），不是通用的「提交」。新增、改动工具里的快捷键，要同步到设置页「快捷键」一组（`settings/ShortcutsSection.tsx`）。
+- **键盘**：Enter 执行首选项/打开，Ctrl+Enter 绕过防抖立即提交（translate 先例），列表用方向键移动选中。Ctrl+Enter 的含义随工具定：便签是保存，文件搜索是「在文件夹里显示」（Enter 是打开），不是通用的「提交」。新增、改动工具里的快捷键，要同步到设置页「快捷键」一组（`src/renderer/src/components/dialogs/settings/ShortcutsSection.tsx`）。
 - **自动处理 + 出错定位**（JSON 先例）：输入停顿约 300ms 自动处理，错了只在状态条提示，**不动光标**——边打边触发的处理一旦把光标挪走，正在打的字就被打断；只有用户点了按钮才把光标带到出错位置。报错用中文说明位置（第 N 行第 M 列），行列按原文自己算，不照搬引擎的英文报错。
-- JSON 与翻译的整栏输入区使用聚焦背景色提示，局部覆盖全局键盘焦点轮廓，避免面板内部出现蓝框；普通表单的 `Textarea` 保留公共组件的焦点提示。
+- JSON 与翻译的整栏输入区使用聚焦背景色提示，局部覆盖全局键盘焦点轮廓，避免整块面板出现描边；普通表单的 `Textarea` 保留公共组件的焦点提示。
 
 ## 8. i18n 约定
 
-- `zh.ts` 是 key 的事实来源，`en.ts` 强制对齐，两边必须同时改。
-- key 命名：必备 `tool.<id>.name`（显示名小写英文短词，默认与 id 相同）与 `tool.<id>.desc`；工具内部文案用 `<id>.<用途>` 扁平命名（`files.placeholder`、`translate.err.101`）。
-- 错误码多的外部依赖可以配一个 `<id>Err.ts` 映射模块（code → MessageKey，未收录返回 null 由调用方兜底），参考 `youdaoErr.ts`。
-- 面向用户的错误文案给「原因 + 出路」，如 `translate.err.202` 同时说明多半是密钥不对。
+- 文案键以 `src/renderer/src/i18n/zh.ts` 为准，`src/renderer/src/i18n/en.ts` 必须同步更新。
+- `tool.<id>.name` 和 `tool.<id>.desc` 分别提供本地化显示名与用途。英文命令使用工具 ID。工具内部文案使用 `<id>.<用途>`，例如 `files.placeholder`、翻译的错误码 101。
+- 错误码多的外部依赖可以配一个 `<id>Err.ts` 映射模块（code → MessageKey，未收录返回 null 由调用方兜底），参考 `src/renderer/src/tools/youdaoErr.ts`。
+- 面向用户的错误文案给「原因 + 出路」，如 翻译的错误码 202 提示用户检查应用密钥。
 
 ## 9. 新增工具收尾清单
 
 - [ ] `TOOL_IDS` / registry `TOOLS` / zh+en 的 name & desc 三处都加了
 - [ ] `pnpm typecheck` + `pnpm format` 通过
-- [ ] `pnpm dev` 手过：打开 → 使用 → 关闭 → 重开（回初始态）；`acceptsText` 工具验证两条注入时序（tab 未开时注入、tab 已开时再注入）
+- [ ] `pnpm dev` 手过：打开 → 使用 → 关闭 → 重开（回初始态）；配置了 `textActionKey` 的工具要验证首次打开和再次激活时能带入文字
 - [ ] 带主进程的：zod 校验生效、错误态有行内引导、密钥没进渲染包
 - [ ] 平台受限的：非目标平台显示提示页且不发请求

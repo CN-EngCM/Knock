@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Search } from "lucide-react";
+import { Clipboard, CornerDownLeft, Search, X } from "lucide-react";
 import botIcon from "@/assets/icons/bot.svg";
 import fileIcon from "@/assets/icons/file.svg";
 import folderOpenIcon from "@/assets/icons/folder-open.svg";
@@ -9,22 +9,20 @@ import { KindIcon } from "@/lib/kindIcon";
 import { sortItems } from "@/lib/itemOrder";
 import { matchText } from "@/lib/pinyinMatch";
 import { useExperts } from "@/lib/experts";
+import { ToolIcon } from "./ToolIcon";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
-import { Marker } from "@/components/ui/marker";
 import type { MessageKey } from "@/i18n";
 import { useI18n } from "@/i18n/useI18n";
 
 // ── 顶栏搜索框（v2.3）：输入即出下拉候选 + 剪贴板素材流 ──
-// 下拉分三块，各答一件事：
+// 下拉按路径、直接打开、带入文字和 AI 专家分组。
 //   命中区（我想找什么）= 匹配的条目（全局与工作区条目都按标题；文件夹条目的目标路径也算）
 //     + 匹配的全部内置工具（名称/id/别名，描述不参与）。选中只打开、不带入文字，不管工具吃不吃文本。
 //     标题、工具名、别名除了字面包含，还能用拼音（全拼或首字母）命中，规则见 lib/pinyinMatch。
-//     顺序分四档：条目字面 → 条目拼音 → 工具字面 → 工具拼音，每档内部保持侧栏顺序，共 9 行封顶；
-//     拼音只是字面之外的补充，不会挤掉字面命中。
+//     同名条目排在工具前。完整工具名和命令排在条目的拼音匹配前，避免输入 ai 打开「开发文档」。
 //     工作区条目的行尾带所属工作区名；选中后在它所属的工作区里打开并切过去（见 App.openItem）。
-//   推荐区（这段字交给谁）= 能吃文本的工具 + 勾了推荐的 AI 专家，恒在。
+//   带入文字和 AI 专家：列出能处理这段文字的工具和勾选了推荐的专家。
 //     选中一律注入「chip ?? 手打 query」。同一个工具可能在两块各出现一次，意思不同。
 //   路径区：输入像绝对路径且真实存在时的动作行（文件 = 打开文件 + 前往所在目录；文件夹 = 前往）。
 // 布局（用户决策）：路径区恒在最上（复制或手打的是存在的本地路径时，Enter 就是打开它）。
@@ -49,18 +47,26 @@ type Candidate =
     /** label 是动作名，target 是该动作真正要交给 onOpenPath 的完整路径 */
     | { kind: "path"; label: "open" | "goto"; target: string };
 
+/** @param candidate 候选操作。
+ * @returns 可见分组和读屏名称共用的动作标签。
+ */
+function actionOf(candidate: Candidate): MessageKey {
+    if (candidate.kind === "path") return "search.pathGroup";
+    if (candidate.kind === "expert") return "search.expert";
+    if (candidate.kind === "tool" && candidate.carry) return "search.recommended";
+    return "search.openGroup";
+}
+
 /** 候选行首图标：条目取图标包里的图（同快捷启动列表），工具、专家和路径动作各配一张拟物图 */
 function candidateIcon(c: Candidate, dirIds: ReadonlySet<number>, light: boolean): React.ReactNode {
     if (c.kind === "item") return <KindIcon item={c.item} isDir={dirIds.has(c.item.id)} light={light} />;
-    if (c.kind === "tool") {
-        const icon = TOOLS.find((x) => x.id === c.id)?.icon;
-        return icon ? <img src={icon} alt="" className="size-[18px]" /> : null;
-    }
+    if (c.kind === "tool") return <ToolIcon id={c.id} className="size-[18px]" />;
     if (c.kind === "expert") return <img src={botIcon} alt="" className="size-[18px]" />;
     return <img src={c.label === "open" ? fileIcon : folderOpenIcon} alt="" className="size-[18px]" />;
 }
 
 type Props = {
+    /** 用于区分本地路径写法。 */
     platform: string;
     /** 全部条目（含工作区里的）：归属的区分在组件内做，排序与匹配规则不同 */
     items: Item[];
@@ -72,6 +78,7 @@ type Props = {
     light: boolean;
     /** 工具别名（设置页维护）：别名命中也算工具候选 */
     toolAliases: ToolAliases;
+    /** 打开快捷启动项。 */
     onOpenItem: (item: Item) => void;
     /** input 非 null 时 = 带素材打开工具（App 层负责注入通道）；expertId 仅 ai 工具（进入指定专家） */
     onOpenTool: (id: ToolId, input: string | null, expertId?: number) => void;
@@ -170,6 +177,7 @@ export function SearchBox({
         if (!q) return [];
         const itemLiteral: Candidate[] = [];
         const itemPinyin: Candidate[] = [];
+        const exactTools: Candidate[] = [];
         const toolLiteral: Candidate[] = [];
         const toolPinyin: Candidate[] = [];
 
@@ -190,24 +198,48 @@ export function SearchBox({
 
         for (const tool of TOOLS) {
             const name = t(tool.nameKey);
-            // 名称和别名可走拼音（别名可能是中文）；id 本来就是英文，只做字面匹配。
-            // 描述只在候选行尾显示，不参与匹配：描述句子里的字太杂，打一两个字就会命中一片
-            const kinds = [name, ...aliasesOf(toolAliases, tool.id)].map((text) => matchText(text, q));
-            const candidate: Candidate = { kind: "tool", id: tool.id, name, desc: tool.descKey };
-            if (tool.id.includes(q) || kinds.includes("literal")) toolLiteral.push(candidate);
+            // 只匹配工具名称、英文命令和别名，避免说明文字带来大量无关候选。
+            // qrcode 是二维码工具通用的英文搜索词，工具 id 为 qr。
+            const names = [name, tool.id, ...aliasesOf(toolAliases, tool.id)];
+            if (tool.id === "qr") names.push("qrcode");
+            const kinds = names.map((text) => matchText(text, q));
+            const candidate: Candidate = { kind: "tool", id: tool.id, name, desc: "search.openTool" };
+            if (names.some((text) => text.toLowerCase() === q)) exactTools.push(candidate);
+            else if (kinds.includes("literal")) toolLiteral.push(candidate);
             else if (kinds.includes("pinyin")) toolPinyin.push(candidate);
         }
 
-        return [...itemLiteral, ...itemPinyin, ...toolLiteral, ...toolPinyin].slice(0, MAX_CANDIDATES);
+        return [...itemLiteral, ...exactTools, ...itemPinyin, ...toolLiteral, ...toolPinyin].slice(0, MAX_CANDIDATES);
     }, [q, items, dirIds, t, toolAliases]);
 
-    // 推荐工具：能吃文本素材的工具，基础顺序便签在前，再按嗅探结果把命中项置顶（其余相对顺序不变）
-    const recTools = useMemo(() => {
-        const accepting = TOOLS.filter((x) => x.acceptsText);
-        const list = [...accepting.filter((x) => x.id === REC_FIRST), ...accepting.filter((x) => x.id !== REC_FIRST)];
+    // 默认先列便签。网址优先生成二维码，JSON 文本优先格式化。
+    const recommendations = useMemo(() => {
+        const rows: Candidate[] = [];
         const top = sniffTop((clip ?? query).trim());
-        return top ? [...list].sort((a, b) => (a.id === top ? -1 : b.id === top ? 1 : 0)) : list;
-    }, [clip, query]);
+        for (const tool of TOOLS) {
+            if (!tool.textActionKey) continue;
+            const row: Candidate = {
+                kind: "tool",
+                id: tool.id,
+                name: t(tool.nameKey),
+                desc: tool.textActionKey,
+                carry: true,
+            };
+            if (tool.id === REC_FIRST) rows.unshift(row);
+            else rows.push(row);
+        }
+        if (top) {
+            const first = rows.findIndex((row) => row.kind === "tool" && row.id === top);
+            if (first > 0) {
+                const [matched] = rows.splice(first, 1);
+                rows.unshift(matched);
+            }
+        }
+        for (const expert of experts) {
+            if (expert.recommend) rows.push({ kind: "expert", expert });
+        }
+        return rows;
+    }, [clip, query, experts, t]);
 
     // 布局：chip 在场推荐置顶（Enter 即注入）；纯手打推荐沉底（Enter 开命中项）
     const recOnTop = clip !== null;
@@ -245,25 +277,9 @@ export function SearchBox({
                     { kind: "path", label: "goto", target: parentDir(pathHit.path, platform) },
                 ];
 
-    const { candidates, pathStart, recStart } = useMemo(() => {
-        const rec: Candidate[] = recTools.map((tool) => ({
-            kind: "tool",
-            id: tool.id,
-            name: t(tool.nameKey),
-            desc: tool.descKey,
-            carry: true,
-        })); // 勾了推荐的专家排在工具行之后、同一推荐区里（下标数学不用动）
-        for (const expert of experts.filter((e) => e.recommend)) {
-            rec.push({ kind: "expert", expert });
-        }
-        // 路径区恒在最上；chip 在场时其后是推荐区、命中区，纯手打时其后是命中区、推荐区沉底。
-        // 分组标签插在各区第一行前，下标随布局算
-        return {
-            candidates: recOnTop ? [...pathRows, ...rec, ...hits] : [...pathRows, ...hits, ...rec],
-            pathStart: pathRows.length > 0 ? 0 : -1,
-            recStart: recOnTop ? pathRows.length : pathRows.length + hits.length,
-        };
-    }, [recOnTop, hits, pathRows, recTools, experts, t]);
+    const candidates = recOnTop
+        ? [...pathRows, ...recommendations, ...hits]
+        : [...pathRows, ...hits, ...recommendations];
 
     // 注入源：素材 chip 优先，否则手打 query——从推荐工具进入就注入
     const injectSource = clip ?? (query.trim() || null);
@@ -282,7 +298,16 @@ export function SearchBox({
 
     const open = q.length > 0 && focused;
 
+    /** 清除本次输入，点击清除按钮后仍能接着打字。 */
+    function clearSearch() {
+        setClip(null);
+        setQuery("");
+        inputRef.current?.focus();
+    }
+
+    /** @param c 当前选择的打开或带入文字操作。 */
     function select(c: Candidate) {
+        if (c.kind === "tool" || c.kind === "expert") inputRef.current?.blur();
         if (c.kind === "item") {
             onOpenItem(c.item);
         } else if (c.kind === "tool") {
@@ -298,7 +323,9 @@ export function SearchBox({
         setClip(null);
     }
 
+    /** @param e 搜索框按键。输入法选词时，回车和方向键要留给输入法。 */
     function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+        if (e.nativeEvent.isComposing) return;
         if (e.key === "Escape") {
             // 一层一层退：先清素材，再清搜索词，两者都空才收起窗口。
             if (clip !== null) setClip(null);
@@ -317,37 +344,36 @@ export function SearchBox({
             listRef.current?.querySelector(`[data-search-candidate="${next}"]`)?.scrollIntoView({ block: "nearest" });
         } else if (e.key === "Enter") {
             const c = candidates[hi];
-            if (c) select(c);
+            if (c) {
+                e.preventDefault();
+                select(c);
+            }
         }
     }
 
     return (
-        /* 搜索行：井体（28px、内边距、聚焦底色）由外层 TitlebarWell 提供，
-           这里只保留布局；下拉用 absolute 锚定到 TitlebarWell（App 的 center 槽）。 */
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-            <Search className="flex-none text-muted-foreground" size={15} aria-hidden />
-            {/* 素材 chip：只读，键入即弃（见 onChange），× 手动移除 */}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <Search
+                className={focused ? "shrink-0 text-primary" : "shrink-0 text-muted-foreground"}
+                size={17}
+                aria-hidden
+            />
             {clip !== null && (
-                <span className="flex max-w-[70%] min-w-0 flex-none items-center gap-1.5 truncate rounded-full border border-border bg-well px-2.5 py-0.5 text-[11px] text-muted-foreground">
-                    <span aria-hidden>❐</span>
+                <span className="flex max-w-[70%] min-w-0 items-center gap-1.5 rounded-md bg-(--state-selected) px-2 py-0.5 text-xs">
+                    <Clipboard aria-hidden className="size-3.5 flex-none" />
                     <span className="truncate">{chipLabel(clip)}</span>
-                    <Button
-                        type="button"
-                        appearance="standard"
-                        variant="ghost"
-                        size="xs"
-                        className="h-auto flex-none px-0.5 text-[11px] text-dim-foreground hover:text-foreground"
-                        aria-label={t("common.delete")}
-                        onClick={() => setClip(null)}
-                    >
-                        ×
-                    </Button>
                 </span>
             )}
             <input
                 ref={inputRef}
                 id="search"
                 type="text"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={open}
+                data-clip={clip !== null || undefined}
+                aria-controls={open ? "search-results" : undefined}
+                aria-activedescendant={open && candidates[hi] ? `search-option-${hi}` : undefined}
                 value={query}
                 onChange={(e) => {
                     // 第一个键入字符 = 用户接管输入框，素材让位
@@ -357,27 +383,43 @@ export function SearchBox({
                 onKeyDown={onKeyDown}
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
-                placeholder={t("search.placeholder")}
+                placeholder={clip === null ? t("search.placeholder") : ""}
                 aria-label={t("search.placeholder")}
                 autoComplete="off"
                 spellCheck={false}
-                className="min-w-0 flex-1 select-text border-0 bg-transparent p-0 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                className="min-w-0 flex-1 select-text border-0 bg-transparent p-0 text-ellipsis text-sm text-foreground outline-none placeholder:text-muted-foreground"
             />
-            <Kbd className="flex-none">/</Kbd>
+            {query || clip !== null ? (
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t(clip !== null ? "search.removeClip" : "search.clear")}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={clearSearch}
+                    className="size-6 text-muted-foreground hover:text-foreground"
+                >
+                    <X className="size-3.5" />
+                </Button>
+            ) : (
+                <Kbd className="flex-none">/</Kbd>
+            )}
             {open && (
                 <div
                     ref={listRef}
-                    className="drop-anim absolute inset-x-0 top-[calc(100%+8px)] z-50 max-h-80 overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-[0_12px_30px_rgb(0_0_0/40%)]"
+                    id="search-results"
+                    role="listbox"
+                    aria-label={t("search.results")}
+                    className="drop-anim absolute inset-x-0 top-[calc(100%+8px)] z-50 max-h-[min(30rem,82vh)] min-w-[min(23rem,55vw)] overflow-y-auto rounded-xl border border-(--elevation-overlay-border) bg-popover p-2 text-left text-popover-foreground shadow-overlay"
                 >
-                    {/* 「无匹配」指命中区和路径区都空；下面照常列推荐区，让用户能 ↓ 选一行带字 */}
-                    {hits.length === 0 && pathRows.length === 0 && (
-                        <Empty className="px-2.5 py-2">
-                            <EmptyDescription>{t("search.noHit")}</EmptyDescription>
-                        </Empty>
+                    {!recOnTop && hits.length === 0 && pathRows.length === 0 && (
+                        <div role="status" className="px-2.5 py-2 text-xs text-muted-foreground">
+                            {t("search.noHit")}
+                        </div>
                     )}
-                    {/* 推荐区分隔标签的位置随布局：置顶在第 0 行前，沉底在命中区之后 */}
                     {candidates.map((c, i) => {
                         const sel = hi === i;
+                        const action = actionOf(c);
+                        const groupStart = i === 0 || action !== actionOf(candidates[i - 1]);
                         const title =
                             c.kind === "item"
                                 ? c.item.title
@@ -394,7 +436,7 @@ export function SearchBox({
                                 : c.kind === "tool"
                                   ? t(c.desc)
                                   : c.kind === "expert"
-                                    ? t(c.expert.multi ? "ai.modeMulti" : "ai.modeSingle")
+                                    ? t(c.expert.multi ? "search.draft" : "search.send")
                                     : c.target;
                         return (
                             <Fragment
@@ -408,46 +450,44 @@ export function SearchBox({
                                             : `p${c.label}${c.target}`
                                 }
                             >
-                                {i === pathStart && (
-                                    <Marker
-                                        structure="separator"
-                                        variant="muted"
-                                        className="px-2.5 pt-1.5 pb-0.5 text-caption"
+                                {groupStart && (
+                                    <div
+                                        role="presentation"
+                                        className={`px-2.5 pt-2.5 pb-1.5 text-xs font-semibold text-muted-foreground ${i > 0 ? "mt-1 border-t border-border" : ""}`}
                                     >
-                                        {t("search.pathGroup")}
-                                    </Marker>
-                                )}
-                                {i === recStart && (
-                                    <Marker
-                                        structure="separator"
-                                        variant="muted"
-                                        className="px-2.5 pt-1.5 pb-0.5 text-caption"
-                                    >
-                                        {t("search.recommended")}
-                                    </Marker>
+                                        {t(action)}
+                                    </div>
                                 )}
                                 <Button
                                     type="button"
                                     variant="ghost"
+                                    id={`search-option-${i}`}
+                                    role="option"
+                                    aria-selected={sel}
+                                    aria-label={`${t(action)} · ${title} · ${tail}`}
+                                    title={`${title} · ${tail}`}
+                                    tabIndex={-1}
                                     data-search-candidate={i}
                                     // 阻止 mousedown 默认行为保住输入框焦点，避免点击候选前下拉先因失焦消失
                                     onMouseDown={(e) => e.preventDefault()}
                                     // 列表滚动也会触发鼠标进入另一行，鼠标移过时才切换高亮。
                                     onMouseMove={() => setHi(i)}
                                     onClick={() => select(c)}
-                                    className={`h-auto w-full justify-start gap-2.5 rounded-[4px] px-2 py-1.5 text-left text-xs ${
-                                        sel ? "bg-(--state-selected) text-foreground" : "text-muted-foreground"
-                                    }`}
+                                    className={`h-10 w-full shadow-none justify-start gap-3 rounded-lg px-2.5 text-left text-sm ${sel ? "bg-(--state-selected) text-(--state-selected-foreground) enabled:hover:bg-(--state-selected)" : ""}`}
                                 >
-                                    <span className="grid w-[18px] flex-none place-items-center">
+                                    <span className="grid size-5 flex-none place-items-center">
                                         {candidateIcon(c, dirIds, light)}
                                     </span>
                                     <span className="min-w-0 flex-1 truncate">{title}</span>
                                     <span
-                                        className={`max-w-[40%] flex-none truncate text-[10.5px] ${sel ? "text-muted-foreground" : "text-dim-foreground"}`}
+                                        className={`max-w-[48%] flex-none truncate text-xs ${sel ? "text-foreground" : "text-muted-foreground"}`}
                                     >
                                         {tail}
                                     </span>
+                                    <CornerDownLeft
+                                        aria-hidden
+                                        className={`size-4 text-primary ${sel ? "" : "invisible"}`}
+                                    />
                                 </Button>
                             </Fragment>
                         );

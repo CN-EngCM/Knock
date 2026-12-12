@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Plus } from "lucide-react";
+import { Folder, Layers, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
     ContextMenu,
@@ -12,28 +12,28 @@ import {
     ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import type { Workspace } from "@/api/client";
-import { WORKSPACE_PALETTE, workspaceColor, workspaceStroke } from "@/lib/workspaceColor";
+import { WORKSPACE_PALETTE, workspaceColor } from "@/lib/workspaceColor";
 import { useI18n } from "@/i18n/useI18n";
 import { cn } from "@/lib/utils";
 
-// 列表高度（不含标题行）：最小一行，默认六行；上限按侧栏的实时高度算。
+// 未拖动时按工作区数量显示，最多六行。拖动后保留用户指定的高度。
 const LIST_HEIGHT_KEY = "mypage-workspace-height";
-const MIN_LIST_HEIGHT = 32;
-const DEFAULT_LIST_HEIGHT = 192;
-const MAX_LIST_HEIGHT_RATIO = 0.7;
+const MIN_LIST_HEIGHT = 38;
+const DEFAULT_LIST_HEIGHT = 6 * MIN_LIST_HEIGHT;
+const MAX_LIST_HEIGHT_RATIO = 0.58;
 
 // 布局偏好存 localStorage，不进 SQLite：高度只对本机这块侧栏有意义，
 // 也没必要跟工作区数据一起备份。
-function loadListHeight(): number {
+function loadListHeight(): number | null {
     try {
         const raw = localStorage.getItem(LIST_HEIGHT_KEY);
-        if (raw === null) return DEFAULT_LIST_HEIGHT;
+        if (raw === null) return null;
         const value = Number(raw);
         // 只接受正数：空串、非数字、NaN、Infinity、负数与 0 都回落到默认高度；
         // 过小的正数不算坏数据，显示时再按最小高度夹住
-        return Number.isFinite(value) && value > 0 ? Math.max(MIN_LIST_HEIGHT, Math.round(value)) : DEFAULT_LIST_HEIGHT;
+        return Number.isFinite(value) && value > 0 ? Math.max(MIN_LIST_HEIGHT, Math.round(value)) : null;
     } catch {
-        return DEFAULT_LIST_HEIGHT;
+        return null;
     }
 }
 
@@ -64,8 +64,8 @@ type Props = {
 };
 
 /**
- * 侧栏顶部的工作区块：标题行 + 高度可拖拽的列表（默认六行）。
- * 列表高度记在 localStorage，只影响本机界面；数据与增删改都归 App（这里不碰 api）。
+ * 侧栏顶部的工作区块：标题行 + 高度可拖拽的列表（自动显示至多六行）。
+ * 手动指定的列表高度记在 localStorage，只影响本机界面；数据与增删改都归 App（这里不碰 api）。
  * 侧栏隐藏时整块跟着 aside 一起消失，不另做入口。
  */
 export function WorkspaceBar({
@@ -91,7 +91,7 @@ export function WorkspaceBar({
     useLayoutEffect(() => {
         const aside = rootRef.current?.closest("aside");
         if (!aside) return;
-        // 上限的基准是 aside 的可用高度：本组件根节点的高度会随列表一起变，不能拿它来算
+        // 上限取侧栏总高度，避免拖动分隔条时上限也跟着变。
         const sync = () => {
             if (aside.clientHeight > 0) setAsideHeight(aside.clientHeight);
         };
@@ -104,7 +104,8 @@ export function WorkspaceBar({
     // 窗口变小时只夹住显示高度，不改已存的偏好，窗口恢复后还能回到原来的高度
     const maxHeight =
         asideHeight > 0 ? Math.max(MIN_LIST_HEIGHT, Math.floor(asideHeight * MAX_LIST_HEIGHT_RATIO)) : Infinity;
-    const visibleHeight = Math.min(Math.max(preferredHeight, MIN_LIST_HEIGHT), maxHeight);
+    const autoHeight = Math.min(DEFAULT_LIST_HEIGHT, Math.max(1, workspaces.length) * MIN_LIST_HEIGHT);
+    const visibleHeight = Math.min(preferredHeight ?? autoHeight, maxHeight);
 
     const clampHeight = (height: number) => Math.min(Math.max(Math.round(height), MIN_LIST_HEIGHT), maxHeight);
 
@@ -139,7 +140,7 @@ export function WorkspaceBar({
             return;
         }
         // 没拖动或已经顶到上限：显示高度没变，保存原偏好而不是夹过的显示值
-        saveListHeight(preferredHeight);
+        if (preferredHeight !== null) saveListHeight(preferredHeight);
     }
 
     function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
@@ -151,26 +152,24 @@ export function WorkspaceBar({
         dragRef.current = null;
         setDragging(false);
         // 取消（比如系统手势）拿不到可靠落点，按当前已生效的偏好落盘
-        saveListHeight(preferredHeight);
+        if (preferredHeight !== null) saveListHeight(preferredHeight);
     }
 
     function handleDoubleClick() {
-        // 双击回默认高度并落盘；当前窗口放不下时显示仍会被上限夹住
-        setPreferredHeight(DEFAULT_LIST_HEIGHT);
-        saveListHeight(DEFAULT_LIST_HEIGHT);
+        setPreferredHeight(null);
+        try {
+            localStorage.removeItem(LIST_HEIGHT_KEY);
+        } catch {
+            // 存储不可写时，本次窗口仍能自动调整。
+        }
     }
 
     return (
-        <div ref={rootRef} className="flex-none border-b border-line">
-            {/* 标题行与右侧工作区工具栏同高（h-9 = 36px，含底边线），两条底边线在一条水平线上。
-                图标条里没有地方放字：去掉标题，「＋」居中留着 */}
-            <div
-                className={cn(
-                    "flex h-9 flex-none items-center border-b border-line",
-                    collapsed ? "justify-center" : "justify-between pr-2 pl-4",
+        <div ref={rootRef} className="flex-none pt-1">
+            <div className={cn("flex h-10 items-center", collapsed ? "justify-center" : "justify-between pr-3 pl-5")}>
+                {!collapsed && (
+                    <span className="text-xs font-semibold tracking-wide text-muted-foreground">{t("ws.title")}</span>
                 )}
-            >
-                {!collapsed && <span className="text-xs font-medium">{t("ws.title")}</span>}
                 <Button
                     type="button"
                     variant="ghost"
@@ -183,9 +182,12 @@ export function WorkspaceBar({
                     <Plus className="size-3.5" />
                 </Button>
             </div>
-            {/* 高度可拖拽并记住，默认 192px（六行）；超出这份高度就在区块内部滚动。
+            {/* 高度可拖拽并记住，默认随条目数变化；超出这份高度就在区块内部滚动。
                 图标条只有 52px，10px 的滚动条会把色块挤偏，所以隐藏滚动条，滚轮和触摸板照常能滚 */}
-            <div className={cn("overflow-y-auto", collapsed && "no-scrollbar")} style={{ height: visibleHeight }}>
+            <div
+                className={cn("overflow-y-auto", collapsed ? "no-scrollbar px-1.5" : "px-2.5")}
+                style={{ height: visibleHeight }}
+            >
                 {workspaces.map((workspace) => (
                     <WorkspaceRow
                         key={workspace.id}
@@ -201,10 +203,13 @@ export function WorkspaceBar({
                     />
                 ))}
             </div>
-            {/* 4px 拖拽条：只服务鼠标/指针，没有键盘等价操作，因此对读屏隐藏也不进 Tab 序 */}
+            {/* 分隔线留出上下拖动区域，双击恢复自动高度。 */}
             <div
                 aria-hidden
-                className={`h-1 cursor-row-resize touch-none ${dragging ? "bg-(--line)" : "hover:bg-(--line)"}`}
+                className={cn(
+                    "mx-3 flex h-3 cursor-row-resize touch-none items-center after:h-px after:w-full after:bg-line hover:after:bg-primary",
+                    dragging && "after:bg-primary",
+                )}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
@@ -258,30 +263,15 @@ function WorkspaceRow({
             title={title}
             // 图标条里按钮的可见内容只有一个字，读屏需要完整的名字
             aria-label={collapsed ? name : undefined}
-            // 当前行：同色低透明度底色 + 上/右/下/左四边内描边（1px 不占布局，行高仍是 32px）。
-            // 用内阴影而不是 border：通栏行的 border 会把内容挤动 1px，滚起来会抖。
+            aria-current={active ? "true" : undefined}
             className={cn(
-                "relative flex h-8 w-full select-none items-center text-left hover:bg-(--state-hover)",
-                collapsed ? "justify-center" : "pr-2 pl-4",
+                "my-0.5 flex h-[34px] w-full select-none items-center gap-2.5 rounded-lg text-left",
+                collapsed ? "justify-center" : "px-2.5",
+                active ? "bg-(--state-selected) text-foreground" : "text-sidebar-foreground hover:bg-(--state-hover)",
             )}
-            style={
-                active
-                    ? {
-                          backgroundColor: `color-mix(in srgb, ${color} 12%, transparent)`,
-                          boxShadow: [
-                              `inset 0 1px 0 ${workspaceStroke(workspace)}`,
-                              `inset -1px 0 0 ${workspaceStroke(workspace)}`,
-                              `inset 0 -1px 0 ${workspaceStroke(workspace)}`,
-                              `inset 1px 0 0 ${workspaceStroke(workspace)}`,
-                          ].join(", "),
-                      }
-                    : undefined
-            }
         >
-            {/* 贴左边缘、整行高的竖色条 */}
-            <span aria-hidden className="absolute inset-y-0 left-0 w-[3px]" style={{ backgroundColor: color }} />
             {collapsed ? (
-                // 工作区没有图标，用「同色低透明度底的圆角方块 + 名字首字」代替；底色与当前行的同一档
+                // 收起侧栏后用工作区首字区分同色项目。
                 <span
                     aria-hidden
                     className={cn(
@@ -294,12 +284,20 @@ function WorkspaceRow({
                 </span>
             ) : (
                 <>
-                    <span
-                        className={`min-w-0 flex-1 truncate text-xs ${active ? "text-foreground" : "text-muted-foreground"}`}
-                    >
+                    {workspace.builtin ? (
+                        <Layers className="size-[17px] shrink-0" aria-hidden />
+                    ) : (
+                        <Folder className="size-[17px] shrink-0 fill-current/20" style={{ color }} aria-hidden />
+                    )}
+                    <span className={cn("min-w-0 flex-1 truncate text-control", active && "font-semibold")}>
                         {name}
                     </span>
-                    <span className="flex-none pl-2 font-mono text-[11px] text-dim-foreground">{count}</span>
+                    {active && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />}
+                    {count > 0 && (
+                        <span className="flex-none rounded-md bg-(--state-hover-control) px-1.5 font-mono text-small text-muted-foreground">
+                            {count}
+                        </span>
+                    )}
                 </>
             )}
         </button>

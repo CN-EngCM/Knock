@@ -1,4 +1,4 @@
-// 便签与搜索框规则的界面自检：搜索框推荐顺序、命中区只打开、无命中不预选、带入便签、保存、编辑、删除撤销。
+// 工具首页、便签与搜索框的界面自检：键盘导航、数字快捷键、搜索框推荐顺序、命中区只打开、无命中不预选、带入便签、保存、编辑、删除撤销。
 // 运行：先 node tests/scripts/launch-isolated.cjs notes --port=9222（隔离实例，不碰真实数据），
 //       再 node tests/scripts/notes-check.cjs [端口]
 // 只看当前工作区；全部通过退出码为 0。会在隔离库里新增几条便签，不碰系统剪贴板。
@@ -45,8 +45,11 @@ async function connect() {
         },
         // 真实按键（modifiers 2 = Ctrl）
         async key(key, ctrl = false) {
-            const vk = { Enter: 13, Escape: 27, ArrowDown: 40, Backspace: 8 }[key];
-            const base = { key, code: key, windowsVirtualKeyCode: vk, modifiers: ctrl ? 2 : 0 };
+            const digit = /^[1-9]$/.test(key);
+            const vk = digit
+                ? key.charCodeAt(0)
+                : { Enter: 13, Escape: 27, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8 }[key];
+            const base = { key, code: digit ? `Digit${key}` : key, windowsVirtualKeyCode: vk, modifiers: ctrl ? 2 : 0 };
             await call("Input.dispatchKeyEvent", {
                 type: "keyDown",
                 ...base,
@@ -78,7 +81,7 @@ function check(name, ok, detail = "") {
     };
     const editor = `${visible("textarea")}[0]`;
     const notesMenuItem = `${visible("[role=menuitem]")}.find(e => e.innerText.startsWith("便签"))`;
-    const selectedRow = `document.querySelector('[data-search-candidate][class~="bg-(--state-selected)"]')`;
+    const selectedRow = `document.querySelector('[data-search-candidate][aria-selected="true"]')`;
     const rows = () =>
         c.eval(
             `[...document.querySelectorAll('.drop-anim button')].map(b => b.innerText.split(String.fromCharCode(10))[0])`,
@@ -109,6 +112,30 @@ function check(name, ok, detail = "") {
 
     await waitFor(`Boolean(document.querySelector('[aria-label="工具集"]'))`, "主窗口就绪");
     await c.eval(`window.knock.setPinned(true)`);
+    // 与独立运行的菜单、便签检查共用脚本。已有面板或多分屏时保留现有布局。
+    const home = `${visible(".tool-home")}[0]`;
+    if (await c.eval(`Boolean(${home})`)) {
+        await c.eval('document.getElementById("search").focus()');
+        await c.key("ArrowDown");
+        await c.key("ArrowRight");
+        check("从空搜索框进入工具箱后可以向右选择二维码", await c.eval('document.activeElement.dataset.tool === "qr"'));
+        await c.key("ArrowUp");
+        check("第一行向上回到搜索", await c.eval('document.activeElement.id === "search"'));
+        await search("二维码");
+        await c.key("1", true);
+        check(
+            "搜索有内容时数字快捷键不打开工具",
+            await c.eval(`Boolean(${home}) && document.activeElement.value === "二维码"`),
+        );
+        await c.key("Escape");
+        await c.key("8", true);
+        await waitFor(`${editor} && document.activeElement === ${editor}`, "Ctrl+8 打开并聚焦便签");
+        await c.key("1", true);
+        check(
+            "编辑便签时数字快捷键不切换面板",
+            await c.eval(`${visible(".gan-tab-row")}.length === 1 && document.activeElement === ${editor}`),
+        );
+    }
     // 便签面板按需加载，等输入框挂载后再清理上一次留下的草稿。
     await c.eval(`document.querySelector('[aria-label="工具集"]').click()`);
     await waitFor(`Boolean(${notesMenuItem})`, "工具集中的便签菜单项出现");
@@ -120,18 +147,19 @@ function check(name, ok, detail = "") {
     await search("hello world");
     check(
         "推荐区基础顺序",
-        JSON.stringify((await rows()).slice(0, 5)) === JSON.stringify(["便签", "json", "qrcode", "files", "translate"]),
+        JSON.stringify((await rows()).slice(0, 5)) ===
+            JSON.stringify(["便签", "JSON 格式化", "二维码", "文件搜索", "翻译"]),
     );
     await search('{"a":1}');
     check(
         "打 JSON：json 第一，便签第二",
-        JSON.stringify((await rows()).slice(0, 2)) === JSON.stringify(["json", "便签"]),
+        JSON.stringify((await rows()).slice(0, 2)) === JSON.stringify(["JSON 格式化", "便签"]),
     );
     await search("https://example.com");
     const linkRows = await rows();
     check(
         "打链接：qrcode 第一，便签第二",
-        linkRows[0] === "qrcode" && linkRows[1] === "便签",
+        linkRows[0] === "二维码" && linkRows[1] === "便签",
         JSON.stringify(linkRows),
     );
 
@@ -143,23 +171,37 @@ function check(name, ok, detail = "") {
     await c.sleep(1000);
     check("命中区的工具行：只打开不带入", (await draft()) === "", JSON.stringify(await draft()));
 
-    // 部分匹配也命中（原先 trans 显示「无匹配」的回归）：translate 排命中区第一行，推荐区里还有一行
+    // 中文名称和英文命令都应找到工具，直接打开与带入文字的操作名必须能区分。
+    for (const keyword of ["二维码", "qrcode"]) {
+        await search(keyword);
+        const actions = await c.eval(
+            `[...document.querySelectorAll('[data-search-candidate]')].filter(e=>e.innerText.startsWith("二维码")).map(e=>e.innerText)`,
+        );
+        check(
+            `${keyword} 区分直接打开和生成二维码`,
+            actions.length === 2 && actions[0].includes("打开工具") && actions[1].includes("用这段文字生成二维码"),
+        );
+    }
+    // 部分英文命令也能找到对应的工具。
     await search("trans");
     const partial = await rows();
     check(
         "打 trans：命中区第一行是 translate，推荐区里还有一行",
-        partial[0] === "translate" && partial.filter((r) => r === "translate").length === 2,
+        partial[0] === "翻译" && partial.filter((r) => r === "翻译").length === 2,
         JSON.stringify(partial),
     );
     check(
-        "打 trans：不再显示「无匹配」",
-        await c.eval(`!document.querySelector('.drop-anim').innerText.includes('无匹配')`),
+        "打 trans：不再显示「没有匹配」",
+        await c.eval(`!document.querySelector('.drop-anim').innerText.includes('没有匹配')`),
     );
     await c.key("Escape");
 
-    // 没有任何命中：显示「无匹配」、不预选行，Enter 不做事，手打的字不会进便签
+    // 没有任何命中：显示「没有匹配」、不预选行，Enter 不做事，手打的字不会进便签
     await search("zzqq无命中");
-    check("无命中：显示「无匹配」", await c.eval(`document.querySelector('.drop-anim').innerText.includes('无匹配')`));
+    check(
+        "无命中：显示「没有匹配」",
+        await c.eval(`document.querySelector('.drop-anim').innerText.includes('没有匹配')`),
+    );
     check("无命中：不预选推荐项", await c.eval(`!${selectedRow}`));
     await c.key("Enter");
     await c.sleep(500);

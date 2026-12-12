@@ -96,8 +96,15 @@ export function DockTerm({ params, api: panelApi }: IDockviewPanelProps) {
         const onContextMenu = (ev: MouseEvent) => {
             ev.preventDefault();
             if (term.hasSelection()) {
-                void api.clipboardWrite(term.getSelection());
-                term.clearSelection();
+                const selection = term.getSelection();
+                void api.clipboardWrite(selection).then((result) => {
+                    if (!result.ok) {
+                        toast({ title: t("toast.error"), variant: "error" });
+                        return;
+                    }
+                    if (term.getSelection() === selection) term.clearSelection();
+                    toast({ title: t("term.copied"), variant: "success" });
+                });
             } else {
                 void pasteFromClipboard(term);
             }
@@ -166,5 +173,5 @@ export function DockTerm({ params, api: panelApi }: IDockviewPanelProps) {
         };
     }, [sessionId, panelApi, t, toast]);
 
-    return <div ref={hostRef} className="relative h-full min-h-0 p-1" />;
+    return <div ref={hostRef} className="relative h-full min-h-0 bg-(--term-bg) px-2.5 py-2" />;
 }

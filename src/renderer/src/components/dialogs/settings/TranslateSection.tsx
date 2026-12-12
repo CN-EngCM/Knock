@@ -3,6 +3,7 @@ import { Check, Eye, EyeOff } from "lucide-react";
 import { useToastManager } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, type TranslateConfig, type TranslateConfigPatch } from "@/api/client";
 import { youdaoErrKey } from "@/tools/youdaoErr";
@@ -26,16 +27,13 @@ export function TranslateSection() {
 
     useEffect(() => {
         api.getTranslateConfig().then((r) => {
-            if (r.ok) setTranslateCfg(r.data);
+            if (r.ok) {
+                setTranslateCfg(r.data);
+                setAppKeyEdit(r.data.appKey);
+                setSecretEdit(r.data.secret);
+            }
         });
     }, []);
-
-    // translateCfg 变化（含保存回填）时同步编辑态
-    useEffect(() => {
-        if (!translateCfg) return;
-        setAppKeyEdit(translateCfg.appKey);
-        setSecretEdit(translateCfg.secret);
-    }, [translateCfg]);
 
     /** 提交密钥：失败统一 toast 并返回 false（调用方自行回滚编辑态），成功回填已落库值 */
     async function onTranslateCfg(patch: TranslateConfigPatch): Promise<boolean> {
@@ -53,13 +51,12 @@ export function TranslateSection() {
     /** 翻译密钥失焦提交：空串 = 清除（工具随之进入未配置态）；没改动不请求；失败回滚 */
     async function commitTranslateKey(field: "appKey" | "secret") {
         if (!translateCfg) return;
-        const v = (field === "appKey" ? appKeyEdit : secretEdit).trim();
-        if (v === translateCfg[field]) return;
-        const ok = await onTranslateCfg({ [field]: v });
-        if (!ok) {
-            if (field === "appKey") setAppKeyEdit(translateCfg.appKey);
-            else setSecretEdit(translateCfg.secret);
-        }
+        const edit = field === "appKey" ? appKeyEdit : secretEdit;
+        const value = edit.trim();
+        const ok = value === translateCfg[field] || (await onTranslateCfg({ [field]: value }));
+        // 失焦保存期间用户可能已经在输入另一项，回填仅限已提交的字段。
+        const setEdit = field === "appKey" ? setAppKeyEdit : setSecretEdit;
+        setEdit((current) => (current === edit ? (ok ? value : translateCfg[field]) : current));
     }
 
     /** 测试连接：先落库（translate 每次现读 settings），再发一次 mini 翻译请求 */
@@ -94,18 +91,21 @@ export function TranslateSection() {
         }
     }
 
-    // 配置未就绪时不渲染任何行（外壳的分节容器保持空态）
-    if (!translateCfg) return null;
+    if (!translateCfg) return <Spinner decorative className="text-muted-foreground" />;
 
     return (
-        <>
+        <fieldset disabled={test === "testing"} className="grid min-w-0 gap-3">
+            <h3 className="text-sm font-semibold">{t("settings.translate.title")}</h3>
             <FormRow>
                 <FieldLabel htmlFor="youdao-key">{t("settings.translate.appKey")}</FieldLabel>
                 <CommitInput
                     id="youdao-key"
                     value={appKeyEdit}
                     maxLength={64}
-                    onChange={setAppKeyEdit}
+                    onChange={(v) => {
+                        setAppKeyEdit(v);
+                        setTest("idle");
+                    }}
                     onCommit={() => void commitTranslateKey("appKey")}
                 />
             </FormRow>
@@ -118,7 +118,10 @@ export function TranslateSection() {
                         type={showSecret ? "text" : "password"}
                         value={secretEdit}
                         maxLength={128}
-                        onChange={setSecretEdit}
+                        onChange={(v) => {
+                            setSecretEdit(v);
+                            setTest("idle");
+                        }}
                         onCommit={() => void commitTranslateKey("secret")}
                     />
                     <Tooltip>
@@ -127,9 +130,8 @@ export function TranslateSection() {
                                 type="button"
                                 appearance="standard"
                                 variant="ghost"
-                                size="xs"
+                                size="icon"
                                 active={showSecret}
-                                className="h-auto flex-none px-0 text-[11px]"
                                 aria-label={t("settings.translate.toggleSecret")}
                                 onClick={() => setShowSecret((v) => !v)}
                             >
@@ -140,34 +142,32 @@ export function TranslateSection() {
                     </Tooltip>
                 </span>
             </FormRow>
-            <FieldDescription className="-mt-1 px-1 text-small text-dim-foreground">
-                {t("settings.translate.hint")}
-            </FieldDescription>
+            <FieldDescription className="-mt-1 ps-27">{t("settings.translate.hint")}</FieldDescription>
 
-            <FormRow>
-                <FieldLabel>{t("settings.translate.test")}</FieldLabel>
-                {/* 动作行而非输入框样式：主操作按钮 + 结果内联右侧，与上方文本输入拉开视觉差异 */}
-                <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1">
-                    <Button
-                        type="button"
-                        appearance="standard"
-                        variant="primary"
-                        size="default"
-                        className="w-fit px-4"
-                        disabled={test === "testing"}
-                        onClick={() => void testTranslate()}
-                    >
-                        {test === "testing" ? t("settings.translate.testing") : t("settings.translate.testBtn")}
-                    </Button>
-                    {test === "ok" && (
-                        <span className="flex items-center gap-1 text-[12px] text-dim-foreground">
-                            <Check size={13} />
-                            {t("settings.translate.testOk")}
-                        </span>
-                    )}
-                    {test === "fail" && !!testMsg && <span className="text-[12px] text-destructive">{testMsg}</span>}
-                </div>
-            </FormRow>
-        </>
+            <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 ps-27">
+                <Button
+                    type="button"
+                    appearance="standard"
+                    variant="primary"
+                    size="default"
+                    className="w-fit px-4"
+                    disabled={test === "testing"}
+                    onClick={() => void testTranslate()}
+                >
+                    {test === "testing" ? t("settings.translate.testing") : t("settings.translate.testBtn")}
+                </Button>
+                {test === "ok" && (
+                    <span role="status" className="flex items-center gap-1 text-xs text-foreground">
+                        <Check size={13} />
+                        {t("settings.translate.testOk")}
+                    </span>
+                )}
+                {test === "fail" && !!testMsg && (
+                    <span role="alert" className="text-xs text-destructive">
+                        {testMsg}
+                    </span>
+                )}
+            </div>
+        </fieldset>
     );
 }
