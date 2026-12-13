@@ -111,7 +111,7 @@
     --color-secondary: var(--secondary);
     --color-primary-foreground: var(--primary-foreground);
     --color-primary: var(--primary);
-    --color-primary-fill: var(--primary);
+    --color-primary-fill: var(--primary-fill, var(--primary));
     --color-popover-foreground: var(--popover-foreground);
     --color-popover: var(--popover);
     --color-card-foreground: var(--card-foreground);
@@ -289,57 +289,58 @@
     --switch-thumb: #ffffff;
 }
 
-/* 深色以墨蓝区分导航、画布和控件，薄荷色标记当前与可执行操作。 */
+/* 深色沿用 GaN.UI 的石墨配色，冷灰底搭配蓝色强调色。 */
 .dark {
     color-scheme: dark;
-    --background: #181d26;
-    --foreground: #f0f4fb;
-    --card: #1b222e;
-    --card-foreground: #f0f4fb;
-    --popover: #202733;
-    --popover-foreground: #f0f4fb;
-    --primary: #5ee6c4;
-    --primary-foreground: #082720;
+    --background: #1b1d22;
+    --foreground: #e8e9ec;
+    --card: #2a2d34;
+    --card-foreground: #e8e9ec;
+    --popover: #30343c;
+    --popover-foreground: #e8e9ec;
+    --primary: #0a84ff;
+    --primary-fill: color-mix(in srgb, var(--primary) 74%, #162447);
+    --primary-foreground: #ffffff;
     --secondary: #46474e;
     --secondary-foreground: #eceef1;
-    --muted: #27303f;
-    --muted-foreground: #adb7c9;
-    --accent: #2a3543;
+    --muted: #34353a;
+    --muted-foreground: #b0b6c2;
+    --accent: #3f4047;
     --accent-foreground: #ffffff;
-    --destructive: #ef7770;
-    --border: #354050;
-    --input: #11161e;
-    --ring: #5ee6c4;
+    --destructive: #f5847d;
+    --border: #41454e;
+    --input: #1c1d20;
+    --ring: color-mix(in srgb, #0a84ff 70%, transparent);
     --chart-1: #4ea1ff;
     --chart-2: #5ccf8a;
     --chart-3: #efb359;
     --chart-4: #a78bfa;
     --chart-5: #f27d8b;
     --radius: 0.3125rem;
-    --sidebar: #10151c;
-    --sidebar-foreground: #d2dbe6;
-    --sidebar-primary: var(--primary);
+    --sidebar: #15171b;
+    --sidebar-foreground: #d9dae0;
+    --sidebar-primary: #0a84ff;
     --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: #36373d;
+    --sidebar-accent: #2a2d35;
     --sidebar-accent-foreground: #ffffff;
-    --sidebar-border: #242d39;
-    --sidebar-ring: var(--ring);
-    --well: #10151d;
-    --canvas: #141923;
-    --bar: #36373c;
-    --line: #2b3442;
+    --sidebar-border: #131417;
+    --sidebar-ring: color-mix(in srgb, #0a84ff 70%, transparent);
+    --well: #131519;
+    --canvas: #1e2127;
+    --bar: #262930;
+    --line: #33363e;
     /* 工作区标签上标识线的颜色强度，深色底用略低的强度 */
     --ws-stroke: 55%;
-    --dim-foreground: #9aa7ba;
+    --dim-foreground: #9ca5b2;
     --text-selection: color-mix(in srgb, var(--primary) 35%, transparent);
-    --panel: #1b222d;
-    --bar-top: #1b222d;
-    --bar-bottom: #1b222d;
-    --well-top: #161e2b;
-    --well-bottom: #161e2b;
-    --window-border: var(--line);
+    --panel: #23262c;
+    --bar-top: #292c33;
+    --bar-bottom: #25282e;
+    --well-top: #14161a;
+    --well-bottom: #191b20;
+    --window-border: #131417;
     --window-control: #696a6c;
-    --titlebar-foreground: var(--foreground);
+    --titlebar-foreground: #dcdde2;
     /* 阶段 2：精密控件、栏、面板的共享材质与状态色。 */
     --knob-rotation-top: #64666d;
     --knob-rotation-bottom: #505259;
@@ -348,19 +349,19 @@
     --control-indicator: var(--input);
     --control-arc: #babcc3;
     --control-arc-track: #1f2024;
-    --menu-border: var(--border);
-    --menu-highlight: color-mix(in srgb, var(--primary) 17%, transparent);
+    --menu-border: #4a4f59;
+    --menu-highlight: color-mix(in srgb, var(--primary) 30%, transparent);
     --meter-green: #5ccf8a;
     --control-chevron: #b9bbc2;
     --slider-thumb-top: #c3c5cc;
     --slider-thumb-bottom: #93959d;
-    --slider-standard-thumb: #a7a9b0;
+    --slider-standard-thumb: #d6dce7;
     --slider-hue: linear-gradient(90deg, #de6262, #d9c65c, #65ba72, #56bbbb, #6388d0, #ad70cf, #de6262);
     --slider-saturation: linear-gradient(90deg, #777777, #da6961);
     --slider-luminance: linear-gradient(90deg, #181818, #dddddd);
     --disclosure-body: #3e3f45;
     --inspector-tabs: #1e1f22;
-    --inspector-label: #747679;
+    --inspector-label: #bac0ca;
     --inspector-value: #e0e1e6;
     --statusbar-foreground: #8c8e90;
     --statusbar-emphasis: #d7d8de;
@@ -384,28 +385,28 @@
     --sub-slider-well: rgb(0 0 0 / 40%);
     --sub-slider-track: var(--control-selection);
     --bar-bottom-line: var(--window-border);
-    --toolbar-surface: linear-gradient(var(--panel), var(--panel));
+    --toolbar-surface: linear-gradient(var(--bar-top), var(--bar-bottom));
     --toolbar-active: #52545c;
-    --toolbar-separator: var(--border);
+    --toolbar-separator: #1d1e21;
     --toolbar-search: #1e1f23;
     --scope-active: color-mix(in srgb, var(--primary) 18%, rgb(0 0 0 / 30%));
     --action-record: #a43131;
     --action-loop: #80651c;
-    --control-selection: #2c514d;
+    --control-selection: #52545c;
     --slider-pointer: #7d7f87;
     --slider-pointer-border: #141518;
-    --button-standard-secondary: #52545b;
+    --button-standard-secondary: #454b56;
     --button-standard-destructive: #a94440;
-    --button-standard-link: #75e9cd;
+    --button-standard-link: #69b5ff;
     --button-invalid: #a96560;
     /* 未传 theme 的 ActionBar 在暗色下使用与界面同调的石墨材质，明度与 charcoal 相当；显式 charcoal 不变。 */
-    --action-auto-surface: linear-gradient(#46474d, #3b3c42);
+    --action-auto-surface: var(--toolbar-surface);
     --action-auto-slider-track: #2c2d32;
     --action-auto-slider-well: #1b1c1f;
     --action-auto-foreground: var(--sidebar-foreground);
     --action-auto-control: var(--action-control);
     /* 侧栏选中态与语义状态色。 */
-    --sidebar-selected: color-mix(in srgb, var(--primary) 22%, #26272b);
+    --sidebar-selected: color-mix(in srgb, var(--primary) 18%, var(--sidebar));
     --sidebar-selected-foreground: #ffffff;
     --success: #5ccf8a;
     --success-foreground: #0f2417;
@@ -419,7 +420,7 @@
     --file-button-top: #5c5e66;
     --file-button-bottom: #52545c;
     --file-button-edge: #2a2b30;
-    --switch-track: #5a687a;
+    --switch-track: #7c8087;
     --switch-thumb: #f5f6f8;
 }
 
@@ -567,8 +568,8 @@
     --state-hover: rgb(255 255 255 / 5%);
     --state-hover-control: rgb(255 255 255 / 8%);
     --state-pressed: rgb(255 255 255 / 12%);
-    --state-pressed-overlay: rgb(255 255 255 / 8%);
-    --state-selected: color-mix(in srgb, var(--primary) 15%, transparent);
+    --state-pressed-overlay: rgb(0 0 0 / 20%);
+    --state-selected: color-mix(in srgb, var(--primary) 22%, transparent);
     --state-selected-foreground: #ffffff;
     --state-selected-inactive: rgb(255 255 255 / 9%);
     --state-selected-inactive-foreground: var(--foreground);
@@ -607,9 +608,9 @@
     --dock-focus-lock: color-mix(in srgb, var(--primary) 60%, white);
 }
 .dark {
-    --dock-tabs: #10151c;
-    --dock-tab-active: #212b39;
-    --dock-tab-inactive: #171e29;
+    --dock-tabs: #1f2024;
+    --dock-tab-active: #2b2c31;
+    --dock-tab-inactive: #25262a;
     --dock-tab-highlight: rgb(255 255 255 / 13%);
     --dock-tab-shade: rgb(0 0 0 / 12%);
     --dock-tab-edge: rgb(0 0 0 / 50%);
@@ -647,13 +648,13 @@
     --alert-description: rgb(0 0 0 / 60%);
 }
 .dark {
-    --control-input-background: #121822;
-    --control-input-focus-background: #161f2b;
-    --control-input-edge: #374253;
-    --control-select-background: #273343;
-    --control-neutral-selected: #3c4a60;
-    --control-toggle-background: #1b2430;
-    --control-toggle-selected: #24514c;
+    --control-input-background: #1e1f23;
+    --control-input-focus-background: #303640;
+    --control-input-edge: #454b56;
+    --control-select-background: #3f4047;
+    --control-neutral-selected: #5c5e66;
+    --control-toggle-background: #3c3d43;
+    --control-toggle-selected: #52545c;
     --avatar-background: #46474e;
     --avatar-fallback: #4c4d54;
     --alert-description: #b9bbc2;

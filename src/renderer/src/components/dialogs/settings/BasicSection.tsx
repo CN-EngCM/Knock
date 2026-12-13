@@ -305,11 +305,15 @@ export function BasicSection({
                             >
                                 <span
                                     aria-hidden
-                                    className={`grid h-9 w-16 shrink-0 grid-cols-[12px_1fr_1fr_1fr] grid-rows-[6px_1fr_1fr] gap-0.5 overflow-hidden rounded border border-black/15 p-1 ps-0 ${opt.id === "dark" ? "bg-[#1b2330] text-[#a2b3c9]" : "bg-[#f4f8fa] text-[#71869a]"}`}
+                                    className={`grid h-9 w-16 shrink-0 grid-cols-[12px_1fr_1fr_1fr] grid-rows-[6px_1fr_1fr] gap-0.5 overflow-hidden rounded border border-black/15 p-1 ps-0 ${opt.id === "dark" ? "bg-[#1b1d22] text-[#b0b6c2]" : "bg-[#f4f8fa] text-[#71869a]"}`}
                                 >
                                     <span className="row-span-3 -my-1 me-0.5 bg-current/30" />
                                     <span className="col-span-3 mb-0.5 rounded-full bg-current/40" />
-                                    <span className="rounded-xs bg-[#38c7a5]" />
+                                    <span
+                                        className={
+                                            opt.id === "dark" ? "rounded-xs bg-[#0a84ff]" : "rounded-xs bg-[#38c7a5]"
+                                        }
+                                    />
                                     {Array.from({ length: 5 }, (_, i) => (
                                         <span key={i} className="rounded-xs bg-current/25" />
                                     ))}

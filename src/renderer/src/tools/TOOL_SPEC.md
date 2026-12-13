@@ -84,7 +84,7 @@
   - JSON 和翻译把清空放在输入一侧，复制放在结果一侧。窄面板上下排列，输入变化后清空旧结果。JSON 输出按键名和值着色，内容超过 50000 个字符或 2000 个值与键名时使用纯文本。二维码内容为空时显示预览提示，扫码识别只处理可见面板内的粘贴或页面空白处的粘贴。
   - 文件后缀筛选按需展开，最多选 20 个。搜索失败和无结果分别提示。
   - 打开文字工具时聚焦输入区。激活已打开的工具时由 `focusPanel` 处理，便签通过聚焦事件定位草稿。扫码工具聚焦选图按钮，AI 未配置模型时聚焦设置入口。
-- **控件与颜色**使用 GaN.UI 组件和 `src/renderer/src/index.css` 中的主题变量。深色使用墨蓝底和薄荷色，浅色使用白底和松绿色。
+- **控件与颜色**使用 GaN.UI 组件和 `src/renderer/src/index.css` 中的主题变量。深色沿用 GaN.UI 的石墨配色，使用冷灰底和蓝色强调色，浅色使用白底和松绿色。
   - 工具区是 GaN.UI DockLayout 停靠区（components/DockZone.tsx），面板内容铺满标签页：停靠区不提供外围留白，留白由各工具的根容器自己给（见下条），组边框与标签规格归 dock 皮肤；
   - 根容器吃满 `h-full`；工具栏一律用 `@/components/ui/toolbar` 的 `Toolbar`（高度取 `--size-toolbar`，regular 43px）+ `ToolbarGroup` / `ToolbarSeparator`，搜索框用 `ToolbarSearch`；默认纵向流 `flex flex-col gap-2 p-3`，表单/画布类可 `p-4`（qr 先例）；
   - 结果区独立滚动，工具条使用 `flex-none`。双栏编辑器用 `border-line` 分隔，结果区底色用 `bg-well`。
