@@ -1010,7 +1010,7 @@ export default function App() {
         <TooltipProvider>
             <div className="flex h-screen flex-col overflow-hidden font-sans text-foreground">
                 {/* 品牌区和搜索框两侧的留白用于拖动窗口，操作按钮独立接收鼠标事件。 */}
-                <header className="gan-drag relative z-20 flex h-[60px] flex-none items-center border-b border-line bg-panel select-none">
+                <header className="gan-drag relative z-20 flex h-12 flex-none items-center border-b border-line bg-panel select-none">
                     <div
                         className={cn(
                             "flex h-full max-w-[40%] shrink-0 items-center border-r border-sidebar-border bg-sidebar",
@@ -1019,14 +1019,14 @@ export default function App() {
                         style={{ width: sidebarWidth }}
                     >
                         {!sidebarCollapsed && (
-                            <div className="flex items-center gap-3">
-                                <span className="grid -rotate-12 grid-cols-2 gap-[3px] text-primary" aria-hidden>
-                                    <b className="size-2.5 rounded-[3px] border-2 border-current" />
-                                    <b className="size-2.5 rounded-[3px] border-2 border-current" />
-                                    <b className="size-2.5 rounded-[3px] border-2 border-current" />
-                                    <b className="size-2.5 rounded-[3px] bg-current" />
+                            <div className="flex items-center gap-2.5">
+                                <span className="grid -rotate-12 grid-cols-2 gap-0.5 text-primary" aria-hidden>
+                                    <b className="size-2 rounded-[2px] border-2 border-current" />
+                                    <b className="size-2 rounded-[2px] border-2 border-current" />
+                                    <b className="size-2 rounded-[2px] border-2 border-current" />
+                                    <b className="size-2 rounded-[2px] bg-current" />
                                 </span>
-                                <strong className="text-readout font-semibold tracking-tight">{t("app.brand")}</strong>
+                                <strong className="text-base font-semibold tracking-tight">{t("app.brand")}</strong>
                             </div>
                         )}
                         <Button
@@ -1046,7 +1046,7 @@ export default function App() {
                         </Button>
                     </div>
                     <div className="@container flex min-w-0 grow items-center justify-between gap-4 pr-4 pl-5">
-                        <TitlebarWell className="relative h-9 min-w-0 flex-1 flex-row overflow-visible rounded-xl border border-border bg-canvas px-3 shadow-none dark:shadow-none transition-colors duration-(--motion-standard-in) focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 @3xl:max-w-xl">
+                        <TitlebarWell className="relative h-8 min-w-0 flex-1 flex-row overflow-visible rounded-xl border border-border bg-canvas px-3 shadow-none dark:shadow-none transition-colors duration-(--motion-standard-in) focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 @3xl:max-w-xl">
                             <SearchBox
                                 platform={platform}
                                 items={items}
@@ -1131,7 +1131,7 @@ export default function App() {
                         {/* 收为图标条时保留添加入口。 */}
                         <div
                             className={cn(
-                                "mt-1 flex h-10 flex-none items-center",
+                                "flex h-8 flex-none items-center",
                                 sidebarCollapsed ? "justify-center" : "justify-between pr-3 pl-5",
                             )}
                         >

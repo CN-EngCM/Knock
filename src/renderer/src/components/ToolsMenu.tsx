@@ -27,7 +27,7 @@ export function ToolsMenu({ getOpenTools, onOpen }: Props) {
             </Button>
             <MenuContent className="w-80 rounded-xl p-1.5">
                 {TOOLS.map((tool) => (
-                    <MenuItem key={tool.id} onSelect={() => onOpen(tool.id)} className="h-10 gap-2.5 rounded-lg px-2.5">
+                    <MenuItem key={tool.id} onSelect={() => onOpen(tool.id)} className="h-8 gap-2.5 rounded-lg px-2.5">
                         <tool.Icon aria-hidden data-tool={tool.id} className="tool-symbol size-[18px] flex-none" />
                         <span className="flex-none text-control">{t(tool.nameKey)}</span>
                         {open.includes(tool.id) ? (

@@ -18,8 +18,8 @@ import { cn } from "@/lib/utils";
 
 // 未拖动时按工作区数量显示，最多六行。拖动后保留用户指定的高度。
 const LIST_HEIGHT_KEY = "mypage-workspace-height";
-const MIN_LIST_HEIGHT = 38;
-const DEFAULT_LIST_HEIGHT = 6 * MIN_LIST_HEIGHT;
+const ROW_HEIGHT = 30;
+const DEFAULT_LIST_HEIGHT = 6 * ROW_HEIGHT;
 const MAX_LIST_HEIGHT_RATIO = 0.58;
 
 // 布局偏好存 localStorage，不进 SQLite：高度只对本机这块侧栏有意义，
@@ -31,7 +31,7 @@ function loadListHeight(): number | null {
         const value = Number(raw);
         // 只接受正数：空串、非数字、NaN、Infinity、负数与 0 都回落到默认高度；
         // 过小的正数不算坏数据，显示时再按最小高度夹住
-        return Number.isFinite(value) && value > 0 ? Math.max(MIN_LIST_HEIGHT, Math.round(value)) : null;
+        return Number.isFinite(value) && value > 0 ? Math.max(ROW_HEIGHT, Math.round(value)) : null;
     } catch {
         return null;
     }
@@ -103,11 +103,11 @@ export function WorkspaceBar({
 
     // 窗口变小时只夹住显示高度，不改已存的偏好，窗口恢复后还能回到原来的高度
     const maxHeight =
-        asideHeight > 0 ? Math.max(MIN_LIST_HEIGHT, Math.floor(asideHeight * MAX_LIST_HEIGHT_RATIO)) : Infinity;
-    const autoHeight = Math.min(DEFAULT_LIST_HEIGHT, Math.max(1, workspaces.length) * MIN_LIST_HEIGHT);
+        asideHeight > 0 ? Math.max(ROW_HEIGHT, Math.floor(asideHeight * MAX_LIST_HEIGHT_RATIO)) : Infinity;
+    const autoHeight = Math.min(DEFAULT_LIST_HEIGHT, Math.max(1, workspaces.length) * ROW_HEIGHT);
     const visibleHeight = Math.min(preferredHeight ?? autoHeight, maxHeight);
 
-    const clampHeight = (height: number) => Math.min(Math.max(Math.round(height), MIN_LIST_HEIGHT), maxHeight);
+    const clampHeight = (height: number) => Math.min(Math.max(Math.round(height), ROW_HEIGHT), maxHeight);
 
     function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
         if (event.button !== 0) return;
@@ -166,7 +166,7 @@ export function WorkspaceBar({
 
     return (
         <div ref={rootRef} className="flex-none pt-1">
-            <div className={cn("flex h-10 items-center", collapsed ? "justify-center" : "justify-between pr-3 pl-5")}>
+            <div className={cn("flex h-8 items-center", collapsed ? "justify-center" : "justify-between pr-3 pl-5")}>
                 {!collapsed && (
                     <span className="text-xs font-semibold tracking-wide text-muted-foreground">{t("ws.title")}</span>
                 )}
@@ -264,8 +264,9 @@ function WorkspaceRow({
             // 图标条里按钮的可见内容只有一个字，读屏需要完整的名字
             aria-label={collapsed ? name : undefined}
             aria-current={active ? "true" : undefined}
+            style={{ height: ROW_HEIGHT }}
             className={cn(
-                "my-0.5 flex h-[34px] w-full select-none items-center gap-2.5 rounded-lg text-left",
+                "flex w-full select-none items-center gap-2 rounded-lg text-left",
                 collapsed ? "justify-center" : "px-2.5",
                 active ? "bg-(--state-selected) text-foreground" : "text-sidebar-foreground hover:bg-(--state-hover)",
             )}
@@ -275,7 +276,7 @@ function WorkspaceRow({
                 <span
                     aria-hidden
                     className={cn(
-                        "grid size-7 place-items-center rounded-md text-xs font-medium",
+                        "grid size-6 place-items-center rounded-md text-xs font-medium",
                         active ? "text-foreground" : "text-muted-foreground",
                     )}
                     style={{ backgroundColor: `color-mix(in srgb, ${color} 12%, transparent)` }}

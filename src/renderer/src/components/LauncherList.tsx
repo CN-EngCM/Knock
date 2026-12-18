@@ -108,7 +108,7 @@ export function LauncherList({
             aria-activedescendant={sorted.length > 0 ? rowId(listId, sorted[boundedIndex].id) : undefined}
             tabIndex={0}
             // 图标条只有 52px：隐藏滚动条（10px 会把图标挤偏），滚轮和触摸板照常能滚；左右内边距也收窄
-            className={cn("h-full overflow-y-auto py-1.5 outline-none", collapsed ? "no-scrollbar px-1.5" : "px-2.5")}
+            className={cn("h-full overflow-y-auto pb-1 outline-none", collapsed ? "no-scrollbar px-1.5" : "px-2.5")}
             onKeyDown={handleKeyDown}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
@@ -196,8 +196,8 @@ function LauncherRow({
                     // 图标条里行内没有文字，读屏需要标题当名字
                     aria-label={collapsed ? item.title : undefined}
                     className={cn(
-                        "flex h-[34px] cursor-default items-center rounded-lg",
-                        collapsed ? "justify-center" : "gap-2.5 px-2.5",
+                        "flex h-[30px] cursor-default items-center rounded-lg",
+                        collapsed ? "justify-center" : "gap-2 px-2.5",
                         "text-control text-sidebar-foreground select-none",
                         active && focused
                             ? "bg-(--state-selected) text-(--state-selected-foreground)"

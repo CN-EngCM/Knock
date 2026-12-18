@@ -412,7 +412,7 @@ export function SearchBox({
                     className="drop-anim absolute inset-x-0 top-[calc(100%+8px)] z-50 max-h-[min(30rem,82vh)] min-w-[min(23rem,55vw)] overflow-y-auto rounded-xl border border-(--elevation-overlay-border) bg-popover p-2 text-left text-popover-foreground shadow-overlay"
                 >
                     {!recOnTop && hits.length === 0 && pathRows.length === 0 && (
-                        <div role="status" className="px-2.5 py-2 text-xs text-muted-foreground">
+                        <div role="status" className="px-2.5 py-1 text-xs text-muted-foreground">
                             {t("search.noHit")}
                         </div>
                     )}
@@ -453,7 +453,7 @@ export function SearchBox({
                                 {groupStart && (
                                     <div
                                         role="presentation"
-                                        className={`px-2.5 pt-2.5 pb-1.5 text-xs font-semibold text-muted-foreground ${i > 0 ? "mt-1 border-t border-border" : ""}`}
+                                        className={`px-2.5 pt-1.5 pb-1 text-xs font-semibold text-muted-foreground ${i > 0 ? "mt-1 border-t border-border" : ""}`}
                                     >
                                         {t(action)}
                                     </div>
@@ -473,7 +473,7 @@ export function SearchBox({
                                     // 列表滚动也会触发鼠标进入另一行，鼠标移过时才切换高亮。
                                     onMouseMove={() => setHi(i)}
                                     onClick={() => select(c)}
-                                    className={`h-10 w-full shadow-none justify-start gap-3 rounded-lg px-2.5 text-left text-sm ${sel ? "bg-(--state-selected) text-(--state-selected-foreground) enabled:hover:bg-(--state-selected)" : ""}`}
+                                    className={`h-8 w-full shadow-none justify-start gap-3 rounded-lg px-2.5 text-left text-control ${sel ? "bg-(--state-selected) text-(--state-selected-foreground) enabled:hover:bg-(--state-selected)" : ""}`}
                                 >
                                     <span className="grid size-5 flex-none place-items-center">
                                         {candidateIcon(c, dirIds, light)}
