@@ -39,6 +39,9 @@ const THEME_BG: Record<Theme, string> = { dark: "#1b1d22", light: "#eff4f5" };
 
 /** 数据目录引导完成后由 index.ts 调用：注册 IPC、协议、权限，建窗口、托盘与热键 */
 export function startApp(): void {
+    // 开发时用的是 Electron 自带的应用包，Dock 图标需要单独指定。
+    if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), "assets", "icon.png"));
+
     // 主题在开窗前读定（settings 表 theme 键，脏值回落深色）：决定窗口预绘底色
     currentTheme = getSetting("theme", "dark") === "light" ? "light" : "dark";
     // 钉住落库、置顶仅内存；启动即读一次，窗口一开就按上次的钉住状态决定失焦是否自动隐藏

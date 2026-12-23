@@ -57,7 +57,7 @@ src/renderer/index.html 渲染进程入口，React 代码在 src/renderer/src/
 ```bash
 pnpm build        # 三段产物：out/main、out/preload、out/renderer
 pnpm dist:win     # 构建 + electron-builder → release/win-unpacked/
-pnpm dist:mac     # 构建 + electron-builder → release/mac/
+pnpm dist:mac     # 构建 + electron-builder → release/mac-arm64/Knock.app
 ```
 
 产物：`release/win-unpacked/`（约 270MB，已裁剪；其中 224MB 是 Electron 本体，属地板价）。整个目录放到任意固定位置运行；**移动程序目录后自启会失效**，重新在设置页开启一次即可。
@@ -74,4 +74,4 @@ pnpm dist:mac     # 构建 + electron-builder → release/mac/
 
 - **升级 Electron 版本前**先确认 better-sqlite3 发布了对应 ABI 的预编译（通常落后一个大版本，当前锁 42.x；见 `scripts/electron-deps.mjs` 注释）。
 - 呼出热键的双击检测依赖 uiohook-napi（NAPI 接口，ABI 无关），隔离在 `src/main/hotkey.ts`；若上游失修可退化为纯组合键模式（`globalShortcut`）。
-- 重新生成托盘图标（暖黑底纸白 `$`，纯 Node 无依赖）：`node scripts/gen-icon.mjs`。
+- 应用图标和 Windows 托盘使用 `assets/icon.png`。macOS 菜单栏使用独立的透明模板 `assets/trayTemplate.svg`，由系统适配深浅色。修改任一源图后，在 macOS 上运行 `node scripts/gen-icon.mjs` 生成 `assets/icon.icns` 和菜单栏的普通、Retina 两份 PNG。

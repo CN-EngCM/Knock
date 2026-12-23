@@ -7,19 +7,26 @@ import { join } from "node:path";
 // 显隐动作由 app.ts 注入（onToggle/onShow）：呼出走 showWindow 的前台锁破局流程，
 // 隐藏与钉住状态都归 app.ts / server/pin.ts 管，托盘不再自持窗口操作。
 
-/** 图标位于应用根目录，避免依赖构建后的代码目录。 */
-function iconPath(): string {
-    return join(app.getAppPath(), "assets", "icon.png");
+/** @returns macOS 菜单栏的透明模板图，或其他平台的彩色托盘图标。 */
+function trayIcon(): Electron.NativeImage {
+    const assets = join(app.getAppPath(), "assets");
+    if (process.platform === "darwin") {
+        // 系统按透明度绘制明暗两种图标。保留 Electron 自动加载的 @2x 图层，避免 Retina 屏模糊。
+        const icon = nativeImage.createFromPath(join(assets, "trayTemplate.png"));
+        icon.setTemplateImage(true);
+        return icon;
+    }
+    return nativeImage.createFromPath(join(assets, "icon.png")).resize({ width: 16, height: 16 });
 }
 
+/**
+ * @param onSettings 打开设置
+ * @param onToggle 切换主窗口显隐
+ * @param onShow 显示主窗口
+ * @returns 带快捷菜单的托盘实例
+ */
 export function createTray(onSettings: () => void, onToggle: () => void, onShow: () => void): Tray {
-    let icon = nativeImage.createFromPath(iconPath()).resize({ width: 16, height: 16 });
-    if (process.platform === "darwin") {
-        // mac 菜单栏惯例是模板图：系统只取 alpha 通道、按明暗自动反色——
-        // 直接沿用彩色图标，彩色在暗色菜单栏下会看不清
-        icon.setTemplateImage(true);
-    }
-    const tray = new Tray(icon);
+    const tray = new Tray(trayIcon());
     tray.setToolTip("敲敲 Knock");
 
     tray.setContextMenu(

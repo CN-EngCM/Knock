@@ -15,6 +15,9 @@ files:
     - out/preload/**
     - out/renderer/**
     - assets/** # 托盘图标
+    # macOS 应用图标由打包器写入 Resources，托盘的 SVG 只用于生成 PNG。
+    - "!assets/icon.icns"
+    - "!assets/trayTemplate.svg"
     # es.exe 不进 asar：它经 extraResources 单独放到 resources/（exe 无法从 asar 内 spawn）
     - "!assets/es.exe"
     - package.json
@@ -56,9 +59,9 @@ win:
         - target: dir
           arch: [x64]
     icon: assets/icon.png
-# mac 目录版：图标暂缺（icon.png 仅 256px，转 icns 需 ≥512，后续补 1024 图启用 mac.icon）；
 # identity: null = 不签名（无开发者证书；对外分发需签名+公证才能过 Gatekeeper）
 mac:
+    icon: assets/icon.icns
     target:
         - target: dir
           arch: [arm64]
