@@ -1,0 +1,331 @@
+.shot-screen,
+.shot-editor {
+    position: relative;
+    height: 100%;
+    width: 100%;
+    isolation: isolate;
+    user-select: none;
+    --edge: #1ee5ca;
+    --shade: rgb(9 15 25/48%);
+}
+.shot-editor {
+    background: var(--well);
+    padding: 106px 18px 24px;
+    overflow: auto;
+    display: flex;
+    align-items: safe center;
+    justify-content: safe center;
+}
+.shot-stage {
+    position: relative;
+    cursor: crosshair;
+    width: 100%;
+    height: 100%;
+    flex: none;
+    touch-action: none;
+}
+.shot-screen .shot-stage {
+    overflow: hidden;
+}
+.shot-base,
+.shot-dim,
+.shot-preview,
+.shot-preview canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    pointer-events: none;
+}
+.shot-dim {
+    background: var(--shade);
+}
+.shot-selection {
+    position: absolute;
+}
+.shot-screen .shot-selection {
+    outline: 2px solid var(--edge);
+    box-shadow: 0 0 0 100vmax var(--shade);
+}
+.shot-stage[data-draw="false"] .shot-selection[data-chosen="true"] {
+    cursor: move;
+}
+.shot-editor .shot-stage[data-draw="false"] .shot-selection[data-chosen="true"] {
+    cursor: default;
+}
+.shot-selection [data-edge] {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 10px;
+    height: 10px;
+    border: 1px solid #17242b91;
+    border-radius: 3px;
+    background: white;
+    transform: translate(-50%, -50%);
+    box-shadow: 0 0 0 1px var(--edge);
+}
+.shot-selection [data-edge*="w"] {
+    left: 0;
+    cursor: ew-resize;
+}
+.shot-selection [data-edge*="e"] {
+    left: 100%;
+    cursor: ew-resize;
+}
+.shot-selection [data-edge*="n"] {
+    top: 0;
+    cursor: ns-resize;
+}
+.shot-selection [data-edge*="s"] {
+    top: 100%;
+    cursor: ns-resize;
+}
+.shot-selection :is([data-edge="nw"], [data-edge="se"]) {
+    cursor: nwse-resize;
+}
+.shot-selection :is([data-edge="ne"], [data-edge="sw"]) {
+    cursor: nesw-resize;
+}
+.shot-size,
+.shot-lens {
+    pointer-events: none;
+    position: absolute;
+    background: #17202af5;
+    color: white;
+    box-shadow: 0 3px 12px #0004;
+    border-radius: 6px;
+    font: 500 var(--text-xs)/1.4 var(--font-mono);
+}
+.shot-size {
+    left: 0;
+    white-space: nowrap;
+    padding: 2px 7px;
+}
+.shot-lens {
+    width: 149px;
+    padding: 7px;
+    overflow: hidden;
+    border-radius: 10px;
+}
+.shot-lens > div {
+    position: relative;
+    overflow: hidden;
+    width: 135px;
+    height: 99px;
+    display: grid;
+    align-items: center;
+    border-radius: 5px;
+}
+.shot-lens canvas {
+    width: 135px;
+    height: 135px;
+    position: absolute;
+    top: -18px;
+    image-rendering: pixelated;
+}
+.shot-lens > div::before,
+.shot-lens > div::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background:
+        linear-gradient(transparent 45px, #14e3c380 45px 54px, transparent 54px),
+        linear-gradient(to right, transparent 63px, #14e3c380 63px 72px, transparent 72px);
+}
+.shot-lens > div::after {
+    inset: 45px 63px;
+    background: none;
+    outline: 1px solid white;
+    box-shadow: 0 0 0 2px #111;
+}
+.shot-lens p {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    margin: 6px 0 3px;
+}
+.shot-lens i {
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    border: 1px solid #ffffff75;
+}
+.shot-lens kbd {
+    margin-left: auto;
+    padding: 0 5px;
+    border: 1px solid #ffffff61;
+    border-radius: 4px;
+}
+.shot-lens small {
+    display: block;
+    color: #cdd6e0;
+    font: var(--text-small)/1.35 var(--font-sans);
+}
+.shot-text {
+    position: absolute;
+    z-index: 5;
+    background: #2225;
+    border: 1px dashed white;
+    outline: 1px solid #0008;
+    padding: 0;
+    min-width: 120px;
+    min-height: 2em;
+    field-sizing: content;
+    max-width: min(70vw, 780px);
+    font: 600 var(--text-base)/1.3 var(--font-sans);
+    user-select: text;
+}
+.shot-bar {
+    position: fixed;
+    z-index: 6;
+    max-width: calc(100vw - 16px);
+    width: max-content;
+    box-shadow:
+        0 6px 28px -5px #0006,
+        0 1px 5px #0003;
+    padding: 5px;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+}
+.shot-bar[data-anchored="false"] {
+    top: 9px;
+    left: 50%;
+    transform: translateX(-50%);
+}
+.shot-strip,
+.shot-palette,
+.shot-code {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+.shot-strip,
+.shot-palette {
+    flex-wrap: wrap;
+}
+.shot-bar button {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    color: var(--foreground);
+    border-radius: 6px;
+    flex-shrink: 0;
+}
+.shot-bar svg {
+    width: 18px;
+    height: 18px;
+    stroke-width: 1.8;
+}
+.shot-bar button:not(:disabled):hover {
+    background: var(--accent);
+}
+.shot-bar button:disabled {
+    opacity: 0.35;
+}
+.shot-bar button:is([aria-pressed="true"], [aria-expanded="true"]) {
+    background: color-mix(in srgb, var(--primary) 16%, transparent);
+    color: var(--primary);
+}
+.shot-bar button[data-action="code"] {
+    color: var(--primary);
+}
+.shot-bar button[data-action="close"]:hover {
+    color: var(--destructive);
+}
+.shot-bar button[data-action="copy"] {
+    background: var(--primary-fill, var(--primary));
+    color: var(--primary-foreground);
+}
+.shot-bar button[data-action="copy"]:hover {
+    background: var(--primary);
+    filter: brightness(1.08);
+}
+.shot-bar i {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: var(--border);
+}
+.shot-palette,
+.shot-code {
+    padding-top: 4px;
+    margin-top: 5px;
+    border-top: 1px solid var(--border);
+}
+.shot-palette button {
+    height: 27px;
+    width: 28px;
+}
+.shot-palette button span:not([data-slot]) {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: inset 0 0 0 1px #0002;
+}
+.shot-palette button[aria-pressed="true"] span:not([data-slot]) {
+    outline: 1px solid currentColor;
+    outline-offset: 2px;
+}
+.shot-code > span {
+    user-select: text;
+    overflow: auto;
+    flex: 1;
+    width: 0;
+    padding: 0 7px;
+    max-height: 68px;
+    overflow-wrap: anywhere;
+}
+.shot-long {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    gap: 8px;
+    padding: 10px 11px 12px;
+    user-select: none;
+}
+.shot-long > header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: move;
+    -webkit-app-region: drag;
+}
+.shot-long > header button {
+    -webkit-app-region: no-drag;
+}
+.shot-long > header span {
+    margin-left: auto;
+    font: var(--text-small) var(--font-mono);
+    color: var(--muted-foreground);
+}
+.shot-long > p {
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+}
+.shot-long > div button {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 4px;
+}
+.shot-long-preview {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--well);
+    overflow: hidden;
+    border-radius: 7px;
+}
+.shot-long-preview canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}

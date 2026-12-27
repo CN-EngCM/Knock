@@ -1255,6 +1255,12 @@
 [data-tool="browser"] {
     --tool-color: #56cbee;
 }
+[data-tool="screenshot"] {
+    --tool-color: #36c9ba;
+}
+[data-tool="api"] {
+    --tool-color: #ffa36a;
+}
 .tool-symbol {
     color: var(--tool-color);
 }

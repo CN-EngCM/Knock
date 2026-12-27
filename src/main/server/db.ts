@@ -6,7 +6,7 @@ import { dataDir } from "./util/dataDir";
 // WAL 模式提升读写并发表现，对单用户应用无副作用。
 const db = new Database(join(dataDir(), "mypage.db"));
 db.pragma("journal_mode = WAL");
-// 开启外键约束，删除工作区时才能级联清理便签和快捷启动项。
+// 开启外键约束，删除工作区时同步清理便签、接口集合和快捷启动项。
 db.pragma("foreign_keys = ON");
 
 // 建表语句（幂等）。
@@ -61,6 +61,17 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_workspaces_pos ON workspaces(position);
+
+  -- 一个工作区只有一个接口编辑面板。整棵树一起保存，移动文件夹时顺序和父子关系同时生效。
+  CREATE TABLE IF NOT EXISTS api_collections (
+    workspace_id INTEGER PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    nodes        TEXT NOT NULL,
+    request_count INTEGER NOT NULL
+  );
+  CREATE TRIGGER IF NOT EXISTS api_credentials_cleanup AFTER DELETE ON api_collections
+  BEGIN
+    DELETE FROM settings WHERE key = 'apiCredentials:' || OLD.workspace_id;
+  END;
 
   -- 旧图库表留在原库中，由数据目录迁移随整个数据库复制。
 

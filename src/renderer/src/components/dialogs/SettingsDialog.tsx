@@ -21,6 +21,8 @@ import { ToolsSection } from "./settings/ToolsSection";
 import { TranslateSection } from "./settings/TranslateSection";
 import { AiSection } from "./settings/AiSection";
 import { ShortcutsSection } from "./settings/ShortcutsSection";
+import { Scan } from "lucide-react";
+import { ShotSection } from "./settings/ShotSection";
 
 type Props = {
     open: boolean;
@@ -52,6 +54,7 @@ const SECTION_DEFS = [
     { id: "basic", labelKey: "settings.basic", icon: SlidersHorizontal },
     { id: "shortcuts", labelKey: "settings.shortcuts", icon: Keyboard },
     { id: "tools", labelKey: "settings.tools", icon: Blocks },
+    { id: "shot", labelKey: "shot.settingsShort", icon: Scan },
     { id: "wifi", labelKey: "wifi.title", icon: Wifi },
     { id: "translate", labelKey: "settings.translate", icon: Languages },
     { id: "ai", labelKey: "settings.ai", icon: Sparkles },
@@ -83,6 +86,8 @@ export function SettingsDialog({
 }: Props) {
     const { t } = useI18n();
     const [sec, setSec] = useState<SectionId>("basic");
+    // 备份和切换指针之间不能关闭设置回去编辑，避免刚保存的接口留在旧目录里。
+    const [migrating, setMigrating] = useState(false);
 
     // 打开时回到定位分节（或第一个分节）
     useEffect(() => {
@@ -91,12 +96,16 @@ export function SettingsDialog({
     }, [open, initialSection]);
 
     return (
-        <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-            <DialogContent className="flex h-[638px] max-h-[92vh] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[min(812px,calc(100%-2rem))] [&_[data-slot=dialog-close]]:size-7">
+        <Dialog open={open} onOpenChange={(v) => !v && !migrating && onClose()}>
+            <DialogContent
+                showCloseButton={!migrating}
+                className="flex h-[638px] max-h-[92vh] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[min(812px,calc(100%-2rem))] [&_[data-slot=dialog-close]]:size-7"
+            >
                 {/* 两栏：左=分节导航（SECTION_DEFS 驱动），右=当前分节内容。
                     forceMount 让各分节常驻，切走再切回不丢未提交的表单草稿；
                     非激活面板由库的 data-[state=inactive]:hidden 隐藏。 */}
                 <Tabs
+                    inert={migrating}
                     orientation="vertical"
                     value={sec}
                     onValueChange={(value) => setSec(value as SectionId)}
@@ -139,6 +148,8 @@ export function SettingsDialog({
                     )}
                     <TabsContent value="basic" forceMount className={sectionClass}>
                         <BasicSection
+                            migrating={migrating}
+                            onMigrating={setMigrating}
                             lang={lang}
                             onChangeLang={onChangeLang}
                             platform={platform}
@@ -161,6 +172,9 @@ export function SettingsDialog({
                         className={`${sectionClass} [@media(max-height:600px)]:gap-2`}
                     >
                         <ToolsSection toolAliases={toolAliases} onToolAlias={onToolAlias} />
+                    </TabsContent>
+                    <TabsContent value="shot" forceMount className={sectionClass}>
+                        <ShotSection mac={platform === "darwin"} />
                     </TabsContent>
                     <TabsContent value="translate" forceMount className={sectionClass}>
                         <TranslateSection />

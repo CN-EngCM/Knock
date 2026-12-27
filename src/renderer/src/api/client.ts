@@ -1,7 +1,7 @@
 import type { MpApi } from "../../../main/server/api";
 import type { PtyEvent } from "../../../main/server/pty";
 import type { AiEvent } from "../../../main/server/ai";
-import type { AppShortcut, ThemeId } from "../../../main/server/schemas";
+import type { ApiDiscardAction, ApiDiscardPrompt, AppShortcut, ThemeId } from "../../../main/server/schemas";
 
 // 类型再导出：前端组件从这里拿行类型，避免组件重复引用主进程模块的深路径
 export type {
@@ -24,6 +24,9 @@ export type {
     FontConfig,
     FontPatch,
     ToolId,
+    HttpField,
+    HttpRequest,
+    HttpNode,
     ToolAliases,
     ToolAliasPatch,
     AppShortcut,
@@ -42,6 +45,7 @@ export type {
     Expert,
 } from "../../../main/server/schemas";
 export type { ApiResult, ApiError } from "../../../main/server/api";
+export type { HttpResponse } from "../../../main/server/httpResponse";
 export type { Shortcut } from "../../../main/server/shortcuts";
 export type { FileHit } from "../../../main/server/everything";
 export type { DirEntry } from "../../../main/server/fileTree";
@@ -52,12 +56,20 @@ export type { AiEvent } from "../../../main/server/ai";
 declare global {
     interface Window {
         knock: {
+            /** 切换系统菜单的语言。 */
+            setMenuLang: (lang: "zh" | "en") => void;
+            /** @param callback 录制期间接收已注册按键。 @returns 恢复执行热键动作的函数。 */
+            recordShotKey: (callback: (key: string) => void) => () => void;
             /** 无线网络状态更新，返回退订函数。 */
             onWifiState: (cb: (value: import("../../../main/server/schemas").WifiState) => void) => () => void;
             invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
             /** 首帧前同步取持久化主题（index.html 内联脚本用） */
             getThemeSync: () => "dark" | "light";
             hideWindow: () => void;
+            /** 有未保存的接口时，提供退出和迁移共用的确认文案。 */
+            setApiPrompt: (prompt: ApiDiscardPrompt | null) => void;
+            /** 原生确认框的「返回编辑」动作。 */
+            onEditApi: (cb: (action: ApiDiscardAction) => void) => () => void;
             setPinned: (v: boolean) => void;
             setTopmost: (v: boolean) => void;
             /** 主题切换即时同步：主进程更新窗口底色与系统边线（持久化另走 api.setTheme） */
@@ -93,6 +105,10 @@ const invoke = window.knock.invoke as <K extends keyof MpApi>(
 // 渲染进程 API：每个方法一行转发到主进程处理器（server/api.ts 的 apiHandlers）。
 // 契约、处理器、此处三方的名字与签名由 MpApi 串成一条类型链。
 export const api: MpApi = {
+    getShotSettings: () => invoke("getShotSettings"),
+    setShotSettings: (config) => invoke("setShotSettings", config),
+    startShot: (action) => invoke("startShot", action),
+    shotPermission: (kind) => invoke("shotPermission", kind),
     getWifiConfig: () => invoke("getWifiConfig"),
     saveWifiConfig: (input) => invoke("saveWifiConfig", input),
     getWifiState: () => invoke("getWifiState"),
@@ -159,6 +175,12 @@ export const api: MpApi = {
     deleteExpert: (id) => invoke("deleteExpert", id),
     aiChat: (input) => invoke("aiChat", input),
     aiChatStop: (streamId) => invoke("aiChatStop", streamId),
+    httpCollection: (workspaceId) => invoke("httpCollection", workspaceId),
+    httpCount: (workspaceId) => invoke("httpCount", workspaceId),
+    httpSave: (workspaceId, nodes) => invoke("httpSave", workspaceId, nodes),
+    httpSend: (id, request) => invoke("httpSend", id, request),
+    httpRelease: (id) => invoke("httpRelease", id),
+    httpDownload: (id) => invoke("httpDownload", id),
     notesList: (workspaceId) => invoke("notesList", workspaceId),
     notesCount: (workspaceId) => invoke("notesCount", workspaceId),
     noteCreate: (input) => invoke("noteCreate", input),

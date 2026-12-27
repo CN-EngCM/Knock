@@ -21,6 +21,7 @@ import {
 } from "@/api/client";
 import { useI18n } from "@/i18n/useI18n";
 import type { Lang, MessageKey } from "@/i18n";
+import { waitForApiSaves } from "@/tools/api/dirty";
 import { CommitInput, FormRow } from "./shared";
 import { FontPicker } from "./FontPicker";
 
@@ -42,6 +43,10 @@ const THEME_OPTIONS: ReadonlyArray<{ id: ThemeId; labelKey: "theme.dark" | "them
 ];
 
 type Props = {
+    /** 数据目录迁移期间，设置弹窗保持打开。 */
+    migrating: boolean;
+    /** 通知弹窗暂时停止接收新的编辑和关闭动作。 */
+    onMigrating: (pending: boolean) => void;
     lang: Lang;
     onChangeLang: (lang: Lang) => void;
     platform: string;
@@ -64,6 +69,8 @@ const SCRATCH_MINUTES_OPTIONS = [0, 5, 10, 30, 60] as const;
 
 /** 基础设置分节：语言 / 主题 / 热键 / 剪贴板时限 / 临时工作区自动关闭 / 自启 / 字体 / 终端 / 运行环境 */
 export function BasicSection({
+    migrating,
+    onMigrating,
     lang,
     onChangeLang,
     platform,
@@ -95,7 +102,6 @@ export function BasicSection({
     const [clipSecEdit, setClipSecEdit] = useState("5");
     // 数据目录（null = 尚未拉取）；迁移是「搬库 → 重启」的长流程，pending 防重复触发
     const [dataDirInfo, setDataDirInfo] = useState<{ dir: string; isDefault: boolean } | null>(null);
-    const [migrating, setMigrating] = useState(false);
 
     useEffect(() => {
         api.getAutostart().then((r) => setAutostart(r.ok ? r.data : { supported: false, enabled: false }));
@@ -246,17 +252,19 @@ export function BasicSection({
         }
     }
 
-    /** 迁移数据目录（target=null = 恢复默认）：成功时进程已退出、不会有返回；
-     *  能等到返回值即失败，toast 后解除 pending */
+    /** @param target 目标目录，null 恢复默认。
+     * @returns 成功时重启，用户选择返回编辑或迁移失败时解除等待。
+     */
     async function changeDataDir(target: string | null) {
-        setMigrating(true);
+        onMigrating(true);
         try {
+            await waitForApiSaves();
             const r = await api.changeDataDir(target);
             if (!r.ok) dataDirErrorToast(r.error);
         } catch {
             toast({ title: t("toast.error"), variant: "error" });
         } finally {
-            setMigrating(false);
+            onMigrating(false);
         }
     }
 

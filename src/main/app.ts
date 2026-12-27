@@ -3,7 +3,9 @@ import { join } from "node:path";
 // 本文件由 index.ts 在数据目录引导完成后才动态 import：下面这些模块经 server/util/settings → db
 // 在 import 求值期同步打开 SQLite，所以静态 import 在这里是安全的，而在 index.ts 里不行
 // （数据目录由默认根下的指针文件决定，开库前可能还要弹首次引导 / 恢复对话框，见 dataBoot.ts）。
-import { nativeDialogOpen } from "./server/util/nativeDialog";
+import { confirmApiDiscard, nativeDialogOpen, setApiPrompt } from "./server/util/nativeDialog";
+import { clearHttpRuns } from "./server/httpRequest";
+import { apiDiscardPromptSchema } from "./server/schemas";
 import { getSetting } from "./server/util/settings";
 import { apiHandlers } from "./server/api";
 import { shouldStartHidden } from "./server/autostart";
@@ -15,7 +17,9 @@ import { freshClipboardText, startClipWatch } from "./clipWatch";
 import { initHotkey, isBlockedByForeground, shutdownHotkey, unlockForeground } from "./hotkey";
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, restoreWindowState, trackWindowState } from "./windowState";
 import { initPin, isPinned, isTopmost, setPinned, setTopmost } from "./server/pin";
-import { createTray } from "./tray";
+import { createTray, trayMenuOpen } from "./tray";
+import { capturing, disposeShots, initShots } from "./shot/session";
+import { setMenuLang } from "./shot/popup";
 import { guardWebviews, initWebView } from "./webView";
 
 // ── 应用主体：窗口 / 托盘 / 热键 / IPC 注册 / mpimg:// 协议 ──
@@ -90,6 +94,19 @@ export function startApp(): void {
     ipcMain.on("mp:hide-window", () => {
         if (!isPinned()) hideMainWindow();
     });
+    ipcMain.on("mp:api-prompt", (event, prompt: unknown) => {
+        if (event.sender !== win?.webContents) return;
+        if (prompt === null) return setApiPrompt(null);
+        const parsed = apiDiscardPromptSchema.safeParse(prompt);
+        if (!parsed.success) return;
+        setApiPrompt({
+            ...parsed.data,
+            onEdit: (action) => {
+                showWindow();
+                win?.webContents.send("mp:edit-api", action);
+            },
+        });
+    });
 
     // 钉住 / 置顶按钮的即时同步（fire-and-forget）：状态归 server/pin.ts，
     // 这里只把「实际生效的置顶」映射到窗口；窗口为空（启动早期/已销毁）时跳过
@@ -106,7 +123,9 @@ export function startApp(): void {
     app.on("second-instance", () => showWindow());
 
     // macOS 点 Dock 图标只激活应用不建窗口，窗口藏托盘时必须显式补一次呼出
-    app.on("activate", () => showWindow());
+    app.on("activate", () => {
+        if (!capturing()) showWindow();
+    });
 
     // 只放行两个权限，其余保持拒绝，不开口子（request + check 两个口都要放，缺一个仍会被拒）：
     //   local-fonts：设置页枚举本机字体（queryLocalFonts）；
@@ -132,7 +151,7 @@ export function startApp(): void {
     // AI 对话增量流：与 pty 同款出口注入，工具关闭/组件卸载期间事件自然被忽略
     setAiSink((ev) => win?.webContents.send("mp:ai-event", ev));
     setWifiSink((ev) => win?.webContents.send("mp:wifi-state", ev));
-    createTray(
+    const refreshMenu = createTray(
         () => {
             // 托盘「设置」：唤起窗口并让前端打开设置对话框
             showWindow();
@@ -142,9 +161,21 @@ export function startApp(): void {
         showWindow,
     );
     initHotkey(toggleByHotkey, !startHidden);
+    initShots(win!);
+    ipcMain.on("mp:menu-lang", (event, lang: unknown) => {
+        if (event.sender !== win?.webContents || (lang !== "zh" && lang !== "en")) return;
+        setMenuLang(lang);
+        refreshMenu();
+    });
 
-    app.on("before-quit", () => {
+    app.on("before-quit", (event) => {
+        if (!confirmApiDiscard("quit")) {
+            event.preventDefault();
+            return;
+        }
         quitting = true;
+        disposeShots();
+        clearHttpRuns();
         shutdownWifi();
         killAllSessions(); // 终端会话随应用退出回收，避免孤儿 shell 进程
         shutdownHotkey(); // 反注册组合键，避免残留系统级注册
@@ -174,6 +205,11 @@ function createWindow(): BrowserWindow {
         },
     });
     guardWebviews(w.webContents);
+    // 页面重载后原面板无法再释放响应，主进程在新页面接管前回收。
+    w.webContents.on("did-navigate", () => {
+        clearHttpRuns();
+        setApiPrompt(null);
+    });
     const restoreMaximized = () => {
         if (st.maximized) w.maximize();
         trackWindowState(w);
@@ -197,7 +233,7 @@ function createWindow(): BrowserWindow {
     w.on("blur", () => {
         setTimeout(() => {
             if (w.isDestroyed() || !w.isVisible() || w.isFocused()) return;
-            if (isPinned() || nativeDialogOpen()) return;
+            if (isPinned() || nativeDialogOpen() || capturing() || trayMenuOpen()) return;
             hideMainWindow();
         }, 200);
     });
@@ -272,7 +308,7 @@ function showWindow(): void {
         w.setAlwaysOnTop(isTopmost());
         // 罕见的持续被拒（全屏游戏/高权限进程占前台）再武装重试一次；
         // 仍拿不到焦点时窗口浮着等用户点一下或按热键收掉
-        if (w.isVisible() && !w.isFocused()) {
+        if (w.isVisible() && !w.isFocused() && !capturing()) {
             unlockForeground();
             w.focus();
         }
@@ -328,7 +364,7 @@ function refocusSearch(): void {
  *  屏蔽名单（比如全屏游戏）只拦「呼出」，被拦时一声不吭——任何提示都会再盖到游戏上；
  *  窗口已在前面时前台就是自己，不用查。原生对话框在场时不动，免得窗口盖到对话框上 */
 function toggleByHotkey(): void {
-    if (nativeDialogOpen()) return;
+    if (nativeDialogOpen() || capturing()) return;
     if (windowInFront()) {
         refocusSearch();
         return;

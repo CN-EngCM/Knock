@@ -229,12 +229,53 @@
         display: none;
     }
 }
+/* 常规窗口每排五个数字键，窄分屏保留三列或两列。 */
+@container (width >= 820px) {
+    .tool-grid {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    .tool-key {
+        min-height: clamp(118px, 22cqh, 160px);
+        padding-inline: 13px;
+    }
+    .tool-index {
+        right: 11px;
+    }
+}
 @container (width < 480px) {
     .tool-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .shortcut-keys,
     .tool-hints {
+        display: none;
+    }
+}
+.tool-key[data-tool="screenshot"] {
+    grid-column: 1/-1;
+    min-height: 58px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    padding: 10px 14px;
+}
+.tool-key[data-tool="screenshot"] .tool-glyph {
+    width: 34px;
+    flex-shrink: 0;
+}
+.tool-key[data-tool="screenshot"] .tool-index {
+    position: static;
+    margin-inline-start: auto;
+}
+.tool-key[data-tool="screenshot"] .tool-index kbd {
+    width: auto;
+    padding-inline: 6px;
+}
+.tool-key[data-tool="screenshot"] .tool-index svg {
+    display: none;
+}
+@container (width < 380px) {
+    .tool-key[data-tool="screenshot"] .tool-label span {
         display: none;
     }
 }

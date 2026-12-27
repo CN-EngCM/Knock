@@ -1,5 +1,6 @@
 import { Check, ChevronDown, LayoutGrid } from "lucide-react";
-import { TOOLS, type ToolId } from "@/tools/registry";
+import { SHOT_ACTIONS, TOOLS, type ToolId } from "@/tools/registry";
+import { api } from "@/api/client";
 import { MenuTrigger, MenuContent, MenuItem } from "@/components/ui/menu";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/useI18n";
@@ -38,6 +39,16 @@ export function ToolsMenu({ getOpenTools, onOpen }: Props) {
                         ) : (
                             <span className="ms-auto truncate text-xs text-muted-foreground">{t(tool.descKey)}</span>
                         )}
+                    </MenuItem>
+                ))}
+                {SHOT_ACTIONS.map(({ action, label, Icon }) => (
+                    <MenuItem
+                        key={action}
+                        onSelect={() => void api.startShot(action)}
+                        className="h-8 gap-2.5 rounded-lg px-2.5"
+                    >
+                        <Icon aria-hidden data-tool="screenshot" className="tool-symbol size-[18px] shrink-0" />
+                        <span className="text-control">{t(label)}</span>
                     </MenuItem>
                 ))}
             </MenuContent>

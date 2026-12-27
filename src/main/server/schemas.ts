@@ -184,7 +184,19 @@ export type FontConfig = { uiFont: string; monoFont: string };
 // ── 内置工具别名（v2.3）──
 // id 集合是前后端共享词汇（同 HOTKEY_IDS/SHELL_IDS 的「唯一事实来源」模式）：
 // 渲染端工具注册表（src/renderer/src/tools/registry.ts）的 ToolId 以此为约束。
-export const TOOL_IDS = ["json", "qr", "scan", "files", "translate", "ai", "terminal", "notes", "browser"] as const;
+export const TOOL_IDS = [
+    "json",
+    "qr",
+    "scan",
+    "files",
+    "translate",
+    "ai",
+    "terminal",
+    "notes",
+    "browser",
+    "api",
+    "screenshot",
+] as const;
 export type ToolId = (typeof TOOL_IDS)[number];
 
 // 别名是「空格/逗号分隔的多值字符串」，渲染端自行拆分参与搜索匹配
@@ -195,6 +207,104 @@ export const toolAliasPatchSchema = z.object({
 export type ToolAliasPatch = z.infer<typeof toolAliasPatchSchema>;
 /** toolId → 别名串（只含有值的键，空 = 未设别名） */
 export type ToolAliases = Partial<Record<ToolId, string>>;
+
+// API 测试的查询参数、请求头和表单都允许重名，数组同时保留行顺序和暂时停用的值。
+const httpFieldSchema = z.object({
+    /** 取消勾选的行只保留在编辑器。 */
+    enabled: z.boolean(),
+    /** 参数名或请求头名。 */
+    key: z.string(),
+    /** 文件行只保存本机绝对路径。 */
+    value: z.string(),
+    /** 备注不随请求发送。 */
+    description: z.string(),
+    /** 只有 multipart 表单使用文件行。 */
+    file: z.boolean().optional(),
+});
+export type HttpField = z.infer<typeof httpFieldSchema>;
+
+export const httpAuthSchema = z.object({
+    /** 每个接口单独验证。 */
+    type: z.enum(["none", "bearer", "basic", "key"]),
+    /** Basic 用户名或 API Key 参数名。 */
+    name: z.string(),
+    /** 密码、令牌或密钥。 */
+    secret: z.string(),
+    /** API Key 的发送位置。 */
+    location: z.enum(["header", "query"]),
+});
+
+export const httpRequestSchema = z.object({
+    /** 只允许手动调试常用 HTTP 方法。 */
+    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]),
+    /** 已包含启用的查询参数，发送时不再拼接第二遍。 */
+    url: z.string(),
+    /** 保留停用行、备注和重复参数。 */
+    params: z.array(httpFieldSchema),
+    /** 手动填写的请求头。 */
+    headers: z.array(httpFieldSchema),
+    /** 独立的身份验证配置。 */
+    auth: httpAuthSchema,
+    /** 切换类型时各编辑区的内容仍然保留。 */
+    bodyType: z.enum(["none", "json", "text", "urlencoded", "multipart"]),
+    /** JSON 或纯文本原文。 */
+    body: z.string(),
+    /** URL 编码表单。 */
+    encoded: z.array(httpFieldSchema),
+    /** 可携带文件的表单。 */
+    form: z.array(httpFieldSchema),
+    /** 仅对这一次 HTTPS 连接生效。 */
+    ignoreTls: z.boolean(),
+});
+export type HttpRequest = z.infer<typeof httpRequestSchema>;
+
+const httpNodeSchema = z.object({
+    /** 草稿首次保存时沿用原标识，正在返回的响应仍能找到它。 */
+    id: z.uuid(),
+    /** 根目录使用 null。 */
+    parentId: z.uuid().nullable(),
+    /** 接口或文件夹的显示名。 */
+    name: z.string().trim().min(1).max(100),
+    /** 文件夹没有请求。 */
+    request: httpRequestSchema.nullable(),
+});
+export type HttpNode = z.infer<typeof httpNodeSchema>;
+
+/** 节点按树中的相对顺序存放。孤立节点或循环关系会导致整组接口无法在树中访问。 */
+export const httpCollectionSchema = z.array(httpNodeSchema).refine((nodes) => {
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    if (byId.size !== nodes.length) return false;
+    for (const node of nodes) {
+        let parent = node.parentId;
+        const seen = new Set([node.id]);
+        while (parent !== null) {
+            const folder = byId.get(parent);
+            if (!folder || folder.request || seen.has(parent)) return false;
+            seen.add(parent);
+            parent = folder.parentId;
+        }
+    }
+    return true;
+});
+
+/** 每次发送分配新标识，取消和另存为只能引用主进程持有的响应。 */
+export const httpRunIdSchema = z.uuid();
+export const httpSendSchema = z.object({ id: httpRunIdSchema, request: httpRequestSchema });
+
+/** 只有主窗口向原生确认框提供文案，草稿内容留在各自的面板内。 */
+export const apiDiscardPromptSchema = z.object({
+    /** 窗口标题。 */
+    title: z.string(),
+    /** 放弃草稿的影响。 */
+    message: z.string(),
+    /** 默认按钮，返回编辑。 */
+    cancel: z.string(),
+    /** 确认放弃所有工作区的修改。 */
+    discard: z.string(),
+});
+export type ApiDiscardPrompt = z.infer<typeof apiDiscardPromptSchema>;
+/** 只有从设置发起的迁移取消后需要收起设置，取消托盘退出时保留当前表单。 */
+export type ApiDiscardAction = "quit" | "migrate";
 
 // ── 文件搜索（工具 files：Everything 对接，仅 Windows）──
 // only/exts 是查询修饰符，主进程据此拼 Everything 原生语法（/ad、ext:a;b）
@@ -222,9 +332,9 @@ export const listDirSchema = z.object({
 });
 
 // 原生文件选择框的目的（条目编辑「浏览…」）：app = 过滤可执行文件；path = 文件/文件夹皆可选；
-// script = 只放行 .ps1（终端命令条目的「选择脚本…」）。defaultPath 是对话框起始目录，不传 = 系统默认位置
+// script 只放行 .ps1，upload 选择一个上传文件。defaultPath 是对话框起始目录，不传则使用系统默认位置。
 export const pickFileSchema = z.object({
-    purpose: z.enum(["app", "path", "script"]),
+    purpose: z.enum(["app", "path", "script", "upload"]),
     defaultPath: z.string().max(1000).optional(),
 });
 

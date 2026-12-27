@@ -18,6 +18,7 @@ export default defineConfig({
         },
     },
     renderer: {
+        optimizeDeps: { include: ["onnxruntime-web/wasm"] },
         plugins: [react(), tailwindcss()],
         base: "./",
         resolve: {
@@ -29,6 +30,12 @@ export default defineConfig({
         },
         build: {
             minify: true,
+            rollupOptions: {
+                input: {
+                    index: fileURLToPath(new URL("./src/renderer/index.html", import.meta.url)),
+                    shot: fileURLToPath(new URL("./src/renderer/shot.html", import.meta.url)),
+                },
+            },
         },
     },
 });

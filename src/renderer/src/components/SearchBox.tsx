@@ -3,7 +3,7 @@ import { Clipboard, CornerDownLeft, Search, X } from "lucide-react";
 import botIcon from "@/assets/icons/bot.svg";
 import fileIcon from "@/assets/icons/file.svg";
 import folderOpenIcon from "@/assets/icons/folder-open.svg";
-import { TOOLS, type ToolId } from "@/tools/registry";
+import { SHOT_ACTIONS, TOOLS, type ToolId } from "@/tools/registry";
 import { api, type Expert, type Item, type ToolAliases, type Workspace } from "@/api/client";
 import { KindIcon } from "@/lib/kindIcon";
 import { sortItems } from "@/lib/itemOrder";
@@ -41,7 +41,14 @@ const REC_FIRST: ToolId = "notes";
 type Candidate =
     | { kind: "item"; item: Item }
     /** carry 为真 = 推荐区的行，选中带入文字；否则是命中区的行，只打开 */
-    | { kind: "tool"; id: ToolId; name: string; desc: MessageKey; carry?: boolean }
+    | {
+          kind: "tool";
+          id: ToolId;
+          name: string;
+          desc: MessageKey;
+          carry?: boolean;
+          shot?: (typeof SHOT_ACTIONS)[number]["action"];
+      }
     /** 勾了「推荐到搜索栏」的 AI 专家：进推荐区一行 */
     | { kind: "expert"; expert: Expert }
     /** label 是动作名，target 是该动作真正要交给 onOpenPath 的完整路径 */
@@ -196,20 +203,40 @@ export function SearchBox({
             else if (kind === "pinyin") itemPinyin.push({ kind: "item", item });
         }
 
+        /** @param candidate 工具或截图动作。 @param names 它可接受的名称及命令。 */
+        function matchTool(candidate: Candidate, names: string[]) {
+            const kinds = names.map((text) => matchText(text, q));
+            if (names.some((text) => text.toLowerCase() === q)) exactTools.push(candidate);
+            else if (kinds.includes("literal")) toolLiteral.push(candidate);
+            else if (kinds.includes("pinyin")) toolPinyin.push(candidate);
+        }
+
         for (const tool of TOOLS) {
             const name = t(tool.nameKey);
             // 只匹配工具名称、英文命令和别名，避免说明文字带来大量无关候选。
             // qrcode 是二维码工具通用的英文搜索词，工具 id 为 qr。
             const names = [name, tool.id, ...aliasesOf(toolAliases, tool.id)];
             if (tool.id === "qr") names.push("qrcode");
-            const kinds = names.map((text) => matchText(text, q));
+            if (tool.id === "screenshot") names.push("截图", "截屏", "capture");
             const candidate: Candidate = { kind: "tool", id: tool.id, name, desc: "search.openTool" };
-            if (names.some((text) => text.toLowerCase() === q)) exactTools.push(candidate);
-            else if (kinds.includes("literal")) toolLiteral.push(candidate);
-            else if (kinds.includes("pinyin")) toolPinyin.push(candidate);
+            matchTool(candidate, names);
         }
 
-        return [...itemLiteral, ...exactTools, ...itemPinyin, ...toolLiteral, ...toolPinyin].slice(0, MAX_CANDIDATES);
+        for (const { action, label, keywords } of SHOT_ACTIONS) {
+            const name = t(label),
+                names = [name, ...keywords];
+            const candidate: Candidate = {
+                kind: "tool",
+                id: "screenshot",
+                shot: action,
+                name,
+                desc: "search.openTool",
+            };
+            matchTool(candidate, names);
+        }
+        // 保持条目字面命中在前，也为完整工具命令留位置，避免同名收藏挤掉工具入口。
+        const visibleItems = itemLiteral.slice(0, Math.max(0, MAX_CANDIDATES - exactTools.length));
+        return [...visibleItems, ...exactTools, ...itemPinyin, ...toolLiteral, ...toolPinyin].slice(0, MAX_CANDIDATES);
     }, [q, items, dirIds, t, toolAliases]);
 
     // 默认先列便签。网址优先生成二维码，JSON 文本优先格式化。
@@ -312,7 +339,8 @@ export function SearchBox({
             onOpenItem(c.item);
         } else if (c.kind === "tool") {
             // 推荐区的行带字，命中区的行只打开
-            onOpenTool(c.id, c.carry ? injectSource : null);
+            if (c.shot) void api.startShot(c.shot);
+            else onOpenTool(c.id, c.carry ? injectSource : null);
         } else if (c.kind === "expert") {
             // 专家行：素材 chip ?? query 一起交给 ai（没有则 null——只切到该专家正常打开）
             onOpenTool("ai", injectSource, c.expert.id);
@@ -444,7 +472,7 @@ export function SearchBox({
                                     c.kind === "item"
                                         ? `i${c.item.id}`
                                         : c.kind === "tool"
-                                          ? `t${c.id}${c.carry ? "-rec" : ""}`
+                                          ? `t${c.id}${c.shot ?? ""}${c.carry ? "-rec" : ""}`
                                           : c.kind === "expert"
                                             ? `e${c.expert.id}`
                                             : `p${c.label}${c.target}`

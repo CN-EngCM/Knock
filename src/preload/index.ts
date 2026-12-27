@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { PtyEvent } from "../main/server/pty";
 import type { AiEvent } from "../main/server/ai";
-import type { AppShortcut } from "../main/server/schemas";
+import type { ApiDiscardAction, ApiDiscardPrompt, AppShortcut } from "../main/server/schemas";
+import type { ShotBridge } from "../main/shot/protocol";
 
 // ── 渲染进程的唯一暴露面：进程边界即安全边界 ──
 // 不开 nodeIntegration，页面只能通过这几个白名单接口接触主进程：
@@ -28,72 +29,111 @@ import type { AppShortcut } from "../main/server/schemas";
 // 沙箱中的预加载脚本构建为单个 CommonJS 文件。
 // PtyEvent / AiEvent 都是 type import（编译期擦除），不会把 server 代码带进渲染进程。
 
-contextBridge.exposeInMainWorld("knock", {
-    /** 无线任务在主进程执行，订阅仅负责显示。 */
-    onWifiState: (cb: (value: import("../main/server/schemas").WifiState) => void): (() => void) => {
-        const handler = (_e: unknown, value: import("../main/server/schemas").WifiState) => cb(value);
-        ipcRenderer.on("mp:wifi-state", handler);
-        return () => {
-            ipcRenderer.removeListener("mp:wifi-state", handler);
-        };
-    },
-    invoke: (channel: string, ...args: unknown[]): Promise<unknown> => ipcRenderer.invoke(channel, ...args),
-    /** 首帧前同步取持久化主题（index.html 内联脚本用；值来自主进程已读的 settings 表） */
-    getThemeSync: (): "dark" | "light" => ipcRenderer.sendSync("mp:get-theme-sync") ?? "dark",
-    hideWindow: (): void => {
-        ipcRenderer.send("mp:hide-window");
-    },
-    setPinned: (v: boolean): void => {
-        ipcRenderer.send("mp:set-pinned", v);
-    },
-    setTopmost: (v: boolean): void => {
-        ipcRenderer.send("mp:set-topmost", v);
-    },
-    setTheme: (theme: "dark" | "light"): void => {
-        ipcRenderer.send("mp:set-theme", theme);
-    },
-    filePathFor: (file: File): string => webUtils.getPathForFile(file),
-    onOpenSettings: (cb: () => void): void => {
-        ipcRenderer.on("mp:open-settings", () => cb());
-    },
-    onFocusSearch: (cb: (clip: string | null) => void): (() => void) => {
-        const handler = (_e: unknown, clip: string | null) => cb(clip);
-        ipcRenderer.on("mp:focus-search", handler);
-        return () => ipcRenderer.removeListener("mp:focus-search", handler);
-    },
-    onRefocusSearch: (cb: () => void): (() => void) => {
-        const handler = () => cb();
-        ipcRenderer.on("mp:refocus-search", handler);
-        return () => ipcRenderer.removeListener("mp:refocus-search", handler);
-    },
-    onShortcut: (cb: (name: AppShortcut) => void): (() => void) => {
-        const handler = (_e: unknown, name: AppShortcut) => cb(name);
-        ipcRenderer.on("mp:shortcut", handler);
-        return () => ipcRenderer.removeListener("mp:shortcut", handler);
-    },
-    onWindowHidden: (cb: () => void): (() => void) => {
-        const handler = () => cb();
-        ipcRenderer.on("mp:window-hidden", handler);
-        return () => ipcRenderer.removeListener("mp:window-hidden", handler);
-    },
-    onWindowShown: (cb: () => void): (() => void) => {
-        const handler = () => cb();
-        ipcRenderer.on("mp:window-shown", handler);
-        return () => ipcRenderer.removeListener("mp:window-shown", handler);
-    },
-    onWebOpen: (cb: (url: string) => void): (() => void) => {
-        const handler = (_e: unknown, url: string) => cb(url);
-        ipcRenderer.on("mp:web-open", handler);
-        return () => ipcRenderer.removeListener("mp:web-open", handler);
-    },
-    onPtyEvent: (cb: (e: PtyEvent) => void): (() => void) => {
-        const handler = (_e: unknown, ev: PtyEvent) => cb(ev);
-        ipcRenderer.on("mp:pty-event", handler);
-        return () => ipcRenderer.removeListener("mp:pty-event", handler);
-    },
-    onAiEvent: (cb: (e: AiEvent) => void): (() => void) => {
-        const handler = (_e: unknown, ev: AiEvent) => cb(ev);
-        ipcRenderer.on("mp:ai-event", handler);
-        return () => ipcRenderer.removeListener("mp:ai-event", handler);
-    },
-});
+// 截图窗口只接收自己的图像和菜单操作，不暴露终端、网络或工作区接口。
+if (process.argv.includes("--knock-shot")) {
+    const shot: ShotBridge = {
+        invoke: (command) => ipcRenderer.invoke("mp:shot", command),
+        onMenu: (callback) => {
+            const handler = (_event: unknown, command: Parameters<typeof callback>[0]) => callback(command);
+            ipcRenderer.on("mp:shot-menu", handler);
+            return () => {
+                ipcRenderer.removeListener("mp:shot-menu", handler);
+            };
+        },
+    };
+    contextBridge.exposeInMainWorld("shot", shot);
+    contextBridge.exposeInMainWorld("knock", { getThemeSync: () => ipcRenderer.sendSync("mp:get-theme-sync") });
+} else
+    contextBridge.exposeInMainWorld("knock", {
+        /** @param lang 系统菜单使用与主窗口相同的语言。 */
+        setMenuLang: (lang: string): void => ipcRenderer.send("mp:menu-lang", lang),
+        /** @param callback 录制框收到敲敲自己已占用的组合键。 @returns 停止录制并恢复热键。 */
+        recordShotKey: (callback: (key: string) => void) => {
+            const listener = (_event: unknown, key: string) => callback(key);
+            ipcRenderer.on("mp:shot-key", listener);
+            ipcRenderer.send("mp:record-shot-key", true);
+            return () => {
+                ipcRenderer.removeListener("mp:shot-key", listener);
+                ipcRenderer.send("mp:record-shot-key", false);
+            };
+        },
+        /** 无线任务在主进程执行，订阅仅负责显示。 */
+        onWifiState: (cb: (value: import("../main/server/schemas").WifiState) => void): (() => void) => {
+            const handler = (_e: unknown, value: import("../main/server/schemas").WifiState) => cb(value);
+            ipcRenderer.on("mp:wifi-state", handler);
+            return () => {
+                ipcRenderer.removeListener("mp:wifi-state", handler);
+            };
+        },
+        invoke: (channel: string, ...args: unknown[]): Promise<unknown> => ipcRenderer.invoke(channel, ...args),
+        /** 首帧前同步取持久化主题（index.html 内联脚本用；值来自主进程已读的 settings 表） */
+        getThemeSync: (): "dark" | "light" => ipcRenderer.sendSync("mp:get-theme-sync") ?? "dark",
+        hideWindow: (): void => {
+            ipcRenderer.send("mp:hide-window");
+        },
+        /** @param prompt 未保存接口的确认文案，null 表示所有工作区均已保存。 */
+        setApiPrompt: (prompt: ApiDiscardPrompt | null): void => {
+            ipcRenderer.send("mp:api-prompt", prompt);
+        },
+        /** @param cb 取消退出或迁移时跳回接口编辑器。
+         * @returns 窗口卸载时的退订函数。
+         */
+        onEditApi: (cb: (action: ApiDiscardAction) => void): (() => void) => {
+            const handler = (_event: unknown, action: ApiDiscardAction) => cb(action);
+            ipcRenderer.on("mp:edit-api", handler);
+            return () => ipcRenderer.removeListener("mp:edit-api", handler);
+        },
+        setPinned: (v: boolean): void => {
+            ipcRenderer.send("mp:set-pinned", v);
+        },
+        setTopmost: (v: boolean): void => {
+            ipcRenderer.send("mp:set-topmost", v);
+        },
+        setTheme: (theme: "dark" | "light"): void => {
+            ipcRenderer.send("mp:set-theme", theme);
+        },
+        filePathFor: (file: File): string => webUtils.getPathForFile(file),
+        onOpenSettings: (cb: () => void): void => {
+            ipcRenderer.on("mp:open-settings", () => cb());
+        },
+        onFocusSearch: (cb: (clip: string | null) => void): (() => void) => {
+            const handler = (_e: unknown, clip: string | null) => cb(clip);
+            ipcRenderer.on("mp:focus-search", handler);
+            return () => ipcRenderer.removeListener("mp:focus-search", handler);
+        },
+        onRefocusSearch: (cb: () => void): (() => void) => {
+            const handler = () => cb();
+            ipcRenderer.on("mp:refocus-search", handler);
+            return () => ipcRenderer.removeListener("mp:refocus-search", handler);
+        },
+        onShortcut: (cb: (name: AppShortcut) => void): (() => void) => {
+            const handler = (_e: unknown, name: AppShortcut) => cb(name);
+            ipcRenderer.on("mp:shortcut", handler);
+            return () => ipcRenderer.removeListener("mp:shortcut", handler);
+        },
+        onWindowHidden: (cb: () => void): (() => void) => {
+            const handler = () => cb();
+            ipcRenderer.on("mp:window-hidden", handler);
+            return () => ipcRenderer.removeListener("mp:window-hidden", handler);
+        },
+        onWindowShown: (cb: () => void): (() => void) => {
+            const handler = () => cb();
+            ipcRenderer.on("mp:window-shown", handler);
+            return () => ipcRenderer.removeListener("mp:window-shown", handler);
+        },
+        onWebOpen: (cb: (url: string) => void): (() => void) => {
+            const handler = (_e: unknown, url: string) => cb(url);
+            ipcRenderer.on("mp:web-open", handler);
+            return () => ipcRenderer.removeListener("mp:web-open", handler);
+        },
+        onPtyEvent: (cb: (e: PtyEvent) => void): (() => void) => {
+            const handler = (_e: unknown, ev: PtyEvent) => cb(ev);
+            ipcRenderer.on("mp:pty-event", handler);
+            return () => ipcRenderer.removeListener("mp:pty-event", handler);
+        },
+        onAiEvent: (cb: (e: AiEvent) => void): (() => void) => {
+            const handler = (_e: unknown, ev: AiEvent) => cb(ev);
+            ipcRenderer.on("mp:ai-event", handler);
+            return () => ipcRenderer.removeListener("mp:ai-event", handler);
+        },
+    });

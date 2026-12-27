@@ -30,11 +30,14 @@
 - props 签名固定为 `{ initialInput?: string | null; openSettings?: () => void }`——registry 的 `ToolMeta.Component` 类型就是它，多传的 props 没人给你传进去。
   - `openSettings` 由 App → DockZone 透传，供「缺配置」类状态直达设置页；用不上的工具不接。
 - 组件在 registry 里一律 `lazy(() => import(...))`；工具的重依赖在组件文件里**静态 import** 即可——chunk 本身就是懒加载的，关闭即整体卸载。
-- 生命周期铁律：**关闭 tab = 卸载组件**，状态与代码库一起释放，重开回初始态；切换 tab 是 `display:none` 保活，草稿不丢。禁止做「重开还原上次内容」——每次启动从空开始是用户决策。
+- **关闭标签会卸载组件**。切换标签时面板状态保留，切换工作区时隐藏整个停靠区。重开工具从初始状态开始，已明确保存的业务数据独立于面板生命周期。
+- API 测试（`api`）在每个工作区只有一个面板。接口树切换叶子时，草稿、在途请求和最近一次响应按节点标识隔离。未保存时跳过临时工作区自动关闭，手动关面板需要确认。程序退出或迁移数据前统一确认所有工作区的未保存修改。
 - 面板所在的工作区 id 经 `ToolWorkspaceContext`（`src/renderer/src/tools/toolInput.ts`）提供：`App.openTool` 把它放进面板 `params`，`DockZone` 用 context 包住工具组件。工具代码不用感知，`useToolInput` 与 `useToolFocus` 自己从 context 读。
 - 终端是可多开的工具：注册表只提供入口信息，`Component` 为 `null`，由 App 每次新建独立会话，开成独立 dock 面板（xterm 实例归 termStore，见 components/DockTerm.tsx）。工具菜单、首页卡片和工具搜索共用该入口；关闭面板结束对应会话。
 - 浏览器（`browser`）同样可多开、`Component` 为 `null`：`App.openTool` 遇到它就调 `openWeb()` 新开一块空白网页面板（`web:<号>`，组件 `src/renderer/src/components/WebPanel.tsx`），不走 `tool:<id>` 面板，不注入素材。网页收藏也开成同样的面板。
 - 唯一例外（同为用户决策，2026-08）：AI 助手的会话经模块级内存 store（`src/renderer/src/tools/aiSessions.ts`）在关 tab 后保留、流继续推进、重开恢复；应用重启仍从空开始（不落盘）。
+
+截图（`screenshot`）的 `Component` 为 `null`。首页卡片调用 `startShot`，使用独立全局热键。工具集、搜索和托盘还提供快速 OCR、图片识字、剪贴板贴图。独立窗口使用 `shot.html`，预加载只暴露主题和限定当前窗口的 `mp:shot` 操作。配置和启动走 `MpApi`，窗口消息的类型和校验在 `src/main/shot/protocol.ts`。截图不加入工作区布局或历史记录。
 
 ## 4. 搜索与素材注入
 
@@ -78,8 +81,8 @@
 - **异步竞态**（输入驱动请求的工具必备）：防抖 300–600ms + `seq` ref 序号，晚归旧包直接丢弃；清理函数取消定时器；输入清空时推进序号并回 idle。可参照 `FileSearchTool` 和 `TranslateTool`。
 - **操作反馈**：使用 GaN.UI 的 `useToastManager`。成功通知使用具体文案和 `success` 样式，失败通知使用 `error` 样式。复制走 `navigator.clipboard` + try/catch（`src/main/app.ts` 只放行了写权限，读剪贴板走 `api.clipboardRead`）。
 - **工具页布局**
-  - 首页由 `src/renderer/src/components/ToolHome.css` 根据可用空间排列，默认三列，宽度小于 480px 时为两列。单个空分组显示工具箱，多个空分组保留分屏布局。
-  - 数字按 `TOOLS` 顺序分配。工具箱可见且搜索框为空时，`Ctrl` 加主键盘数字 `1` 至 `9` 直接打开工具。在空搜索框按 `↓` 选中第一个工具，方向键移动，`Enter` 打开，第一行按 `↑` 返回搜索框。弹窗、菜单和其他输入区域单独处理按键。
+  - 首页由 `src/renderer/src/components/ToolHome.css` 按面板宽度排列。宽度至少 820px 时为五列，小于 480px 时为两列，其余为三列。单个空分组显示工具箱，多个空分组保留分屏布局。
+  - 前十个工具按 `TOOLS` 顺序使用主键盘数字 `1` 至 `9` 和 `0`。工具箱可见且搜索框为空时，`Ctrl` 加数字直接打开对应工具。在空搜索框按 `↓` 选中第一个工具，方向键移动，`Enter` 打开，第一行按 `↑` 返回搜索框。弹窗、菜单和其他输入区域单独处理按键。
   - 首页工具名使用 `text-base`，紧凑布局使用 `text-sm`，说明使用 `text-xs`，计数使用 `text-small`。界面字体使用 Outfit，等宽字体使用 IBM Plex Mono，颜色与动效取自 `src/renderer/src/index.css`。
   - JSON 和翻译把清空放在输入一侧，复制放在结果一侧。窄面板上下排列，输入变化后清空旧结果。JSON 输出按键名和值着色，内容超过 50000 个字符或 2000 个值与键名时使用纯文本。二维码内容为空时显示预览提示，扫码识别只处理可见面板内的粘贴或页面空白处的粘贴。
   - 文件后缀筛选按需展开，最多选 20 个。搜索失败和无结果分别提示。
@@ -98,6 +101,12 @@
 - **键盘**：Enter 执行首选项/打开，Ctrl+Enter 绕过防抖立即提交（translate 先例），列表用方向键移动选中。Ctrl+Enter 的含义随工具定：便签是保存，文件搜索是「在文件夹里显示」（Enter 是打开），不是通用的「提交」。新增、改动工具里的快捷键，要同步到设置页「快捷键」一组（`src/renderer/src/components/dialogs/settings/ShortcutsSection.tsx`）。
 - **自动处理 + 出错定位**（JSON 先例）：输入停顿约 300ms 自动处理，错了只在状态条提示，**不动光标**——边打边触发的处理一旦把光标挪走，正在打的字就被打断；只有用户点了按钮才把光标带到出错位置。报错用中文说明位置（第 N 行第 M 列），行列按原文自己算，不照搬引擎的英文报错。
 - JSON 与翻译的整栏输入区使用聚焦背景色提示，局部覆盖全局键盘焦点轮廓，避免整块面板出现描边；普通表单的 `Textarea` 保留公共组件的焦点提示。
+
+### API 测试的存储和请求
+
+- `api_collections` 按工作区存储已保存的接口和目录。身份验证、请求头经 Electron `safeStorage` 加密后写入 `settings` 的 `apiCredentials:<工作区 id>`，集合与密文在同一事务提交。删除工作区由外键和触发器清理两者。
+- `Ctrl+S` 只提交当前接口。编辑面板通过 `Ctrl+Enter` 发送，`Ctrl+F` 搜索响应。文件行保留路径，主进程按发送时的内容读取。
+- `httpSend` 只访问 HTTP 和 HTTPS，不使用浏览器的会话。每次发送有独立标识和 30 秒总超时，首个响应直接返回，包括 3xx、4xx、5xx。界面接收最多 2 MiB 的预览，超出的完整正文由主进程临时保管，`httpRelease` 负责取消或释放。关闭面板、替换响应和删除节点都释放关联资源。
 
 ## 8. i18n 约定
 

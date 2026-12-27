@@ -37,6 +37,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     // 同步 <html lang>，让浏览器断字、读屏器发音跟随界面语言
     useEffect(() => {
         document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+        window.knock?.setMenuLang?.(lang);
     }, [lang]);
 
     const setLang = (next: Lang) => {

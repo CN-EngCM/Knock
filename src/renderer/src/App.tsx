@@ -44,6 +44,7 @@ import { WorkspaceToolbar } from "./components/WorkspaceToolbar";
 import { disposeTerm, setTermFont } from "./components/termStore";
 import type { DockviewApi } from "@/components/ui/dock-layout";
 import { toolMeta, type ToolId } from "./tools/registry";
+import { hasApiEdits, selectApiDraft } from "./tools/api/dirty";
 import { clearToolInput, dispatchToolFocus, dispatchToolInput } from "./tools/toolInput";
 import { ItemDialog, type ItemFormValues } from "./components/dialogs/ItemDialog";
 import { NameDialog } from "./components/dialogs/NameDialog";
@@ -93,7 +94,8 @@ type DialogState =
     | { kind: "item-delete"; item: Item }
     | { kind: "ws-create"; initialName: string }
     | { kind: "ws-rename"; workspace: Workspace }
-    | { kind: "ws-delete"; workspace: Workspace }
+    | { kind: "ws-delete"; workspace: Workspace; noteCount: number; apiCount: number }
+    | { kind: "api-discard"; close: () => void }
     // section：设置页打开时直接定位的分节（工具内「打开设置」引导用；缺省回基础设置）
     | { kind: "settings"; section?: SectionId };
 
@@ -625,6 +627,10 @@ export default function App() {
     }
 
     function openTool(id: ToolId, input?: string | null, expertId?: number) {
+        if (id === "screenshot") {
+            void api.startShot("capture");
+            return;
+        }
         // 终端落在当前工作区文件夹；临时工作区或没设文件夹的工作区回主目录
         if (id === "terminal") {
             void spawnSession({ cwd: workspaceFolderOf(activeWorkspaceId) });
@@ -648,13 +654,23 @@ export default function App() {
                     requestAnimationFrame(() => {
                         if (dock.activePanel === panel) focusPanel(panel);
                     });
-            } else
+            } else {
                 addPanelPreferEmptyGroup(dock, {
                     id: `tool:${id}`,
                     component: "tool",
                     title: t(toolMeta(id).nameKey),
                     params: { toolId: id, workspaceId: ws },
                 });
+                // 标签按钮、中键和右键批量关闭都调用面板的 close，统一在移除前询问。
+                const created = id === "api" && dock.getPanel("tool:api");
+                if (created) {
+                    const close = created.api.close.bind(created.api);
+                    created.api.close = () => {
+                        if (hasApiEdits(ws)) setDialog({ kind: "api-discard", close });
+                        else close();
+                    };
+                }
+            }
         });
         // 素材与聚焦信号都带上工作区 id：只有这个工作区里的面板会收到
         if (input != null || expertId != null)
@@ -692,6 +708,33 @@ export default function App() {
     const openWebRef = useRef(openWeb);
     openWebRef.current = openWeb;
     useEffect(() => window.knock.onWebOpen((url) => openWebRef.current(url)), []);
+
+    // 取消托盘退出时，先保留用户正在填的其他表单，等用户自己关闭后再定位接口。
+    const [returnToApi, setReturnToApi] = useState(false);
+    useEffect(
+        () =>
+            window.knock.onEditApi((action) => {
+                if (action === "migrate") setDialog((old) => (old.kind === "settings" ? { kind: "none" } : old));
+                setReturnToApi(true);
+            }),
+        [],
+    );
+    useEffect(() => {
+        if (!returnToApi || dialog.kind !== "none") return;
+        setReturnToApi(false);
+        const workspaceId = selectApiDraft(activeWorkspaceId);
+        if (workspaceId === undefined) return;
+        const modal = document.querySelector('[role="dialog"][data-state="closed"]');
+        void (async () => {
+            if (workspaceId !== activeWorkspaceId && !(await switchWorkspace(workspaceId))) return;
+            const panel = dockCtl.current.apis.get(workspaceId)?.getPanel("tool:api");
+            if (!panel) return;
+            panel.api.setActive();
+            // 等弹窗释放焦点，避免关闭动画把光标从地址栏拿走。
+            if (modal) await Promise.allSettled(modal.getAnimations().map((animation) => animation.finished));
+            requestAnimationFrame(() => focusPanel(panel));
+        })();
+    }, [returnToApi, dialog.kind, activeWorkspaceId, switchWorkspace]);
 
     // 右键菜单「在系统浏览器中打开」：交给系统默认浏览器，同时藏起本窗口（与旧版点书签的行为一致）
     function openInSystemBrowser(item: Item) {
@@ -805,7 +848,11 @@ export default function App() {
     async function deleteWorkspace(workspace: Workspace) {
         const dock = dockCtl.current.apis.get(workspace.id);
         if (dock) {
-            for (const panel of [...dock.panels]) panel.api.close();
+            for (const panel of [...dock.panels]) {
+                // 删除工作区的确认框已经明确提示丢弃草稿。
+                if (panel.id === "tool:api") dock.removePanel(panel);
+                else panel.api.close();
+            }
         }
         const r = await api.deleteWorkspace(workspace.id);
         if (!r.ok) {
@@ -920,6 +967,7 @@ export default function App() {
                 if (!dock) return;
                 // 复制一份再遍历：关面板会改动 dock.panels
                 for (const panel of [...dock.panels]) {
+                    if (panel.id === "tool:api" && hasApiEdits(scratchId)) continue;
                     if (panel.id.startsWith("tool:")) panel.api.close();
                 }
             },
@@ -991,20 +1039,22 @@ export default function App() {
     // 删除工作区前的条目数：确认框据此说明会连带删掉多少快捷启动
     const deletingWorkspaceItemCount =
         dialog.kind === "ws-delete" ? items.filter((item) => item.workspaceId === dialog.workspace.id).length : 0;
-    // 便签不在前端全量数据里，确认框打开时现查一次条数
-    const [deletingNoteCount, setDeletingNoteCount] = useState(0);
-    const deletingWorkspaceId = dialog.kind === "ws-delete" ? dialog.workspace.id : null;
-    useEffect(() => {
-        setDeletingNoteCount(0);
-        if (deletingWorkspaceId === null) return;
-        let alive = true;
-        void api.notesCount(deletingWorkspaceId).then((r) => {
-            if (alive && r.ok) setDeletingNoteCount(r.data);
-        });
-        return () => {
-            alive = false;
-        };
-    }, [deletingWorkspaceId]);
+
+    /** @param workspace 待删除的工作区。
+     * @returns 查明关联内容后才允许确认，避免把还没读到的数量当成零。
+     */
+    async function confirmWorkspaceDeletion(workspace: Workspace) {
+        try {
+            const [notes, requests] = await Promise.all([api.notesCount(workspace.id), api.httpCount(workspace.id)]);
+            if (notes.ok && requests.ok) {
+                setDialog({ kind: "ws-delete", workspace, noteCount: notes.data, apiCount: requests.data });
+                return;
+            }
+        } catch {
+            // IPC 不可用时同样保留工作区。
+        }
+        toast({ title: t("api.err.storage"), variant: "error" });
+    }
 
     return (
         <TooltipProvider>
@@ -1125,7 +1175,7 @@ export default function App() {
                             onRename={(workspace) => setDialog({ kind: "ws-rename", workspace })}
                             onChangeFolder={(workspace) => void changeWorkspaceFolder(workspace)}
                             onChangeColor={(workspace, color) => void changeWorkspaceColor(workspace, color)}
-                            onDelete={(workspace) => setDialog({ kind: "ws-delete", workspace })}
+                            onDelete={confirmWorkspaceDeletion}
                         />
 
                         {/* 收为图标条时保留添加入口。 */}
@@ -1406,6 +1456,16 @@ export default function App() {
                 />
 
                 <ConfirmDialog
+                    open={dialog.kind === "api-discard"}
+                    title={t("api.discardTitle")}
+                    description={t("api.discardClose")}
+                    confirmLabel={t("api.discard")}
+                    onClose={() => setDialog({ kind: "none" })}
+                    onConfirm={async () => {
+                        if (dialog.kind === "api-discard") dialog.close();
+                    }}
+                />
+                <ConfirmDialog
                     open={dialog.kind === "item-delete" || dialog.kind === "ws-delete"}
                     title={
                         dialog.kind === "ws-delete"
@@ -1421,9 +1481,13 @@ export default function App() {
                                   deletingWorkspaceItemCount > 0
                                       ? `${t("ws.deleteItemsPrefix")}${deletingWorkspaceItemCount}${t("ws.deleteItemsSuffix")}`
                                       : "",
-                                  deletingNoteCount > 0
-                                      ? `${t("ws.deleteItemsPrefix")}${deletingNoteCount}${t("ws.deleteNotesSuffix")}`
+                                  dialog.noteCount > 0
+                                      ? `${t("ws.deleteItemsPrefix")}${dialog.noteCount}${t("ws.deleteNotesSuffix")}`
                                       : "",
+                                  dialog.apiCount > 0
+                                      ? `${t("ws.deleteItemsPrefix")}${dialog.apiCount}${t("ws.deleteApiSuffix")}`
+                                      : "",
+                                  hasApiEdits(dialog.workspace.id) ? t("api.discardDelete") : "",
                               ]
                                   .filter(Boolean)
                                   .join(" ")

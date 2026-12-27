@@ -1,0 +1,52 @@
+body[data-mode="pin"] {
+    background: transparent;
+}
+.shot-pin {
+    width: 100%;
+    height: 100%;
+    position: relative;
+    cursor: move;
+    user-select: none;
+    touch-action: none;
+}
+.shot-pin img {
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.shot-pin [data-glyph] {
+    position: absolute;
+    cursor: text;
+}
+.shot-pin [data-selected="true"] {
+    background: #2596ff60;
+}
+.shot-pin[data-space="true"] [data-glyph] {
+    cursor: move;
+}
+.shot-pin small,
+.exit-pass {
+    position: absolute;
+    top: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px;
+    color: white;
+    background: #192630e8;
+    border-radius: 6px;
+}
+.shot-pin small {
+    font-size: var(--text-xs);
+    white-space: nowrap;
+    pointer-events: none;
+}
+.exit-pass {
+    display: grid;
+    place-items: center;
+    opacity: 0;
+    min-width: 32px;
+}
+.shot-pin:hover .exit-pass,
+.exit-pass:focus-visible {
+    opacity: 1;
+}

@@ -1,0 +1,282 @@
+/* 面板宽度随停靠分屏变化，断点按编辑区实际可用空间计算。 */
+.api-tool {
+    position: relative;
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    isolation: isolate;
+    background: var(--canvas);
+    color: var(--foreground);
+    font-size: var(--text-xs);
+}
+.api-tool .api-toolbar {
+    flex: none;
+    padding-inline: 10px;
+    -webkit-app-region: no-drag;
+}
+.api-tool .api-scopes {
+    padding-inline: 8px;
+    -webkit-app-region: no-drag;
+}
+.api-tool .api-scopes button {
+    font-size: var(--text-xs);
+    padding-inline: 10px;
+}
+.api-tree-pane {
+    z-index: 2;
+    position: relative;
+    max-width: 46%;
+    flex: none;
+    border-inline-end: 1px solid var(--line);
+}
+.api-tree-pane[data-drawer="true"] {
+    position: absolute;
+    inset: 0 auto 0 0;
+    max-width: 88%;
+    box-shadow: var(--elevation-overlay);
+}
+.api-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: rgb(0 0 0 / 18%);
+}
+.api-main {
+    container: api-main / inline-size;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+}
+.api-stack {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 320px;
+}
+.api-request-pane {
+    flex: none;
+    min-height: 178px;
+    max-height: calc(100% - 118px);
+}
+.api-split {
+    position: relative;
+    z-index: 1;
+    touch-action: none;
+    user-select: none;
+}
+.api-split::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+.api-split:is(:hover, :active)::after {
+    background: color-mix(in srgb, var(--primary) 50%, transparent);
+}
+.api-vertical {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -4px;
+    width: 7px;
+    cursor: col-resize;
+}
+.api-vertical::after {
+    inset-inline: 2px;
+}
+.api-horizontal {
+    flex: none;
+    height: 7px;
+    margin-block: -3px;
+    cursor: row-resize;
+    background: linear-gradient(transparent 3px, var(--line) 3px 4px, transparent 4px);
+}
+.api-horizontal::after {
+    inset-block: 2px;
+}
+.api-dirty {
+    display: inline-block;
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--primary);
+}
+.api-method,
+.api-method input {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--method-color, var(--muted-foreground));
+}
+.api-collection .api-method {
+    display: inline-block;
+    flex: none;
+    width: 47px;
+    font-size: var(--text-small);
+}
+.api-method-GET {
+    --method-color: var(--success);
+}
+.api-method-POST {
+    --method-color: var(--warning);
+}
+.api-method-PUT {
+    --method-color: var(--info);
+}
+.api-method-PATCH {
+    --method-color: color-mix(in srgb, var(--info) 40%, var(--destructive));
+}
+.api-method-DELETE {
+    --method-color: var(--destructive);
+}
+.api-method-HEAD {
+    --method-color: var(--muted-foreground);
+}
+.api-method-OPTIONS {
+    --method-color: color-mix(in srgb, var(--success) 55%, var(--info));
+}
+.api-address {
+    display: grid;
+    flex: none;
+    grid-template-columns: 104px minmax(90px, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px 7px;
+    overflow-x: auto;
+}
+.api-address > [data-slot] {
+    height: 30px;
+}
+.api-address .api-send {
+    min-width: 78px;
+    font-weight: 500;
+}
+.api-fields-grid {
+    min-width: 346px;
+}
+.api-fields-grid[data-files="true"] {
+    min-width: 453px;
+}
+.api-field-line {
+    display: grid;
+    grid-template-columns: 26px minmax(80px, 1fr) minmax(98px, 1.4fr) minmax(68px, 1fr) 25px;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-bottom: 1px solid var(--line);
+}
+.api-fields-grid[data-files="true"] .api-field-line {
+    grid-template-columns: 26px minmax(74px, 1fr) 76px minmax(120px, 1.4fr) minmax(68px, 0.9fr) 25px;
+}
+.api-field-line[data-disabled="true"] input:not(:focus) {
+    color: var(--dim-foreground);
+    text-decoration: line-through;
+}
+.api-field-label {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    background: var(--well);
+    color: var(--muted-foreground);
+    font-weight: 500;
+}
+.api-field-label span {
+    padding-inline-start: 8px;
+}
+.api-code-input {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+    background: var(--control-input-background);
+}
+.api-code-input:focus-within {
+    background: var(--control-input-focus-background);
+}
+.api-code-input pre,
+.api-code-input textarea,
+.api-preview {
+    margin: 0;
+    padding: 10px 14px;
+    tab-size: 2;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    line-height: 1.65;
+    font-variant-ligatures: none;
+    user-select: text;
+    cursor: text;
+}
+.api-code-input pre,
+.api-code-input textarea {
+    position: absolute;
+    inset: 0;
+    min-height: 0;
+    height: 100%;
+    width: 100%;
+    white-space: pre;
+    resize: none;
+    border: none;
+}
+.api-code-input pre {
+    overflow: hidden;
+    pointer-events: none;
+}
+.api-code-input textarea,
+.api-code-input textarea:focus {
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    caret-color: var(--foreground);
+}
+.api-code-input[data-highlight="true"] textarea {
+    color: transparent;
+}
+.api-code-input[data-highlight="true"] textarea::selection {
+    background: color-mix(in srgb, var(--primary) 28%, transparent);
+    color: transparent;
+}
+.api-metrics {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-inline-start: 8px;
+    font: 500 var(--text-xs) var(--font-mono);
+    color: var(--muted-foreground);
+    white-space: nowrap;
+}
+.api-metrics > :first-child {
+    font-weight: 600;
+}
+.api-preview {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.api-preview mark {
+    background: var(--warning);
+    color: var(--warning-foreground);
+}
+@container api-main (width < 435px) {
+    .api-address {
+        gap: 5px;
+        padding: 7px 6px;
+        grid-template-columns: 90px minmax(75px, 1fr) auto;
+    }
+    .api-address .api-send {
+        min-width: 48px;
+    }
+    .api-address .api-send svg,
+    .api-response .api-toolbar strong {
+        display: none;
+    }
+    .api-metrics {
+        gap: 6px;
+        padding-inline-start: 0;
+    }
+    .api-tool .api-scopes button {
+        padding-inline: 6px;
+    }
+}

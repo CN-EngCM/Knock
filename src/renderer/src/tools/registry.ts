@@ -14,6 +14,11 @@ import {
     SquareTerminal,
     StickyNote,
     Globe,
+    Cable,
+    Scan,
+    ScanText,
+    Image,
+    Pin,
     type LucideIcon,
 } from "lucide-react";
 import type { MessageKey } from "@/i18n/zh";
@@ -110,7 +115,28 @@ export const TOOLS: readonly ToolMeta[] = [
         // 和终端一样没有 Component：可多开，由 App 每次新开一块空白网页面板（见 components/WebPanel.tsx）
         Component: null,
     },
+    {
+        id: "api",
+        nameKey: "tool.api.name",
+        descKey: "tool.api.desc",
+        Icon: Cable,
+        Component: lazy(() => import("./ApiTool")),
+    },
+    {
+        id: "screenshot",
+        nameKey: "tool.screenshot.name",
+        descKey: "tool.screenshot.desc",
+        Icon: Scan,
+        Component: null,
+    },
 ];
+
+/** 搜索和工具集提供直接动作，首页只显示一张截图卡片。 */
+export const SHOT_ACTIONS = [
+    { action: "quick", label: "shot.quick", Icon: ScanText, keywords: ["ocr", "快速识字", "截图识字"] },
+    { action: "image", label: "shot.image", Icon: Image, keywords: ["图片OCR", "图转文字", "识别文字", "image ocr"] },
+    { action: "paste", label: "shot.paste", Icon: Pin, keywords: ["贴图", "pin"] },
+] as const;
 
 export function toolMeta(id: ToolId): ToolMeta {
     const meta = TOOLS.find((t) => t.id === id);

@@ -8,13 +8,19 @@ import { searchEverything, type FileHit, type FileSearchOptions } from "./everyt
 import { searchSpotlight } from "./spotlight";
 import { listDir, type DirEntry } from "./fileTree";
 import { applyHotkey, currentHotkey, readBlockApps, writeBlockApps } from "../hotkey";
+import { shotSettings, saveShotSettings } from "../shot/preferences";
+import { startShot, shotPermission } from "../shot/session";
+import { shotAction, type ShotSettings, type ShotConfig, type ShotAction } from "../shot/protocol";
 import { launchItem } from "./launcher";
 import { getPinState as readPinState } from "./pin";
 import { killSession, readTermConfig, resizeSession, spawnSession, writeSession } from "./pty";
 import { scanShortcuts, type Shortcut } from "./shortcuts";
 import { getSetting, setSetting } from "./util/settings";
 import { dataDir } from "./util/dataDir";
-import { withNativeDialog } from "./util/nativeDialog";
+import { confirmApiDiscard, withNativeDialog } from "./util/nativeDialog";
+import { countRequests, finishCollectionSaves, loadCollection, saveCollection } from "./apiCollection";
+import { clearHttpRuns, releaseHttpRun, sendHttpRequest, type HttpErrorReason } from "./httpRequest";
+import { saveHttpResponse, type HttpResponse } from "./httpResponse";
 import {
     DB_NAME,
     FAVICONS_NAME,
@@ -41,7 +47,7 @@ import {
 } from "./workspaces";
 import { countNotes, createNote, deleteNote, listNotes, openImage as noteOpenImage, updateNote } from "./notes";
 import { youdaoTranslate, type TranslateResult } from "./youdao";
-import { app, clipboard, dialog, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, shell, type OpenDialogOptions } from "electron";
 import * as wifi from "./wifi";
 import { WifiFault } from "./wifiNative";
 import { wifiSaveSchema } from "./schemas";
@@ -54,6 +60,9 @@ import {
     aiChatStopSchema,
     aiModelConfigSchema,
     aiModelsSchema,
+    httpCollectionSchema,
+    httpRunIdSchema,
+    httpSendSchema,
     changeDataDirSchema,
     clipPasteSchema,
     createExpertSchema,
@@ -95,6 +104,8 @@ import {
     type FontConfig,
     type FontPatch,
     type HotkeyId,
+    type HttpNode,
+    type HttpRequest,
     type Item,
     type CreateItemInput,
     type FileSearchInput,
@@ -120,6 +131,8 @@ import {
 // 转发，入参必须当作不可信数据对待）。
 
 export type ApiError =
+    | { kind: "shot"; reason: "busy" | "empty" | "permission" | "failed" } // 截图窗口、剪贴板和本机偏好错误
+    | { kind: "http"; reason: HttpErrorReason } // API 测试的连接、凭据或本地读写失败，HTTP 错误状态保留在响应中
     | { kind: "wifi"; code: string; detail: number }
     | { kind: "bad-request" } // 入参校验失败
     | { kind: "not-found" } // 目标条目/专家不存在，或 AI 模型配置未命中
@@ -152,6 +165,14 @@ ensureSeeded();
 ensureWorkspacesSeeded();
 
 export interface MpApi {
+    /** @returns 截图偏好和本次未注册成功的快捷键。 */
+    getShotSettings(): Promise<ApiResult<ShotSettings>>;
+    /** @param config 完整设置。 @returns 实际生效的设置。 */
+    setShotSettings(config: ShotConfig): Promise<ApiResult<ShotSettings>>;
+    /** @param action 来自工具箱或搜索的截图动作。 @returns 是否已接收。 */
+    startShot(action: ShotAction): Promise<ApiResult<null>>;
+    /** @param kind macOS 权限类型。 @returns 打开系统设置的结果。 */
+    shotPermission(kind: "screen" | "accessibility"): Promise<ApiResult<null>>;
     /** 常用无线网络，不返回密码。 */
     getWifiConfig(): Promise<ApiResult<import("./schemas").WifiConfig>>;
     saveWifiConfig(input: import("./schemas").WifiSave): Promise<ApiResult<import("./schemas").WifiConfig>>;
@@ -233,12 +254,12 @@ export interface MpApi {
     listDir(workspaceId: number, dir: string): Promise<ApiResult<{ entries: DirEntry[] }>>;
     pickDirectory(defaultPath?: string): Promise<ApiResult<string | null>>;
     /** 原生文件选择框（条目编辑目标「浏览…」用）：app = 过滤可执行文件，path = 文件/文件夹皆可选，
-     *  script = 只放行 .ps1；defaultPath 是起始目录；取消返回 null */
-    pickFile(purpose: "app" | "path" | "script", defaultPath?: string): Promise<ApiResult<string | null>>;
+     *  script 只放行 .ps1，upload 只选择上传文件。取消返回 null。 */
+    pickFile(purpose: "app" | "path" | "script" | "upload", defaultPath?: string): Promise<ApiResult<string | null>>;
     // ── 数据目录（设置页展示与迁移）：目录由默认根下的指针文件决定（dataLocation.ts）──
     /** dir = 当前生效数据目录；isDefault = 是否就在默认根（决定「恢复默认」按钮显隐） */
     getDataDir(): Promise<ApiResult<{ dir: string; isDefault: boolean }>>;
-    /** 迁移数据目录：null = 恢复默认。成功即 relaunch+exit（本调用不会有返回）；失败返回 error，可原样重试 */
+    /** 迁移数据目录，null 恢复默认。迁移成功时重启，取消时返回 ok，失败返回 error。 */
     changeDataDir(target: string | null): Promise<ApiResult<null>>;
     // ── 有道翻译（工具 translate）：请求在主进程发（渲染进程直连被 CORS 拦，密钥也不进渲染包）；
     //    密钥存 settings 表，每次翻译现读现签，设置页改完即生效 ──
@@ -259,6 +280,18 @@ export interface MpApi {
     /** 对话增量走 mp:ai-event 事件下行（照 pty 模式），此契约只交付 streamId；模型 id 未命中按 not-found */
     aiChat(input: AiChatInput): Promise<ApiResult<{ streamId: number }>>;
     aiChatStop(streamId: number): Promise<ApiResult<null>>;
+    /** 只返回指定工作区的已保存接口和文件夹。 */
+    httpCollection(workspaceId: number): Promise<ApiResult<HttpNode[]>>;
+    /** 工作区删除确认框中的接口数。 */
+    httpCount(workspaceId: number): Promise<ApiResult<number>>;
+    /** 显式保存当前接口或更新树结构。 */
+    httpSave(workspaceId: number, nodes: HttpNode[]): Promise<ApiResult<null>>;
+    /** 返回同一次发送的响应预览，完整内容留在主进程。 */
+    httpSend(id: string, request: HttpRequest): Promise<ApiResult<HttpResponse>>;
+    /** 取消正在发送的请求或释放完成的响应。 */
+    httpRelease(id: string): Promise<ApiResult<null>>;
+    /** 由用户选择保存位置，返回是否写入。 */
+    httpDownload(id: string): Promise<ApiResult<boolean>>;
     // ── 便签（工具 notes）：按工作区隔离；图片字节落数据目录 notes/，经 mpimg://note/<图片id> 读取 ──
     /** 该工作区全部便签（创建时间倒序，含图片列表，不分页） */
     notesList(workspaceId: number): Promise<ApiResult<Note[]>>;
@@ -306,6 +339,17 @@ function guard<T>(
 }
 
 export const apiHandlers: ApiHandlers = {
+    getShotSettings: async () => ({ ok: true, data: shotSettings() }),
+    setShotSettings: async (config) => saveShotSettings(config),
+    startShot: async (action) => {
+        const value = guard(shotAction, action);
+        if (!value) return badRequest;
+        return startShot(value, true);
+    },
+    shotPermission: async (kind) => {
+        if (process.platform !== "darwin" || (kind !== "screen" && kind !== "accessibility")) return badRequest;
+        return shotPermission(kind);
+    },
     getWifiConfig: async () => ({ ok: true, data: wifi.getWifiConfig() }),
     saveWifiConfig: async (input) => {
         const parsed = wifiSaveSchema.safeParse(input);
@@ -679,12 +723,15 @@ export const apiHandlers: ApiHandlers = {
                 : v.purpose === "app" && process.platform === "win32"
                   ? [{ name: "EXE / LNK / BAT / CMD", extensions: ["exe", "lnk", "bat", "cmd"] }]
                   : undefined;
+        const options: OpenDialogOptions = {
+            properties: v.purpose === "path" ? ["openFile", "openDirectory"] : ["openFile"],
+            filters,
+            defaultPath: v.defaultPath || undefined,
+        };
+        // 文件行的选择框绑定编辑窗口，避免选择期间切到另一条接口。
+        const parent = v.purpose === "upload" ? BrowserWindow.getFocusedWindow() : null;
         const r = await withNativeDialog(() =>
-            dialog.showOpenDialog({
-                properties: v.purpose === "path" ? ["openFile", "openDirectory"] : ["openFile"],
-                filters,
-                defaultPath: v.defaultPath || undefined,
-            }),
+            parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options),
         );
         return { ok: true, data: r.canceled ? null : (r.filePaths[0] ?? null) };
     },
@@ -709,6 +756,8 @@ export const apiHandlers: ApiHandlers = {
         // 目标准入：自定义目录须「空或不存在」；默认根只要求没有旧 mypage.db
         //（它常混有 Electron 历史杂项，严格空判会让「恢复默认」永远失败）
         if (!canAcceptAsDataDir(dest)) return { ok: false, error: { kind: "data-dir", reason: "occupied" } };
+        if (!confirmApiDiscard("migrate")) return { ok: true, data: null };
+        if (!(await finishCollectionSaves())) return { ok: false, error: { kind: "data-dir", reason: "failed" } };
 
         try {
             mkdirSync(dest, { recursive: true });
@@ -764,6 +813,7 @@ export const apiHandlers: ApiHandlers = {
         }
         // 会话数据刷盘：cookie 默认攒一阵才写，exit 不等；不刷的话重启后搬过去的是旧登录态
         await flushBrowserData();
+        clearHttpRuns();
         app.relaunch();
         app.exit(0);
         return { ok: true, data: null }; // exit(0) 立即生效，实际到不了这里
@@ -851,6 +901,34 @@ export const apiHandlers: ApiHandlers = {
         const v = guard(aiChatStopSchema, { streamId });
         if (!v) return badRequest;
         return stopChat(v.streamId);
+    },
+
+    httpCollection: async (workspaceId) => {
+        const v = guard(workspaceIdSchema, { id: workspaceId });
+        return v ? loadCollection(v.id) : badRequest;
+    },
+    httpCount: async (workspaceId) => {
+        const v = guard(workspaceIdSchema, { id: workspaceId });
+        return v ? countRequests(v.id) : badRequest;
+    },
+    httpSave: async (workspaceId, nodes) => {
+        const v = guard(workspaceIdSchema, { id: workspaceId });
+        const parsed = guard(httpCollectionSchema, nodes);
+        return v && parsed ? saveCollection(v.id, parsed) : badRequest;
+    },
+    httpSend: async (id, request) => {
+        const v = guard(httpSendSchema, { id, request });
+        return v ? sendHttpRequest(v.id, v.request) : badRequest;
+    },
+    httpRelease: async (id) => {
+        const v = guard(httpRunIdSchema, id);
+        if (!v) return badRequest;
+        releaseHttpRun(v);
+        return { ok: true, data: null };
+    },
+    httpDownload: async (id) => {
+        const v = guard(httpRunIdSchema, id);
+        return v ? saveHttpResponse(v) : badRequest;
     },
 
     // ── 便签：入口只做 zod 校验与转发，业务在 server/notes.ts ──

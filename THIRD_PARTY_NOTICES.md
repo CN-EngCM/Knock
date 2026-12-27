@@ -2,6 +2,17 @@
 
 本文件记录敲敲（Knock）实际复制的第三方代码与配色来源。组件源码接入自 GaN.UI（`D:\MyCode\GaN.UI`，源码基线 v1.5.4，提交 `0edf835`），声明条目随复制范围保留。
 
+## 本地文字识别
+
+PaddlePaddle PP-OCRv5 mobile 模型采用 Apache License 2.0。模型原文件随工具分发，字符表从识别模型的 `inference.yml` 中按原顺序提取。许可文件位于 `assets/PaddleOCR-LICENSE.txt`。
+
+| 文件 | 来源 | SHA-256 |
+| --- | --- | --- |
+| `det.onnx` | [PP-OCRv5_mobile_det_onnx](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/tree/e6f4fa85f00e168c862bc462aebca69eef9b3d3d) | `a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d` |
+| `rec.onnx` | [PP-OCRv5_mobile_rec_onnx](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/tree/ed152b8b495f84de93cda5709d768548a9127622) | `da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092` |
+
+[ONNX Runtime Web](https://github.com/microsoft/onnxruntime/tree/v1.31.1/js/web) 由 Microsoft Corporation 提供，采用 MIT 许可。随附声明位于 `assets/onnxruntime-LICENSE.txt` 和 `assets/onnxruntime-ThirdPartyNotices.txt`。
+
 ## shadcn/ui
 
 `src/renderer/src/components/ui/` 下的界面组件（button / input / input-group / label / textarea / select / switch / dialog / alert-dialog / context-menu / menu / tooltip / kbd / empty / spinner / sonner / tabs / badge / card / field / item / marker / separator / toolbar / statusbar / progress / toggle / toggle-group / alert / titlebar / action-bar / combobox / tree / dock-layout）改自 shadcn/ui 的 Radix Nova 注册表源码。来源：https://github.com/shadcn-ui/ui
