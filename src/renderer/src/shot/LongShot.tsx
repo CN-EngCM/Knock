@@ -7,7 +7,7 @@ import type { MessageKey } from "@/i18n";
 import type { Rect } from "../../../main/shot/protocol";
 import { send, encode } from "./bridge";
 import { compose, decode, type Mark, type Photo } from "./drawing";
-import { appendFrame, displacement, signature } from "./stitch";
+import { appendFrame, cropLongImage, displacement, signature, type LongImage } from "./stitch";
 
 type Props = {
     /** 只采集用户明确框出的区域。 */
@@ -31,7 +31,7 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
     const [busy, setBusy] = useState(false);
     const [frozen, setFrozen] = useState(false);
     const preview = useRef<HTMLDivElement>(null);
-    const output = useRef<HTMLCanvasElement | null>(null);
+    const output = useRef<LongImage | null>(null);
     const direction = useRef(false);
     const automatic = useRef(false);
     const finishMode = useRef<"sample" | "preview" | null>(null);
@@ -56,11 +56,14 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
         let stopped = false;
         let timer: ReturnType<typeof setTimeout>;
         let stalled = 0;
+        // 采样逐帧串行执行，配准和拼接完成后就能复用同一张选区画布。
+        let sample: HTMLCanvasElement | null = null;
         try {
             const raw = compose(photos, rect);
             previous.current = signature(raw, false);
-            output.current = marks.length ? compose(photos, rect, marks, raw) : raw;
-            preview.current?.replaceChildren(output.current);
+            const canvas = marks.length ? compose(photos, rect, marks, raw) : raw;
+            output.current = { canvas, width: canvas.width, height: canvas.height };
+            preview.current?.replaceChildren(canvas);
         } catch {
             onCancel();
             return;
@@ -88,15 +91,14 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
                 }
                 if (!result.frames) throw new Error("frame");
                 const frames = await Promise.all(result.frames.map(decode));
-                let canvas: HTMLCanvasElement;
                 try {
                     if (finished()) return;
-                    canvas = compose(frames, rect);
+                    sample = compose(frames, rect, [], sample);
                 } finally {
                     for (const frame of frames) frame.image.close();
                 }
                 const horizontal = direction.current;
-                const next = signature(canvas, horizontal);
+                const next = signature(sample, horizontal);
                 const shift = displacement(previous.current!, next);
                 if (shift < 0) {
                     toggleAuto(false);
@@ -115,7 +117,7 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
                     }
                     return;
                 }
-                output.current = appendFrame(output.current!, canvas, shift, horizontal);
+                output.current = appendFrame(output.current!, sample, shift, horizontal);
                 matched = true;
                 setPartial(false);
                 setExtended(true);
@@ -123,7 +125,8 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
                 previous.current = next;
                 setHint("shot.rolling");
                 setSize(`${output.current.width} × ${output.current.height}`);
-                preview.current?.replaceChildren(output.current);
+                if (preview.current?.firstChild !== output.current.canvas)
+                    preview.current?.replaceChildren(output.current.canvas);
             } catch (error) {
                 toggleAuto(false);
                 setHint(error instanceof RangeError ? "shot.scrollLimit" : "shot.captureError");
@@ -180,7 +183,8 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
     async function exportPreview() {
         setFrozen(true);
         try {
-            const png = new Uint8Array(await (await encode(output.current!)).arrayBuffer());
+            const canvas = cropLongImage(output.current!);
+            const png = new Uint8Array(await (await encode(canvas)).arrayBuffer());
             if ((await send({ op: "finish", png })).error) setHint("shot.failed");
         } catch {
             setHint("shot.scrollLimit");

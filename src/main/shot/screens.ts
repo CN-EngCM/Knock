@@ -87,7 +87,7 @@ export async function captureScreens(cursor: boolean, region?: Rect): Promise<Fr
     if (process.platform === "win32") {
         try {
             const { capture } = await import("./windows");
-            return parts.map(({ bounds, scale }) => ({ bounds, scale, png: capture(bounds, cursor) }));
+            return parts.map(({ bounds, scale }) => ({ bounds, scale, bitmap: capture(bounds, cursor) }));
         } catch (error) {
             console.warn("[shot] GDI", error);
         }

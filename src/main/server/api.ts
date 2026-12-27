@@ -10,6 +10,7 @@ import { listDir, type DirEntry } from "./fileTree";
 import { applyHotkey, currentHotkey, readBlockApps, writeBlockApps } from "../hotkey";
 import { shotSettings, saveShotSettings } from "../shot/preferences";
 import { startShot, shotPermission } from "../shot/session";
+import { configureClipWatch } from "../clipWatch";
 import { launchItem } from "./launcher";
 import { getPinState as readPinState } from "./pin";
 import { killSession, readTermConfig, resizeSession, spawnSession, writeSession } from "./pty";
@@ -599,7 +600,7 @@ export const apiHandlers: ApiHandlers = {
         return { ok: true, data: readToolAliases() };
     },
 
-    // ── 剪贴板素材时限：主进程 clipWatch 每次呼出直接读库，无需通知 ──
+    // 剪贴板时限保存成功后同步更新监视器，关闭时停止轮询。
     getClipPaste: async () => {
         const n = Number(getSetting("clipPasteWindow", "5"));
         return { ok: true, data: { seconds: Number.isFinite(n) ? Math.min(60, Math.max(0, n)) : 5 } };
@@ -608,6 +609,7 @@ export const apiHandlers: ApiHandlers = {
         const v = guard(clipPasteSchema, { seconds });
         if (!v) return badRequest;
         setSetting("clipPasteWindow", String(v.seconds));
+        configureClipWatch(v.seconds);
         return { ok: true, data: { seconds: v.seconds } };
     },
 

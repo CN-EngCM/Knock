@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEven
 import { contains, intersection } from "../../../shotGeometry";
 import type { Point, Rect, ShotStart } from "../../../main/shot/protocol";
 import { useI18n } from "@/i18n/useI18n";
-import { encode, pngBlob, send } from "./bridge";
-import { clamp, compose, decode, outputScale, region, union, visibleRect, type Mark, type Photo } from "./drawing";
+import { encode, send } from "./bridge";
+import { clamp, compose, readBitmap, outputScale, region, union, visibleRect, type Mark, type Photo } from "./drawing";
 import { Lens, edges, inspectPixel, move, resize, useTarget, type Edge, type Overlay } from "./selection";
 import { Toolbar, initialBrush, type Action, type Brush } from "./Toolbar";
 import { LongShot } from "./LongShot";
@@ -46,8 +46,7 @@ export function Editor({ start }: { start: ShotStart }) {
     useEffect(() => {
         let image: ImageBitmap | undefined;
         const load = async () => {
-            if (!view.png) throw new Error("image");
-            image = await createImageBitmap(pngBlob(view.png));
+            image = await readBitmap(view);
             const screen =
                 "frames" in view
                     ? view.frames[view.index]
@@ -118,10 +117,10 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
             }
             let photo = others.current.get(i);
             if (!photo) {
-                photo = send({ op: "screen", index: i }).then(({ png }) => {
-                    if (!png) throw new Error("screen");
-                    return decode({ ...screen, png });
-                });
+                photo = send({ op: "screen", index: i }).then(async (result) => ({
+                    ...screen,
+                    image: await readBitmap(result),
+                }));
                 others.current.set(i, photo);
                 void photo.catch(() => others.current.delete(i));
             }

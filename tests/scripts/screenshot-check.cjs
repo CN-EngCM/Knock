@@ -26,6 +26,7 @@ ipcMain.handle("mp:shot", async (event, command) => {
             ? {
                   ...source,
                   png: source.frames[source.index].png,
+                  bitmap: source.frames[source.index].bitmap,
                   frames: source.frames.map(({ bounds, scale }) => ({ bounds, scale })),
               }
             : source;
@@ -33,7 +34,8 @@ ipcMain.handle("mp:shot", async (event, command) => {
     }
     if (command.op === "screen") {
         item.requests.push(command.index);
-        return { png: item.view.frames[command.index].png };
+        const { png, bitmap } = item.view.frames[command.index];
+        return { png, bitmap };
     }
     if (command.op === "frame") return { frames: [await item.sample(command.scroll)] };
     if (command.op === "pass") return command.value ? { point: { x: 300, y: 4 } } : {};
@@ -96,6 +98,17 @@ async function fixture(run, width, height, paint) {
 function frame(png, scale = 1, x = 0) {
     const { width, height } = nativeImage.createFromBuffer(png).getSize();
     return { bounds: { x, y: 0, width: width / scale, height: height / scale }, png, scale };
+}
+
+/** @param png 不透明的合成图。 @param scale 屏幕缩放。 @returns 与 Windows 原生截图通路一致的位图帧。 */
+function bitmapFrame(png, scale = 1) {
+    const image = nativeImage.createFromBuffer(png);
+    const { width, height } = image.getSize();
+    return {
+        bounds: { x: 0, y: 0, width: width / scale, height: height / scale },
+        scale,
+        bitmap: { width, height, bgra: image.toBitmap() },
+    };
 }
 
 /** @param page 隐藏的测试窗口。 @returns 单击指定的窗口内坐标，不移动系统鼠标。 */
@@ -216,20 +229,21 @@ async function checkLong(run, key, horizontal) {
         for(let y=0;y<1200;y+=20){const i=y/20+${offset};g.fillText("No."+i+" sample "+(i*71723)+" product code: "+(i*4951)+"  "+(i*1276)+" ms",25,y+15)}`,
         );
     const [first, second, last] = await Promise.all([paint(0), paint(5), paint(10)]);
-    const page = await open({ mode: "capture", index: 0, group: "list", targets: [], frames: [frame(first)] });
+    const makeFrame = horizontal ? bitmapFrame : frame;
+    const page = await open({ mode: "capture", index: 0, group: "list", targets: [], frames: [makeFrame(first)] });
     let ready = !horizontal,
         step = 0,
         release;
     page.item.sample = async (scroll) => {
         assert.equal(scroll, "manual");
-        if (!ready) return frame(first);
+        if (!ready) return makeFrame(first);
         step++;
-        if (step === 1) return frame(second);
+        if (step === 1) return makeFrame(second);
         if (step === 2)
             await new Promise((resolve) => {
                 release = resolve;
             });
-        return frame(last);
+        return makeFrame(last);
     };
     await key(page, "a", true);
     await until(() => page.run("!!document.querySelector('.shot-selection')"), "等待选区");
@@ -245,15 +259,24 @@ async function checkLong(run, key, horizontal) {
     }
     await until(() => release, "没有开始读取延迟帧");
     const axis = horizontal ? "width" : "height";
-    assert.equal(
-        await page.run(`document.querySelector('.shot-long-preview canvas').${axis}`),
-        1300,
-        "行间空白不能判为静止",
-    );
+    const preview = await page.run(`(() => {
+        const canvas = document.querySelector('.shot-long-preview canvas');
+        window.firstCanvas = canvas;
+        return { size: document.querySelector('.shot-long header span').textContent,
+            capacity: canvas.${axis}, crop: getComputedStyle(canvas).getPropertyValue('object-view-box') };
+    })()`);
+    assert.equal(preview.size, horizontal ? "1300 × 620" : "620 × 1300", "行间空白不能判为静止");
+    assert.ok(preview.capacity >= 1400);
+    const spare = preview.capacity - 1300;
+    assert.equal(preview.crop, horizontal ? `inset(0px ${spare}px 0px 0px)` : `inset(0px 0px ${spare}px)`);
     await page.run("document.querySelector('.shot-long>div:last-child button:last-child').click()");
     release();
     const finished = await until(() => actions.shift(), "未等到拼接结果");
     assert.equal(finished.op, "finish");
+    assert.ok(
+        await page.run("window.firstCanvas === document.querySelector('.shot-long-preview canvas')"),
+        "空间足够时应复用画布",
+    );
     assert.ok(step >= 3, "完成前应在延迟帧之后再补采静止帧");
     const output = nativeImage.createFromBuffer(Buffer.from(finished.png));
     assert.equal(output.getSize()[axis], 1400);
@@ -290,7 +313,7 @@ async function check() {
         index: 0,
         targets: [],
         group: "check",
-        frames: [frame(left, 1, -240), frame(right, 1.5)],
+        frames: [frame(left, 1, -240), bitmapFrame(right, 1.5)],
     };
     const first = await open(screen),
         second = await open({ ...screen, index: 1 });
@@ -316,7 +339,7 @@ async function check() {
     first.win.destroy();
     second.win.destroy();
     console.log("通过：负坐标、100% 与 150% 混合缩放、跨窗同步、相邻像素无缝");
-    const precise = await open({ ...screen, frames: [frame(pixels, 2)] });
+    const precise = await open({ ...screen, frames: [bitmapFrame(pixels, 2)] });
     await precise.run(
         "document.querySelector('.shot-stage').dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:100.5,clientY:100.5}))",
     );
@@ -360,7 +383,10 @@ async function check() {
         await until(() => list.run("!!document.querySelector('.shot-selection')"), "未建立等高列表选区");
         await key(list, "l");
         await until(
-            () => list.run(`document.querySelector('.shot-long-preview canvas')?.height===${height + line * rows}`),
+            () =>
+                list.run(
+                    `document.querySelector('.shot-long header span')?.textContent === '56 × ${height + line * rows}'`,
+                ),
             `行高 ${line} 的列表拼接尺寸错误`,
         );
         list.win.destroy();

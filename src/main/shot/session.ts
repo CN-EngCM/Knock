@@ -132,8 +132,9 @@ async function freeze(current: Capture, action: "capture" | "quick"): Promise<vo
     const group = randomUUID();
     current.frames = frames;
     const screens = frames.map(({ bounds, scale }) => ({ bounds, scale }));
-    frames.forEach(({ bounds, png }, index) => {
-        const popup = createPopup({ mode: action, group, index, frames: screens, png, targets }, bounds);
+    frames.forEach((frame, index) => {
+        const pixels = frame.bitmap ? { bitmap: frame.bitmap } : { png: frame.png };
+        const popup = createPopup({ mode: action, group, index, frames: screens, ...pixels, targets }, frame.bounds);
         current.layers.add(popup);
         popup.win.once("closed", () => {
             if (active === current) end(true);
@@ -259,7 +260,8 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
         case "screen": {
             if (!active?.layers.has(popup)) return { error: "failed" };
             const frame = active.frames[command.index];
-            return frame ? { png: frame.png } : { error: "failed" };
+            if (!frame) return { error: "failed" };
+            return frame.bitmap ? { bitmap: frame.bitmap } : { png: frame.png };
         }
         case "pinOutput":
             return view.mode === "pin" ? outputImage(popup, command) : { error: "failed" };

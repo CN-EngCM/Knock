@@ -1,8 +1,8 @@
 import { intersection, pixelRect } from "../../../shotGeometry";
-import type { Frame, Point, Rect } from "../../../main/shot/protocol";
+import type { Frame, Point, Rect, ScreenArea, ShotResult } from "../../../main/shot/protocol";
 import { pngBlob } from "./bridge";
 
-export type Photo = Omit<Frame, "png"> & {
+export type Photo = ScreenArea & {
     /** 原屏幕像素，绘制时不受当前窗口缩放比例影响。 */
     image: ImageBitmap;
 };
@@ -20,9 +20,35 @@ export type Mark = {
     label?: string;
 };
 
+/**
+ * @param source 截图会话提供的原生位图或 PNG。
+ * @returns 由浏览器读取原生颜色通道、可直接绘制的图像。
+ */
+export async function readBitmap(source: Pick<ShotResult, "bitmap" | "png">): Promise<ImageBitmap> {
+    const { bitmap, png } = source;
+    if (!bitmap) {
+        if (!png) throw new Error("image");
+        return createImageBitmap(pngBlob(png));
+    }
+    // 交给浏览器接管此窗口收到的副本，主进程仍持有跨屏合成需要的原始像素。
+    const options = {
+        format: "BGRA" as const,
+        codedWidth: bitmap.width,
+        codedHeight: bitmap.height,
+        timestamp: 0,
+        transfer: [bitmap.bgra.buffer],
+    };
+    const frame = new VideoFrame(bitmap.bgra, options);
+    try {
+        return await createImageBitmap(frame);
+    } finally {
+        frame.close();
+    }
+}
+
 /** @param frame 主进程拍下的屏幕。 @returns 解码后的图像。 */
 export async function decode(frame: Frame): Promise<Photo> {
-    return { bounds: frame.bounds, scale: frame.scale, image: await createImageBitmap(pngBlob(frame.png)) };
+    return { bounds: frame.bounds, scale: frame.scale, image: await readBitmap(frame) };
 }
 
 /** @param a 起点。 @param b 终点。 @returns 正反向拖动都得到正尺寸的选区。 */
@@ -62,15 +88,19 @@ export function clamp(n: number, min: number, max: number): number {
 }
 
 /** @param rect 选区。 @param photos 原屏。 @returns 跨缩放屏按最清晰的一侧合成，单屏按原生比例。 */
-export function outputScale(rect: Rect, photos: Omit<Frame, "png">[]): number {
+export function outputScale(rect: Rect, photos: ScreenArea[]): number {
     const scales = photos.filter((p) => intersection(p.bounds, rect)).map((p) => p.scale);
     return scales.length ? Math.max(...scales) : 1;
 }
 
+/** 多屏合成与长图扩容共用单边尺寸和像素总量限制。 */
+export const MAX_CANVAS_EDGE = 32760;
+export const MAX_CANVAS_PIXELS = 80_000_000;
+
 /** @param w 物理宽度。 @param h 物理高度。 @returns 通过内存和尺寸检查的画布。 */
 export function canvasOf(w: number, h: number): HTMLCanvasElement {
-    // 为三个高分屏的混合缩放合成留出空间，同时限制异常长图的单帧内存。
-    if (w < 1 || h < 1 || w > 32760 || h > 32760 || w * h > 80_000_000) throw new RangeError("image");
+    if (w < 1 || h < 1 || w > MAX_CANVAS_EDGE || h > MAX_CANVAS_EDGE || w * h > MAX_CANVAS_PIXELS)
+        throw new RangeError("image");
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;

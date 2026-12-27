@@ -1,7 +1,7 @@
-import { nativeImage, screen } from "electron";
+import { screen } from "electron";
 import koffi from "koffi";
 import { pixelRect } from "../../shotGeometry";
-import type { Point, Rect, Target } from "./protocol";
+import type { Point, Rect, ScreenBitmap, Target } from "./protocol";
 
 const user = koffi.load("user32.dll"),
     gdi = koffi.load("gdi32.dll");
@@ -78,8 +78,8 @@ function paintCursor(dc: bigint, origin: Point): void {
     }
 }
 
-/** @param bounds 单个显示器内的矩形。 @param cursor 是否叠加实际光标。 @returns 原始分辨率的 PNG。 */
-export function capture(bounds: Rect, cursor: boolean): Buffer {
+/** @param bounds 单个显示器内的矩形。 @param cursor 是否叠加实际光标。 @returns 交给遮罩或滚动采样的原生位图。 */
+export function capture(bounds: Rect, cursor: boolean): ScreenBitmap {
     // 只读选区的像素，长截图不必反复复制、缩小整个桌面。
     // 系统的矩形转换会向两侧取整，在 125% 缩放时可能凭空多出一行。
     // 起点按所属屏转换，尺寸保持固定，拼接时无需再对整帧做一次插值。
@@ -109,9 +109,9 @@ export function capture(bounds: Rect, cursor: boolean): Buffer {
         info.writeUInt16LE(32, 14);
         const bgra = Buffer.alloc(width * height * 4);
         if (readBits(dc, bitmap, 0, height, bgra, info, 0) !== height) throw new Error("GetDIBits");
-        // GDI 的第四个字节没有 alpha 语义，交给 NativeImage 前统一设为不透明。
+        // GDI 的第四个字节没有 alpha 语义，直接交给浏览器前统一设为不透明。
         for (let i = 3; i < bgra.length; i += 4) bgra[i] = 255;
-        return nativeImage.createFromBitmap(bgra, { width, height }).toPNG();
+        return { width, height, bgra };
     } finally {
         if (bitmap) dispose(koffi.address(bitmap));
         if (dc) deleteDC(dc);

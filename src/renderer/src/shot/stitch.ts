@@ -1,4 +1,4 @@
-import { canvasOf } from "./drawing";
+import { canvasOf, MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS } from "./drawing";
 
 /** 每行保留多个横向灰度样本，横向长图交换行列，沿用同一套对齐算法。 */
 export const samples = 56;
@@ -66,22 +66,42 @@ export function displacement(previous: Uint8Array, next: Uint8Array): number {
     return best;
 }
 
+export interface LongImage {
+    /** 允许沿滚动方向预留空间的拼接画布。 */
+    canvas: HTMLCanvasElement;
+    /** 已拼入的实际像素宽度。 */
+    width: number;
+    /** 已拼入的实际像素高度。 */
+    height: number;
+}
+
 /** @param previous 上一张已拼接长图。 @param next 已匹配的当前画面。 @param shift 新增长度。 @param horizontal 是否横向。 @returns 接缝取重叠区中间，避免重复固定的头尾栏。 */
 export function appendFrame(
-    previous: HTMLCanvasElement,
+    previous: LongImage,
     next: HTMLCanvasElement,
     shift: number,
     horizontal: boolean,
-): HTMLCanvasElement {
+): LongImage {
     const width = previous.width + (horizontal ? shift : 0);
     const height = previous.height + (horizontal ? 0 : shift);
-    const output = canvasOf(width, height);
-    const ctx = output.getContext("2d")!;
+    let canvas = previous.canvas;
+    // 按 1.5 倍扩容，只有空间用完时才复制旧图。超出上限时保留上一帧供用户导出。
+    if (width > canvas.width || height > canvas.height) {
+        const required = horizontal ? width : height;
+        const limit = Math.min(MAX_CANVAS_EDGE, Math.floor(MAX_CANVAS_PIXELS / (horizontal ? height : width)));
+        if (required > limit) throw new RangeError("image");
+        const capacity = Math.min(
+            limit,
+            Math.max(required, Math.ceil((horizontal ? canvas.width : canvas.height) * 1.5)),
+        );
+        canvas = horizontal ? canvasOf(capacity, height) : canvasOf(width, capacity);
+        canvas.getContext("2d")!.drawImage(previous.canvas, 0, 0);
+    }
+    const ctx = canvas.getContext("2d")!;
     const overlap = (horizontal ? next.width : next.height) - shift;
     // 首帧可能含有马赛克。后续原始帧只能追加在首帧之后，禁止覆盖已处理的区域。
     const first = horizontal ? next.width : next.height;
     const cut = Math.max(Math.floor(overlap / 2), first * 2 - (horizontal ? width : height));
-    ctx.drawImage(previous, 0, 0);
     const x = horizontal ? cut : 0,
         y = horizontal ? 0 : cut;
     ctx.drawImage(
@@ -95,5 +115,15 @@ export function appendFrame(
         next.width - x,
         next.height - y,
     );
-    return output;
+    // 预览按有效区域适配窗口，预留空间不参与缩放，也不进入最终文件。
+    canvas.style.setProperty("object-view-box", `inset(0 ${canvas.width - width}px ${canvas.height - height}px 0)`);
+    return { canvas, width, height };
+}
+
+/** @param image 已冻结的长图。 @returns 与预览尺寸完全相同的导出画布。 */
+export function cropLongImage({ canvas, width, height }: LongImage): HTMLCanvasElement {
+    if (canvas.width === width && canvas.height === height) return canvas;
+    const result = canvasOf(width, height);
+    result.getContext("2d")!.drawImage(canvas, 0, 0);
+    return result;
 }

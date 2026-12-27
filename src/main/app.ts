@@ -13,7 +13,7 @@ import { killAllSessions, setPtySink } from "./server/pty";
 import { setAiSink } from "./server/ai";
 import { setWifiSink, shutdownWifi } from "./server/wifi";
 import { serveNoteImage } from "./server/notes";
-import { freshClipboardText, startClipWatch } from "./clipWatch";
+import { configureClipWatch, freshClipboardText } from "./clipWatch";
 import { initHotkey, isBlockedByForeground, shutdownHotkey, unlockForeground } from "./hotkey";
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, restoreWindowState, trackWindowState } from "./windowState";
 import { initPin, isPinned, isTopmost, setPinned, setTopmost } from "./server/pin";
@@ -145,7 +145,7 @@ export function startApp(): void {
     );
     createWindow();
     // 剪贴板打点：呼出时据此判断最近一次复制是否落在时限内（见 clipWatch.ts）
-    startClipWatch();
+    configureClipWatch();
     // 终端输出流：pty 会话 → 渲染进程（窗口藏到托盘时事件静默丢弃，会话继续活着）
     setPtySink((ev) => win?.webContents.send("mp:pty-event", ev));
     // AI 对话增量流：与 pty 同款出口注入，工具关闭/组件卸载期间事件自然被忽略
@@ -175,6 +175,7 @@ export function startApp(): void {
             return;
         }
         quitting = true;
+        configureClipWatch(0);
         disposeShots();
         clearHttpRuns();
         shutdownWifi();

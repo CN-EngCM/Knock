@@ -6,20 +6,32 @@ const point = z.object({ x: pixel, y: pixel });
 const rect = point.extend({ width: pixel.positive(), height: pixel.positive() });
 export type Rect = z.infer<typeof rect>;
 export type Point = z.infer<typeof point>;
-export interface Frame {
+export interface ScreenArea {
     /** 屏幕在桌面的逻辑坐标，负坐标表示位于主屏左侧或上方。 */
     bounds: Rect;
     /** 系统设置的像素比例。 */
     scale: number;
-    /** 原始屏幕像素，只在截图会话内传递。 */
-    png: Uint8Array;
 }
+
+export interface ScreenBitmap {
+    /** 物理像素宽度，分数缩放下不能用逻辑宽度反推。 */
+    width: number;
+    /** 物理像素高度。 */
+    height: number;
+    /** 自上而下排列、每像素四字节的原始屏幕数据。 */
+    bgra: Uint8Array;
+}
+
+/** 原生位图无需经过 PNG 压缩。系统提供的 PNG 保持原格式。 */
+type ScreenPixels = { bitmap: ScreenBitmap; png?: never } | { png: Uint8Array; bitmap?: never };
+export type Frame = ScreenArea & ScreenPixels;
+
 export interface Target extends Rect {
     /** Windows 窗口句柄或 macOS 进程号，只在主进程用于查找控件。 */
     handle: number;
 }
 export type ShotInit =
-    | {
+    | (ScreenPixels & {
           /** 每个屏幕一张遮罩，共用同一次定格的原图。 */
           mode: "capture" | "quick";
           /** 当前遮罩所在屏的索引。 */
@@ -29,10 +41,8 @@ export type ShotInit =
           /** 由前至后的可见窗口。 */
           targets: Target[];
           /** 各屏的位置与比例，跨屏时才按索引取其他屏的像素。 */
-          frames: Omit<Frame, "png">[];
-          /** 当前窗口所在屏的原始图。 */
-          png: Uint8Array;
-      }
+          frames: ScreenArea[];
+      })
     | {
           /** 贴图、标注或对照识字窗口。 */
           mode: "pin" | "edit" | "image";
@@ -115,6 +125,8 @@ export type ShotResult = {
     space?: boolean;
     /** 当前会话指定屏的定格图，或识字窗口主动请求的剪贴板图片。 */
     png?: Uint8Array;
+    /** 跨屏合成按需取得的原生定格位图。 */
+    bitmap?: ScreenBitmap;
     /** 错误代码由窗口在本地翻译。 */
     error?: "failed" | "permission" | "outside";
 };
