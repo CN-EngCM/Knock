@@ -6,6 +6,7 @@ import { basename, isAbsolute } from "node:path";
 import { request as http, validateHeaderName, validateHeaderValue, type IncomingMessage } from "node:http";
 import { request as https } from "node:https";
 import { pipeline } from "node:stream/promises";
+import { isActiveHeader, isManagedHeader } from "../../httpHeaders";
 import type { ApiResult } from "./api";
 import type { HttpField, HttpRequest } from "./schemas";
 import { readHttpResponse, releaseBody, type HttpResponse } from "./httpResponse";
@@ -39,7 +40,7 @@ export function clearHttpRuns(): void {
     for (const id of runs.keys()) releaseHttpRun(id);
 }
 
-/** @param field 查询或表单行。
+/** @param field 表单行。
  * @returns 忽略编辑器留给下一条数据的空行。
  */
 function active(field: HttpField): boolean {
@@ -135,10 +136,8 @@ function setQueryKey(url: URL, name: string, secret: string): void {
  */
 function prepareHeaders(input: HttpRequest, url: URL): Record<string, string | string[]> {
     const headers: Record<string, string | string[]> = Object.create(null);
-    for (const row of input.headers.filter(active)) {
+    for (const row of input.headers.filter(isActiveHeader)) {
         const name = row.key.trim().toLowerCase();
-        // 传输分帧由实际正文长度决定，不能由手填值改变。
-        if (name === "content-length" || name === "transfer-encoding") continue;
         const previous = headers[name];
         headers[name] = previous === undefined ? row.value : [previous, row.value].flat();
     }
@@ -150,7 +149,7 @@ function prepareHeaders(input: HttpRequest, url: URL): Record<string, string | s
         const name = auth.name.trim();
         if (auth.location === "query") setQueryKey(url, name, auth.secret);
         else {
-            if (/^(content-length|transfer-encoding)$/i.test(name)) throw new Error("headers");
+            if (isManagedHeader(name)) throw new Error("headers");
             headers[name.toLowerCase()] = auth.secret;
         }
     }

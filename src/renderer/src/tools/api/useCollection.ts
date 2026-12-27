@@ -19,7 +19,7 @@ export function useCollection(workspaceId: number, release: (ids: Set<string>) =
     const [blank, setBlank] = useState(() => newRequest(null));
     const [selected, setSelected] = useState("");
     const [naming, setNaming] = useState<HttpNode | null>(null);
-    const [deleting, setDeleting] = useState<HttpNode | null>(null);
+    const [deleteId, setDeleteId] = useState<string | null>(null);
     const [savingId, setSavingId] = useState<string | null>(null);
     const [queued, setQueued] = useState<HttpNode[]>([]);
     const [saveError, setSaveError] = useState<MessageKey | null>(null);
@@ -58,6 +58,7 @@ export function useCollection(workspaceId: number, release: (ids: Set<string>) =
         return list.concat([...remaining.values()]);
     }, [drafts, saved]);
     const current = nodes.find((node) => node.id === selected && node.request) ?? blank;
+    const deleting = deleteId ? nodes.find((node) => node.id === deleteId) : undefined;
     const canSave = dirty.has(current.id);
 
     /** @param next 此次要提交的已保存节点，不能直接写入包含其他接口草稿的显示树。
@@ -94,12 +95,20 @@ export function useCollection(workspaceId: number, release: (ids: Set<string>) =
     function edit(changes: Partial<HttpRequest>) {
         if (!current.request) return;
         const request = { ...current.request, ...changes };
-        const base = saved?.find((node) => node.id === current.id)?.request;
+        // 未命名接口以空白请求为基线。手动改名和复制产生的草稿即使内容为空也要保留。
+        const base = current.name ? saved?.find((node) => node.id === current.id)?.request : blank.request;
         const awaitingSave = savingId === current.id || queued.some((node) => node.id === current.id);
-        const reverted = base && !awaitingSave && sameRequest(base, request);
-        setDrafts((old) =>
-            reverted ? withoutIds(old, new Set([current.id])) : { ...old, [current.id]: { ...current, request } },
-        );
+        if (base && !awaitingSave && sameRequest(base, request)) {
+            const ids = new Set([current.id]);
+            if (!current.name) {
+                // 从其他草稿切回来后，清空仍在原目录继续编辑。消失的节点不再持有响应。
+                setBlank({ ...current, request });
+                release(ids);
+            }
+            setDrafts((old) => withoutIds(old, ids));
+        } else {
+            setDrafts((old) => ({ ...old, [current.id]: { ...current, request } }));
+        }
         setSelected(current.id);
     }
 
@@ -150,16 +159,17 @@ export function useCollection(workspaceId: number, release: (ids: Set<string>) =
         });
     }, [busy, queued, saved]);
 
-    /** @param node 右键或 F2 选中的节点。
+    /** @param id 右键或 F2 选中的节点标识。
      * @param name 已校验的新名称。
      */
-    function rename(node: HttpNode, name: string) {
-        if (!saved || name === node.name) return;
-        if (!saved.some((item) => item.id === node.id)) {
-            setDrafts((old) => ({ ...old, [node.id]: { ...node, name } }));
+    function rename(id: string, name: string) {
+        const node = nodes.find((item) => item.id === id);
+        if (!saved || !node || name === node.name) return;
+        if (!saved.some((item) => item.id === id)) {
+            setDrafts((old) => ({ ...old, [id]: { ...node, name } }));
             return;
         }
-        void persist(saved.map((item) => (item.id === node.id ? { ...item, name } : item)));
+        void persist(saved.map((item) => (item.id === id ? { ...item, name } : item)));
     }
 
     /** @param source 拖动节点标识。
@@ -178,11 +188,12 @@ export function useCollection(workspaceId: number, release: (ids: Set<string>) =
         void persist(next);
     }
 
-    /** @param node 复制文件夹时仅复制已保存的子项，单个正在编辑的请求则建立独立草稿。
+    /** @param source 复制文件夹时仅复制已保存的子项，单个正在编辑的请求则建立独立草稿。
      * @returns 完成复制后选中新的请求，文件夹保留原选择。
      */
-    async function copy(node: HttpNode) {
-        if (!saved) return;
+    async function copy(source: string) {
+        const node = nodes.find((item) => item.id === source);
+        if (!saved || !node) return;
         const name = ((node.name || t("api.untitled")).slice(0, 92) + " " + t("api.copySuffix")).slice(0, 100);
         const id = crypto.randomUUID();
         if (node.request && dirty.has(node.id)) {
@@ -215,7 +226,7 @@ export function useCollection(workspaceId: number, release: (ids: Set<string>) =
             setBlank(newRequest(null));
             if (ids.has(current.id)) setSelected("");
         }
-        setDeleting(null);
+        setDeleteId(null);
         toast({ title: t("toast.deleted"), variant: "success" });
     }
 
@@ -240,7 +251,7 @@ export function useCollection(workspaceId: number, release: (ids: Set<string>) =
         move,
         copy,
         deleting,
-        setDeleting,
+        setDeleteId,
         remove,
     };
 }

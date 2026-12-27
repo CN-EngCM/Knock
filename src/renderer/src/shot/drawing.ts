@@ -240,6 +240,21 @@ function draw(ctx: CanvasRenderingContext2D, mark: Mark): void {
     ctx.restore();
 }
 
+/** @param photo 单屏原图。 @param rect 整个选区。 @param scale 合成画布的缩放比例。
+ * @returns 原图裁剪范围和画布落点。放大镜与合成共用同一组物理像素边界。
+ */
+export function photoRegion(photo: Photo, rect: Rect, scale: number) {
+    const part = intersection(photo.bounds, rect);
+    if (!part) return null;
+    const source = pixelRect(photo.bounds, part, photo.scale, photo.image);
+    const x = Math.round((part.x - rect.x) * scale);
+    const y = Math.round((part.y - rect.y) * scale);
+    // 对相邻屏幕的公共边只取整一次，避免接缝。
+    const width = Math.round((part.x + part.width - rect.x) * scale) - x;
+    const height = Math.round((part.y + part.height - rect.y) * scale) - y;
+    return { source, target: { x, y, width, height } };
+}
+
 /** @param photos 各屏原始像素。 @param rect 目标区域。 @param marks 从底到顶的标注。 @param reuse 绘制笔划时复用同一张画布。 @returns 预览、保存、扫码和识字共用的最终图像。 */
 export function compose(
     photos: Photo[],
@@ -253,17 +268,21 @@ export function compose(
     const canvas = reuse?.width === w && reuse.height === h ? reuse : canvasOf(w, h);
     const ctx = canvas.getContext("2d")!;
     if (canvas === reuse) ctx.reset();
-    for (const { bounds, image, scale: sourceScale } of photos) {
-        const part = intersection(bounds, rect);
-        if (!part) continue;
-        const x = (col: number) => Math.round((col - rect.x) * scale);
-        const y = (row: number) => Math.round((row - rect.y) * scale);
-        const source = pixelRect(bounds, part, sourceScale, image);
-        const endX = part.x + part.width,
-            endY = part.y + part.height;
-        const width = x(endX) - x(part.x),
-            height = y(endY) - y(part.y);
-        ctx.drawImage(image, source.x, source.y, source.width, source.height, x(part.x), y(part.y), width, height);
+    for (const photo of photos) {
+        const region = photoRegion(photo, rect, scale);
+        if (!region) continue;
+        const { source, target } = region;
+        ctx.drawImage(
+            photo.image,
+            source.x,
+            source.y,
+            source.width,
+            source.height,
+            target.x,
+            target.y,
+            target.width,
+            target.height,
+        );
     }
     ctx.scale(scale, scale);
     ctx.translate(-rect.x, -rect.y);

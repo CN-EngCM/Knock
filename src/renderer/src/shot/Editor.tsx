@@ -233,7 +233,11 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         mark?: Mark;
     } | null>(null);
     const quick = overlay?.mode === "quick";
-    const { target: candidate, cycle } = useTarget(overlay, box || dragging || busy ? null : point);
+    const { target: candidate, cycle } = useTarget(
+        overlay,
+        box || dragging || busy ? null : point,
+        start.config.detect === "control",
+    );
     const target = candidate && visibleRect(candidate, bounds);
     const visible = box ?? target;
     const anchor = useMemo(
@@ -260,7 +264,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                     else if ("pointer" in event.data) {
                         const { pointer } = event.data;
                         setPoint(pointer && contains(current.bounds, pointer) ? pointer : null);
-                    } else setScene(event.data);
+                    } else setScene((previous) => ({ ...previous, ...event.data }));
                 };
                 channel.current = peer;
             }
@@ -276,11 +280,19 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         };
     }, [photos, current, overlay, long]);
 
-    /** @param changes 只有发起操作的窗口广播，接收端直接渲染，不转发。 */
+    /** @param changes 拖动只同步选框或预览笔迹，提交标注时才传递撤销记录。 */
     function update(changes: Partial<Scene>) {
-        const next = { ...scene, ...changes, owner: index };
-        setScene(next);
-        channel.current?.postMessage(next);
+        const patch = { ...changes, owner: index };
+        setScene((previous) => ({ ...previous, ...patch }));
+        channel.current?.postMessage(patch);
+    }
+
+    /** @param before 调整前的选框。 @param handle 手柄或整体移动。 @param delta 鼠标或键盘位移。 */
+    function adjustBox(before: Rect, handle: Edge | "move", delta: Point) {
+        // 移入错位屏幕的空隙时保留上一次有效范围，避免移动时意外裁小图片。
+        const next = adjust(before, handle, delta, desktop);
+        const clipped = visibleRect(next, bounds);
+        if (clipped?.width === next.width && clipped.height === next.height) update({ box: next, selected: -1 });
     }
 
     /** @param at 新增或修改的位置。 @param mark 松手或确认后的标注，删除时为空。 @param repeat 是否合并同一次长按。 */
@@ -541,11 +553,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                         commit(selected, changed, e.repeat && heldArrow.current === chosen);
                         heldArrow.current = changed;
                     }
-                } else {
-                    const next = adjust(box, step.handle, step.delta, desktop);
-                    const clipped = visibleRect(next, bounds);
-                    if (clipped?.width === next.width && clipped.height === next.height) update({ box: next });
-                }
+                } else adjustBox(box, step.handle, step.delta);
                 return;
             }
             if (window.getSelection()?.toString()) return;
@@ -715,14 +723,14 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
             } else update({ draft: event.mark });
             return;
         }
-        const next =
-            event.kind === "box"
-                ? adjust(event.before, event.handle, delta, desktop)
-                : Math.hypot(delta.x, delta.y) < 3
-                  ? event.target
-                  : region(event.start, p);
-        update({ box: next, selected: -1 });
-        if (complete && next && quick) void quickRead(next);
+        if (event.kind === "box") {
+            adjustBox(event.before, event.handle, delta);
+            return;
+        }
+        const next = Math.hypot(delta.x, delta.y) < 3 ? event.target : region(event.start, p);
+        const clipped = next && visibleRect(next, bounds);
+        update({ box: clipped, selected: -1 });
+        if (complete && clipped && quick) void quickRead(clipped);
     }
 
     if (long)
@@ -802,7 +810,6 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                 {visible && onScreen && (
                     <div className="shot-selection" data-chosen={!!box} style={style}>
                         <div className="shot-preview" ref={preview} />
-                        {guides && anchor && !busy && !typing && <Guides box={anchor} point={point && local(point)} />}
                         {box && chosen && !typing && <MarkHandles mark={draft ?? chosen} box={box} />}
                         {overlay && box && !quick && edges.map((edge) => <span key={edge} data-edge={edge} />)}
                         {overlay && (
@@ -812,6 +819,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                         )}
                     </div>
                 )}
+                {guides && anchor && !busy && !typing && <Guides box={anchor} point={point && local(point)} />}
                 {typing && textPoint && box && (
                     <form className="contents" onSubmit={(event) => event.preventDefault()}>
                         <textarea

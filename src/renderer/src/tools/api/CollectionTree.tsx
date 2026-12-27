@@ -1,6 +1,6 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, FilePlus2, Folder, FolderOpen, FolderPlus, Pencil, Trash2 } from "lucide-react";
-import type { HttpNode } from "@/api/client";
+import type { HttpNode, HttpRequest } from "@/api/client";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import {
     ContextMenu,
@@ -14,24 +14,27 @@ import { Toolbar, ToolbarGroup, ToolbarSearch } from "@/components/ui/toolbar";
 import { Tree, type TreeDropPosition, type TreeHandle, type TreeNode } from "@/components/ui/tree";
 import { useI18n } from "@/i18n/useI18n";
 import { TipButton } from "../TipButton";
-import type { RequestRun } from "./model";
 
-type TreeData = {
-    /** 草稿和已保存节点合并后的显示顺序。 */
-    nodes: HttpNode[];
-    /** 只有已保存节点可以参与持久化排序。 */
-    saved: HttpNode[];
-    /** 正在编辑的叶子。 */
-    currentId: string;
-    /** 变更标记不写入节点数据。 */
-    dirty: Set<string>;
-    /** 接口树上显示对应请求的进行中状态。 */
-    runs: Record<string, RequestRun>;
-    /** 提交期间暂停所有结构性编辑。 */
-    busy: boolean;
+type CollectionRow = Pick<HttpNode, "id" | "name" | "parentId"> & {
+    /** 文件夹没有请求方法。 */
+    method?: HttpRequest["method"];
+    /** 可搜索的当前地址。 */
+    url?: string;
+    /** 只有已保存的节点可以拖动排序。 */
+    saved: boolean;
+    /** 是否显示草稿标记。 */
+    dirty: boolean;
+    /** 是否正在等待响应。 */
+    sending: boolean;
 };
 
-type Props = TreeData & {
+type Props = {
+    /** 草稿和已保存节点合并后的显示顺序。 */
+    nodes: CollectionRow[];
+    /** 正在编辑的叶子。 */
+    currentId: string;
+    /** 提交期间暂停所有结构性编辑。 */
+    busy: boolean;
     /** 单击叶子切换请求。 */
     onSelect: (id: string) => void;
     /** 在指定父目录里开始编辑空白请求。 */
@@ -39,11 +42,11 @@ type Props = TreeData & {
     /** 创建子目录。 */
     onFolder: (parentId: string | null) => void;
     /** 提交行内重命名。 */
-    onRename: (node: HttpNode, name: string) => void;
+    onRename: (id: string, name: string) => void;
     /** 复制接口或整个文件夹。 */
-    onCopy: (node: HttpNode) => void;
+    onCopy: (id: string) => void;
     /** 确认删除一个节点及其后代。 */
-    onDelete: (node: HttpNode) => void;
+    onDelete: (id: string) => void;
     /** 拖到目标前、后或文件夹中。 */
     onMove: (source: string, target: string, position: TreeDropPosition) => void;
 };
@@ -52,86 +55,23 @@ type Props = TreeData & {
  * @returns 搜索时显示命中行与祖先，不改变原树排序。
  */
 export function CollectionTree(props: Props) {
-    // 正文编辑无需重绘整棵树，菜单操作仍应读取最近一次提交到界面的草稿。
-    const latest = useRef(props);
-    useLayoutEffect(() => {
-        latest.current = props;
-    });
-    const { nodes, saved, dirty, currentId, runs, busy } = props;
-    return (
-        <TreeView
-            latest={latest}
-            nodes={nodes}
-            saved={saved}
-            dirty={dirty}
-            currentId={currentId}
-            runs={runs}
-            busy={busy}
-        />
-    );
-}
-
-/** @param a 上一帧的节点和状态。
- * @param b 当前节点和状态。
- * @returns 只比较影响显示、筛选、排序的字段。
- */
-function sameTree(a: TreeData, b: TreeData): boolean {
-    if (
-        a.saved !== b.saved ||
-        a.busy !== b.busy ||
-        a.currentId !== b.currentId ||
-        a.runs !== b.runs ||
-        a.nodes.length !== b.nodes.length
-    )
-        return false;
-    return a.nodes.every((node, i) => {
-        const other = b.nodes[i];
-        if (node.id !== other.id || a.dirty.has(node.id) !== b.dirty.has(node.id)) return false;
-        return (
-            node === other ||
-            (node.name === other.name &&
-                node.parentId === other.parentId &&
-                node.request?.method === other.request?.method &&
-                node.request?.url === other.request?.url)
-        );
-    });
-}
-
-/** @param props 树上可见内容及操作所需的最新快照。
- * @returns 接口树与右键菜单。
- */
-const TreeView = memo(function TreeView({
-    nodes,
-    saved,
-    currentId,
-    dirty,
-    runs,
-    busy,
-    latest,
-}: TreeData & { /** 让异步菜单读取最新正文和回调。 */ latest: RefObject<Props> }) {
-    /** @param id 菜单或重命名命中的节点。
-     * @returns 包含所有未保存字段的节点。
-     */
-    function currentNode(id: string) {
-        return latest.current.nodes.find((node) => node.id === id)!;
-    }
+    const { nodes, currentId, busy } = props;
     const { t } = useI18n();
     const [filter, setFilter] = useState("");
     const [selected, setSelected] = useState(currentId);
     const [contextId, setContextId] = useState("");
-    const [expanded, setExpanded] = useState(() => nodes.filter((node) => !node.request).map((node) => node.id));
+    const [expanded, setExpanded] = useState(() => nodes.filter((node) => !node.method).map((node) => node.id));
     const tree = useRef<TreeHandle>(null);
     const keyword = filter.trim().toLowerCase();
     const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
-    const savedIds = useMemo(() => new Set(saved.map((node) => node.id)), [saved]);
     const selectedNode = byId.get(selected);
     const contextNode = byId.get(contextId);
 
     /** @param node 文件夹内新建子项，选择叶子则在同级新建。
      * @returns 默认的父目录。
      */
-    function parentOf(node?: HttpNode) {
-        return !node ? null : node.request ? node.parentId : node.id;
+    function parentOf(node?: CollectionRow) {
+        return !node ? null : node.method ? node.parentId : node.id;
     }
 
     // 保存到折叠的文件夹，或拖入新目录后，让正在编辑的接口仍然可见。
@@ -152,8 +92,7 @@ const TreeView = memo(function TreeView({
         for (const node of nodes) {
             entries.set(node.id, {
                 id: node.id,
-                label: node.name || node.request?.url || t("api.untitled"),
-                data: node,
+                label: node.name || node.url || t("api.untitled"),
             });
         }
         const roots: TreeNode[] = [];
@@ -169,8 +108,7 @@ const TreeView = memo(function TreeView({
          */
         function matches(item: TreeNode): boolean {
             const node = byId.get(item.id)!;
-            if (node.name.toLowerCase().includes(keyword) || node.request?.url.toLowerCase().includes(keyword))
-                return true;
+            if (node.name.toLowerCase().includes(keyword) || node.url?.toLowerCase().includes(keyword)) return true;
             item.children = item.children?.filter(matches);
             return !!item.children?.length;
         }
@@ -180,10 +118,10 @@ const TreeView = memo(function TreeView({
     /** @param folder 区分新建请求和新建目录。
      * @param node 右键目标或当前选中行。
      */
-    function create(folder: boolean, node?: HttpNode) {
+    function create(folder: boolean, node?: CollectionRow) {
         setFilter("");
-        if (folder) latest.current.onFolder(parentOf(node));
-        else latest.current.onNew(parentOf(node));
+        if (folder) props.onFolder(parentOf(node));
+        else props.onNew(parentOf(node));
     }
 
     return (
@@ -247,11 +185,12 @@ const TreeView = memo(function TreeView({
                                 commandRef={tree}
                                 nodes={treeNodes}
                                 label={t("api.collection")}
-                                className="h-full"
+                                virtual
+                                className="h-full max-h-none!"
                                 selectedIds={selected ? [selected] : []}
                                 onSelectedChange={([id]) => setSelected(id)}
                                 onActivate={(node) => {
-                                    if (byId.get(node.id)?.request) latest.current.onSelect(node.id);
+                                    if (byId.get(node.id)?.method) props.onSelect(node.id);
                                 }}
                                 expandedIds={keyword ? [...byId.keys()] : expanded}
                                 onExpandedChange={(ids) => {
@@ -270,8 +209,7 @@ const TreeView = memo(function TreeView({
                                     enabled: !busy,
                                     validate: (value) =>
                                         !value.trim() || value.trim().length > 100 ? t("api.invalidName") : null,
-                                    onRename: (item, value) =>
-                                        latest.current.onRename(currentNode(item.id), value.trim()),
+                                    onRename: (item, value) => props.onRename(item.id, value.trim()),
                                 }}
                                 dnd={
                                     !keyword && !busy
@@ -280,22 +218,21 @@ const TreeView = memo(function TreeView({
                                               moveInto: true,
                                               canDrop: (drag, target, position) =>
                                                   Boolean(
-                                                      savedIds.has(drag.id) &&
-                                                      savedIds.has(target.id) &&
-                                                      (position !== "inside" || !byId.get(target.id)?.request),
+                                                      byId.get(drag.id)?.saved &&
+                                                      byId.get(target.id)?.saved &&
+                                                      (position !== "inside" || !byId.get(target.id)?.method),
                                                   ),
                                               onMove: (drag, target, position) => {
                                                   if (position === "inside")
                                                       setExpanded((ids) => [...new Set([...ids, target.id])]);
-                                                  latest.current.onMove(drag.id, target.id, position);
+                                                  props.onMove(drag.id, target.id, position);
                                               },
                                           }
                                         : undefined
                                 }
                                 renderRow={({ node, expanded: open }) => {
                                     const item = byId.get(node.id)!;
-                                    const method = item.request?.method;
-                                    const run = runs[item.id];
+                                    const { method } = item;
                                     return (
                                         <>
                                             {method ? (
@@ -308,8 +245,8 @@ const TreeView = memo(function TreeView({
                                             <span className="min-w-0 flex-1 truncate" data-api-node={node.id}>
                                                 {node.label}
                                             </span>
-                                            {run?.status === "loading" && <Spinner decorative className="size-3" />}
-                                            {dirty.has(node.id) && (
+                                            {item.sending && <Spinner decorative className="size-3" />}
+                                            {item.dirty && (
                                                 <span className="api-dirty" role="img" aria-label={t("api.dirty")} />
                                             )}
                                         </>
@@ -339,7 +276,7 @@ const TreeView = memo(function TreeView({
                                 disabled={busy}
                                 onSelect={() => {
                                     setFilter("");
-                                    latest.current.onCopy(currentNode(contextNode.id));
+                                    props.onCopy(contextNode.id);
                                 }}
                             >
                                 <Copy />
@@ -349,7 +286,7 @@ const TreeView = memo(function TreeView({
                             <ContextMenuItem
                                 disabled={busy}
                                 variant="destructive"
-                                onSelect={() => latest.current.onDelete(currentNode(contextNode.id))}
+                                onSelect={() => props.onDelete(contextNode.id)}
                             >
                                 <Trash2 />
                                 {t("common.delete")}
@@ -360,4 +297,4 @@ const TreeView = memo(function TreeView({
             </ContextMenu>
         </aside>
     );
-}, sameTree);
+}

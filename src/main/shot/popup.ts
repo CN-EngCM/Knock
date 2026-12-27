@@ -49,7 +49,7 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
     const pin = view.mode === "pin";
     let width = Math.min(area.width, view.mode === "image" ? 920 : 1100),
         height = Math.min(area.height, view.mode === "image" ? 590 : 730);
-    const pixels = pin && view.png ? nativeImage.createFromBuffer(Buffer.from(view.png)).getSize() : undefined;
+    const pixels = pin ? nativeImage.createFromBuffer(Buffer.from(view.png)).getSize() : undefined;
     if (pixels) {
         if (!pixels.width || !pixels.height) throw new Error("image");
         const factor = Math.min(
@@ -268,16 +268,14 @@ export async function handoff(source: Popup, target: Popup): Promise<boolean> {
 /** @param popup 执行操作的窗口。 @param command 已验证的图像和动作。 @returns 另存为被取消时保留当前画面。 */
 export async function outputImage(
     popup: Popup,
-    command: Extract<ShotOp, { op: "output" | "pinOutput" }>,
+    command: Extract<ShotOp, { op: "output" | "pinOutput" }> & { /** 贴图复用本窗口的原图。 */ png: Uint8Array },
 ): Promise<ShotResult> {
-    const { action } = command;
-    const png = command.op === "output" ? command.png : popup.view.png;
-    if (!png) return { error: "failed" };
+    const { action, png } = command;
     const bytes = Buffer.from(png.buffer, png.byteOffset, png.byteLength);
     // 贴图的原图在创建窗口时已经解码过。另存和转交新标注的内容前先确认图片可读。
     if (
         command.op === "output" &&
-        (action === "save" || action === "image" || action === "edit") &&
+        (action === "save" || action === "image") &&
         nativeImage.createFromBuffer(bytes).isEmpty()
     )
         return { error: "failed" };

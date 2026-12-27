@@ -2,6 +2,7 @@ import {
     useCallback,
     useContext,
     useLayoutEffect,
+    useMemo,
     useRef,
     useState,
     type KeyboardEvent,
@@ -52,6 +53,20 @@ function ApiWorkspace({ workspaceId }: { workspaceId: number }) {
     const treeVisible = compact ? drawer : !collapsed;
     const toggleLabel = t(treeVisible ? "api.collapse" : "api.expand");
     const path = folderPath(nodes, current.parentId);
+    // 树只接收显示和排序所需的信息。编辑内容和响应都由面板按标识管理。
+    const rows = useMemo(() => {
+        const savedIds = new Set(saved?.map((node) => node.id));
+        return nodes.map(({ id, parentId, name, request }) => ({
+            id,
+            parentId,
+            name,
+            method: request?.method,
+            url: request?.url,
+            saved: savedIds.has(id),
+            dirty: dirty.has(id),
+            sending: runs[id]?.status === "loading",
+        }));
+    }, [nodes, saved, dirty, runs]);
     const selectRequest = useCallback(
         (id: string) => {
             collection.select(id);
@@ -89,7 +104,10 @@ function ApiWorkspace({ workspaceId }: { workspaceId: number }) {
             return;
         }
         if (!event.ctrlKey && !event.metaKey) return;
-        if (!["KeyS", "KeyF", "Enter", "NumpadEnter"].includes(event.code)) return;
+        // 接口树的筛选结果可能已隐藏右侧请求，发送键只归请求编辑区。
+        const sendKey = event.code === "Enter" || event.code === "NumpadEnter";
+        if (sendKey && !(event.target instanceof Element && event.target.closest(".api-request-pane"))) return;
+        if (!sendKey && event.code !== "KeyS" && event.code !== "KeyF") return;
         event.preventDefault();
         if (event.repeat) return;
         if (event.code === "KeyS") collection.save();
@@ -138,11 +156,8 @@ function ApiWorkspace({ workspaceId }: { workspaceId: number }) {
                         style={{ width: treeWidth }}
                     >
                         <CollectionTree
-                            nodes={nodes}
-                            saved={saved}
-                            dirty={dirty}
+                            nodes={rows}
                             currentId={current.id}
-                            runs={runs}
                             busy={busy}
                             onSelect={selectRequest}
                             onNew={start}
@@ -150,7 +165,7 @@ function ApiWorkspace({ workspaceId }: { workspaceId: number }) {
                                 collection.setNaming({ id: crypto.randomUUID(), name: "", parentId, request: null })
                             }
                             onCopy={collection.copy}
-                            onDelete={collection.setDeleting}
+                            onDelete={collection.setDeleteId}
                             onRename={collection.rename}
                             onMove={collection.move}
                         />
@@ -268,9 +283,9 @@ function ApiWorkspace({ workspaceId }: { workspaceId: number }) {
                     )}
                     <ConfirmDialog
                         open={!!deleting}
-                        title={t("api.delete").replace("{name}", deleting?.name || t("api.untitled"))}
+                        title={t("api.delete").replace("{name}", () => deleting?.name || t("api.untitled"))}
                         description={t(deleting?.request ? "api.deleteOne" : "api.deleteHint")}
-                        onClose={() => collection.setDeleting(null)}
+                        onClose={() => collection.setDeleteId(null)}
                         onConfirm={collection.remove}
                     />
                 </>

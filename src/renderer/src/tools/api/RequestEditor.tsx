@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { isActiveHeader } from "../../../../httpHeaders";
 import { SendHorizontal, ShieldAlert, Square } from "lucide-react";
 import type { HttpRequest } from "@/api/client";
 import { OptionCombobox } from "@/components/OptionCombobox";
@@ -43,7 +44,7 @@ export function RequestEditor({ request, sending, onChange, onSend, onCancel }: 
     const id = useId();
     const counts = {
         params: request.params.filter(isQueryParam).length,
-        headers: request.headers.filter((row) => row.enabled && row.key).length,
+        headers: request.headers.filter(isActiveHeader).length,
     };
     return (
         <div className="api-request flex h-full min-h-0 flex-col">

@@ -5,6 +5,7 @@ import { join } from "node:path";
 // （数据目录由默认根下的指针文件决定，开库前可能还要弹首次引导 / 恢复对话框，见 dataBoot.ts）。
 import { confirmApiDiscard, nativeDialogOpen, setApiPrompt } from "./server/util/nativeDialog";
 import { clearHttpRuns } from "./server/httpRequest";
+import { finishCollectionSaves, hasCollectionSaves } from "./server/apiCollection";
 import { apiDiscardPromptSchema } from "./server/schemas";
 import { getSetting } from "./server/util/settings";
 import { apiHandlers } from "./server/api";
@@ -169,7 +170,20 @@ export function startApp(): void {
         refreshMenu();
     });
 
+    let waitingForSaves = false;
     app.on("before-quit", (event) => {
+        // 接口树的改名、拖动和复制会直接保存，不一定有草稿。等写入成功后再检查是否需要询问。
+        if (waitingForSaves || hasCollectionSaves()) {
+            event.preventDefault();
+            if (waitingForSaves) return;
+            waitingForSaves = true;
+            void finishCollectionSaves().then((ok) => {
+                waitingForSaves = false;
+                if (ok) app.quit();
+                else showWindow();
+            });
+            return;
+        }
         if (!confirmApiDiscard("quit")) {
             event.preventDefault();
             return;

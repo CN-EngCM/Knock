@@ -78,6 +78,11 @@ async function check() {
         const child = BrowserWindow.getAllWindows().find((w) => w !== main && w !== pin);
         assert.ok(child.isVisible() && !pin.isVisible());
         if (action === "edit") {
+            const unsupported = await child.webContents.executeJavaScript(`(async()=>{
+                const {start} = await window.shot.invoke({op:"init"});
+                return window.shot.invoke({op:"output",action:"edit",png:start.view.png});
+            })()`);
+            assert.equal(unsupported.error, "failed", "普通输出不能发起贴图专用的重新标注");
             const invalid = await child.webContents.executeJavaScript(
                 `window.shot.invoke({op:"output",action:"replace",png:new Uint8Array([137,80,78,71,...Array(30).fill(0)])})`,
             );

@@ -12,7 +12,12 @@ const secretError = { ok: false, error: { kind: "http", reason: "credentials" } 
 // 重命名后马上关掉面板再打开时，加密可能还没完成。新的读取必须看到已提交的那一版。
 const saving = new Map<number, Promise<ApiResult<null>>>();
 
-/** @returns 迁移备份前，已提交的接口写入是否全部成功。 */
+/** @returns 退出前是否仍有接口树在等待加密或写入。 */
+export function hasCollectionSaves(): boolean {
+    return saving.size > 0;
+}
+
+/** @returns 退出或迁移备份前，已提交的接口写入是否全部成功。 */
 export async function finishCollectionSaves(): Promise<boolean> {
     const results = await Promise.all(saving.values());
     return results.every((result) => result.ok);

@@ -30,7 +30,10 @@ async function evaluate(expression) {
 async function endpoint(req, res) {
     const bytes = [];
     for await (const chunk of req) bytes.push(chunk);
-    if (req.url === "/empty" || req.url === "/chunked-empty") {
+    if (req.url === "/empty-image") {
+        res.writeHead(req.method === "HEAD" ? 200 : 204, { "Content-Type": "image/png" });
+        res.end();
+    } else if (req.url === "/empty" || req.url === "/chunked-empty") {
         res.writeHead(400, {
             "Content-Encoding": "gzip",
             ...(req.url === "/empty" ? { "Content-Length": "0" } : { "Transfer-Encoding": "chunked" }),
@@ -145,6 +148,16 @@ async function verify(base, ws, file) {
     check(error.data.headers.filter(([k]) => k.toLowerCase() === "set-cookie").length === 2, "保留重复响应头");
     const head = await send({ method: "HEAD", url: base + "/error" });
     check(head.data?.status === 500 && head.data.size === 0, "HEAD 忽略压缩正文");
+    for (const method of ["HEAD", "GET"]) {
+        const { data } = await send({ method, url: base + "/empty-image" });
+        check(
+            data?.status === (method === "HEAD" ? 200 : 204) &&
+                data.kind === "text" &&
+                data.preview === "" &&
+                !data.size,
+            method + " 图片响应无正文时不产生破图",
+        );
+    }
     for (const method of ["DELETE", "OPTIONS"]) {
         check((await echo({ method })).method === method, "按选择发送 " + method);
     }
@@ -202,7 +215,12 @@ async function verify(base, ws, file) {
         bodyType: "json",
         body: '{"名称":"示例"}',
         auth: { ...req.auth, type: "bearer", secret: "sample" },
-        headers: [field("X-Trace", "enabled"), { ...field("X-Omit", "ignored"), enabled: false }],
+        headers: [
+            field("X-Trace", "enabled"),
+            { ...field("X-Omit", "ignored"), enabled: false },
+            field(" Content-Length ", "1"),
+            field("transfer-ENCODING", "chunked"),
+        ],
     });
     check(
         post.method === "POST" &&
@@ -215,6 +233,11 @@ async function verify(base, ws, file) {
             !post.headers["x-omit"] &&
             post.headers.authorization === "Bearer sample",
         "请求头开关与令牌",
+    );
+    check(
+        post.headers["content-length"] === String(new TextEncoder().encode(post.body).length) &&
+            !post.headers["transfer-encoding"],
+        "由实际正文决定长度和传输方式",
     );
     const put = await echo({
         method: "PUT",
@@ -351,6 +374,22 @@ async function verifyEditor(base) {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
         input.dispatchEvent(new Event("input", { bubbles: true }));
     }
+    fill(address(), base + "/filtered");
+    await waitFor("新请求输入地址后显示草稿", () => editor.querySelector("[data-api-node]"));
+    const filter = editor.querySelector(".api-collection input[type=search]");
+    filter.focus();
+    fill(filter, "not-a-match");
+    await waitFor("筛选隐藏当前接口", () => !editor.querySelector("[data-api-node]"));
+    filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, bubbles: true }));
+    fill(filter, "");
+    await waitFor("取消筛选恢复接口", () => editor.querySelector("[data-api-node]"));
+    fill(address(), "");
+    await waitFor(
+        "清空未命名请求后撤下草稿和关闭提示",
+        () =>
+            !editor.querySelector(".api-dirty, [data-api-node]") &&
+            editor.querySelector("[aria-keyshortcuts='Control+S']").disabled,
+    );
     fill(address(), url);
     await waitFor(
         "地址与参数表同步，未保存显示圆点",
@@ -431,9 +470,59 @@ async function verifyEditor(base) {
             description(1)?.value === "first tag" &&
             description(2)?.value === "latest draft",
     );
+    const headers = editor.querySelectorAll(".api-request [data-scope]")[1];
+    headers.click();
+    await waitFor("打开请求头", () => headers.getAttribute("aria-pressed") === "true");
+    const addHeader = (name) => fill(editor.querySelector(".api-field-line:last-child input"), name);
+    for (const name of ["Content-Length", " transfer-ENCODING ", "  ", "X-Sample"]) {
+        addHeader(name);
+        await waitFor(
+            "输入请求头 " + name,
+            () => editor.querySelector(".api-field-line:nth-last-child(2) input")?.value === name,
+        );
+    }
+    await waitFor(
+        "自动处理的请求头有提示、不可启用，计数仅包含有效手填行",
+        () =>
+            editor.querySelector(".api-fields [role=status]")?.textContent.includes("Content-Length") &&
+            editor.querySelectorAll(".api-field-line [role=switch]:disabled").length === 2 &&
+            headers.textContent.endsWith("1"),
+    );
+    const context = () =>
+        editor
+            .querySelector("[data-api-node]")
+            .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    const menuAction = (pattern) =>
+        Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) =>
+            pattern.test(item.textContent.trim()),
+        );
+    context();
+    await waitFor("草稿支持重命名", () => menuAction(/^(重命名|Rename)$/));
+    menuAction(/^(重命名|Rename)$/).click();
+    const nameInput = () => editor.querySelector("[role=treeitem] input");
+    await waitFor("出现改名输入框", nameInput);
+    fill(nameInput(), "demo$&");
+    await waitFor("名称包含替换符", () => nameInput()?.value === "demo$&");
+    nameInput().dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }),
+    );
+    await waitFor("接口名称更新", () => editor.querySelector("[data-api-node]")?.textContent === "demo$&");
+    context();
+    await waitFor("打开删除菜单", () => menuAction(/^(删除|Delete)$/));
+    menuAction(/^(删除|Delete)$/).click();
+    await waitFor("删除确认框原样显示 $&", () =>
+        document.querySelector('[role="alertdialog"]')?.textContent.includes("demo$&"),
+    );
+    document.querySelector('[role="alertdialog"] [data-slot="alert-dialog-cancel"]').click();
+    // 隐藏窗口的退场动画可能暂停，只判断仍处于打开状态的弹窗。
+    await waitFor(
+        "取消删除保留草稿",
+        () => !document.querySelector('[role="alertdialog"][data-state=open]') && editor.querySelector(".api-dirty"),
+    );
     if (document.querySelectorAll(".gan-tab-close").length !== 1) throw new Error("窗口里出现了其他面板");
     document.querySelector(".gan-tab-close").click();
-    const discard = () => document.querySelector('[role="alertdialog"] [data-slot="alert-dialog-action"]');
+    const discard = () =>
+        document.querySelector('[role="alertdialog"][data-state=open] [data-slot="alert-dialog-action"]');
     await waitFor("关闭有草稿的面板需确认", discard);
     discard().click();
     await waitFor("放弃草稿后面板关闭", () => !editor.isConnected);
@@ -482,6 +571,10 @@ async function main() {
     const folder = await mkdtemp(path.join(root, "api-check-"));
     const file = path.join(folder, randomUUID() + ".txt");
     const server = http.createServer(endpoint);
+    let filteredSends = 0;
+    server.on("request", (request) => {
+        if (request.url === "/filtered") filteredSends++;
+    });
     server.on("upgrade", (_req, socket) => {
         socket.on("error", () => socket.destroy());
         socket.setTimeout(4000, () => socket.destroy());
@@ -512,6 +605,8 @@ async function main() {
             console.log("通过 请求头和凭据未明文存储");
             const ui = await evaluate("await (" + verifyEditor.toString() + ")(" + JSON.stringify(base) + ")");
             for (const result of ui) console.log("通过", result);
+            assert.equal(filteredSends, 0, "接口树筛选框不能发送右侧请求");
+            console.log("通过 筛选框中按 Ctrl+Enter 没有发出 HTTP 请求");
         } finally {
             await evaluate('await window.knock.invoke("deleteWorkspace",' + ws + ")");
         }

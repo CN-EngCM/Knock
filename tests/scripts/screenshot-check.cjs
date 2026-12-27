@@ -31,7 +31,11 @@ ipcMain.handle("mp:shot", async (event, command) => {
                   frames: source.frames.map(({ bounds, scale }) => ({ bounds, scale })),
               }
             : source;
-        return { start: { view, mac: false, config: { merge: false, detect: "off" } } };
+        return { start: { view, mac: false, config: { merge: false, detect: item.detect } } };
+    }
+    if (command.op === "controls") {
+        item.controlQueries++;
+        return { controls: [] };
     }
     if (command.op === "screen") {
         item.requests.push(command.index);
@@ -62,8 +66,8 @@ async function until(read, label) {
     throw new Error(label);
 }
 
-/** @param view 模拟的桌面、图片或贴图。 @returns 在隐藏窗口中执行界面操作的函数。 */
-async function open(view) {
+/** @param view 模拟的桌面、图片或贴图。 @param detect 智能选区模式。 @returns 在隐藏窗口中执行界面操作的函数。 */
+async function open(view, detect = view.targets?.length ? "window" : "off") {
     const win = new BrowserWindow({
         show: false,
         frame: false,
@@ -79,7 +83,7 @@ async function open(view) {
         },
     });
     const wc = win.webContents;
-    const item = { view, ready: false, requests: [], cursor: { x: 3, y: 4 } };
+    const item = { view, detect, controlQueries: 0, ready: false, requests: [], cursor: { x: 3, y: 4 } };
     const id = wc.id;
     windows.set(id, item);
     win.once("closed", () => windows.delete(id));
@@ -197,6 +201,11 @@ async function checkBounds(run, key) {
         targets: [{ x: -100, y: 0, width: 740, height: 330, handle: 1 }],
     };
     const page = await open(screen);
+    const controls = await open(screen, "control");
+    await until(() => controls.item.controlQueries, "控件模式没有查询子控件");
+    assert.equal(page.item.controlQueries, 0, "窗口模式无需查询子控件");
+    controls.win.destroy();
+    console.log("通过：只有窗口和控件模式请求子控件");
     assert.ok(
         await page.run("!!document.querySelector('.shot-selection') && !!document.querySelector('.shot-lens')"),
         "首帧应同时显示智能选区和放大镜",
@@ -236,8 +245,50 @@ async function checkBounds(run, key) {
     await mouse(staggered)(110, 90);
     await key(staggered, "ArrowLeft");
     await key(staggered, "Enter");
+    const original = await until(() => actions.shift(), "错位屏未交付选区");
+    assert.deepEqual(nativeImage.createFromBuffer(Buffer.from(original.png)).getSize(), { width: 640, height: 330 });
+    await staggered.run(`window.changes=[];
+        window.peer=new BroadcastChannel("edges");
+        window.peer.onmessage=({data})=>window.changes.push(data);void 0`);
+    // 副屏在左下方，横向手柄能到达副屏，但保持原高度的选框不能进入两屏之间的空隙。
+    const input = staggered.win.webContents.debugger;
+    for (const [edge, x] of [
+        ["w", -240],
+        ["e", -110],
+    ]) {
+        const start = await staggered.run(
+            `document.querySelector('.shot-selection > [data-edge="${edge}"]').getBoundingClientRect().left+5`,
+        );
+        await input.sendCommand("Input.dispatchMouseEvent", {
+            type: "mousePressed",
+            x: Math.max(1, start),
+            y: 165,
+            button: "left",
+            buttons: 1,
+            clickCount: 1,
+        });
+        for (const type of ["pointermove", "pointerup"]) {
+            await staggered.run(`document.querySelector('.shot-stage').dispatchEvent(new PointerEvent('${type}',
+                {bubbles:true, pointerId:1, button:0, clientX:${x},clientY:450,screenX:${x},screenY:450}))`);
+        }
+        await input.sendCommand("Input.dispatchMouseEvent", {
+            type: "mouseReleased",
+            x: Math.max(1, start),
+            y: 165,
+            button: "left",
+            clickCount: 1,
+        });
+        assert.ok(await staggered.run("!!document.querySelector('.shot-selection')"), "拖动后选区必须有可见像素");
+    }
+    await until(() => staggered.run("changes.some(p=>p.box)"), "没有同步选区");
+    assert.ok(
+        await staggered.run("changes.every(p=>!('edits' in p || 'undone' in p || 'marks' in p))"),
+        "拖动不传历史",
+    );
+    await key(staggered, "Enter");
     const clipped = await until(() => actions.shift(), "错位屏未交付选区");
-    assert.deepEqual(nativeImage.createFromBuffer(Buffer.from(clipped.png)).getSize(), { width: 640, height: 330 });
+    const visible = nativeImage.createFromBuffer(Buffer.from(clipped.png));
+    assert.ok(clipped.bounds.x >= 0 && visible.toBitmap()[3] === 255, "不能导出全透明图片");
     assert.deepEqual(staggered.item.requests, []);
     staggered.win.destroy();
     console.log("通过：错位双屏之间的空隙不计入选区");
@@ -263,6 +314,34 @@ async function checkBounds(run, key) {
     assert.equal(crop.toBitmap()[0], 238, "首列应与区域采样一样从物理坐标 128 开始");
     scaled.win.destroy();
     console.log("通过：125% 缩放时首帧起点与滚动采样一致");
+    for (const [scale, x] of [
+        [1.25, 102],
+        [1.5, 101],
+    ]) {
+        const sample = await open({
+            ...screen,
+            frames: [bitmapFrame(stripes, scale)],
+            targets: [{ x, y: 60, width: 480, height: 320, handle: 1 }],
+        });
+        const click = mouse(sample);
+        const color = () => sample.run("document.querySelector('.shot-lens p')?.textContent.slice(0,7)");
+        await click(200, 100);
+        assert.equal(await color(), "#EEEEEE");
+        await sample.run("document.querySelector('[data-pen=number]').click()");
+        await click(400, 220);
+        await until(() => sample.run("!!document.querySelector('.shot-preview canvas')"), "没有标注预览");
+        sample.item.cursor = { x: 200 - 1 / scale, y: 100 };
+        await key(sample, "d");
+        await until(async () => (await color()) === "#EEEEEE", "远处标注改变了原图取色");
+        await key(sample, "d");
+        await until(async () => (await color()) === "#111111", "微移未命中相邻列");
+        await key(sample, "a");
+        await until(async () => (await color()) === "#EEEEEE", "微移返回时颜色变化");
+        await key(sample, "c");
+        assert.equal((await until(() => actions.shift(), "没有复制色值")).text, "#EEEEEE");
+        sample.win.destroy();
+        console.log("通过：" + scale * 100 + "% 缩放时标注前后取色一致，逐像素微移和复制正确");
+    }
 }
 
 /** @param run 合成底图的窗口。 @returns 用真实鼠标事件检查选区和各类标注的编辑、撤销与导出。 */
@@ -830,6 +909,14 @@ async function check() {
     assert.deepEqual(second.item.requests, []);
     await key(first, "a", true);
     await until(() => first.run("!!document.querySelector('.shot-selection')"), "选中当前屏幕");
+    await key(first, "Alt");
+    await until(
+        () => second.run("!!document.querySelector('.shot-guides path') && !document.querySelector('.shot-selection')"),
+        "指针移到选区外的另一屏时没有十字线",
+    );
+    await key(first, "Alt");
+    await until(() => second.run("!document.querySelector('.shot-guides')"), "另一块屏的辅助线未关闭");
+    console.log("通过：选框不跨屏时另一屏的鼠标仍有十字线");
     await key(first, "a", true);
     await until(() => second.run("document.querySelector('.shot-selection')?.style.width==='640px'"), "跨屏选区未同步");
     await first.run('window.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",shiftKey:true}))');

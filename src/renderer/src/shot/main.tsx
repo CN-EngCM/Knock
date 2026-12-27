@@ -24,7 +24,7 @@ function Shot({ start }: { start: ShotStart }) {
                 : "shot.capture",
     );
     if (mode === "image") return <ImageReader start={start} />;
-    if (mode === "pin" && start.view.mode === "pin" && start.view.png) return <PinView png={start.view.png} />;
+    if (start.view.mode === "pin") return <PinView png={start.view.png} />;
     return <Editor start={start} />;
 }
 

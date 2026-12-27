@@ -46,8 +46,14 @@ export type ShotInit =
           frames: ScreenArea[];
       })
     | {
-          /** 贴图、标注或对照识字窗口。 */
-          mode: "pin" | "edit" | "image";
+          /** 贴图和标注窗口都需要原图。 */
+          mode: "pin" | "edit";
+          /** 首次显示的完整图片。 */
+          png: Uint8Array;
+      }
+    | {
+          /** 对照识字窗口。 */
+          mode: "image";
           /** 无图时等待用户拖入、粘贴或选文件。 */
           png?: Uint8Array;
       };
@@ -87,7 +93,7 @@ export const shotOp = z.discriminatedUnion("op", [
     z.object({ op: z.literal("controls"), point, index: z.number().int().nonnegative() }),
     z.object({
         op: z.literal("output"),
-        action: z.enum(["copy", "pin", "save", "image", "edit", "replace"]),
+        action: z.enum(["copy", "pin", "save", "image", "replace"]),
         png,
         bounds: rect.optional(),
     }),

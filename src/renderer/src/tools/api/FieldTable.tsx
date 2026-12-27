@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { isManagedHeader } from "../../../../httpHeaders";
 import { FileUp, Plus, Trash2 } from "lucide-react";
 import { api, type HttpField } from "@/api/client";
 import { OptionCombobox } from "@/components/OptionCombobox";
@@ -29,7 +30,8 @@ export function FieldTable({ rows, onChange, multipart = false, contentType }: P
     const { t } = useI18n();
     const { toast } = useToastManager();
     const table = useRef<HTMLDivElement>(null);
-    const nameLabel = t(contentType === undefined ? "api.key" : "api.headerKey");
+    const headers = contentType !== undefined;
+    const nameLabel = t(headers ? "api.headerKey" : "api.key");
     const showAuto = contentType && !rows.some((row) => row.enabled && row.key.trim().toLowerCase() === "content-type");
 
     /** @param index 最末的空白行在首次输入后才纳入草稿。
@@ -63,6 +65,11 @@ export function FieldTable({ rows, onChange, multipart = false, contentType }: P
                     <span>{t("api.description")}</span>
                     <span />
                 </div>
+                {headers && rows.some((row) => isManagedHeader(row.key)) && (
+                    <p role="status" className="border-b border-line px-3 py-1.5 text-xs text-warning">
+                        {t("api.managedHeaders")}
+                    </p>
+                )}
                 {showAuto && (
                     <div className="api-field-line text-muted-foreground">
                         <span />
@@ -74,12 +81,14 @@ export function FieldTable({ rows, onChange, multipart = false, contentType }: P
                 )}
                 {[...rows, emptyField()].map((row, index) => {
                     const extra = index === rows.length;
+                    const managed = headers && isManagedHeader(row.key);
                     return (
-                        <div key={index} className="api-field-line" data-disabled={!row.enabled}>
+                        <div key={index} className="api-field-line" data-disabled={managed || !row.enabled}>
                             <Switch
                                 size="sm"
                                 aria-label={t("api.enable")}
-                                checked={row.enabled}
+                                disabled={managed}
+                                checked={!managed && row.enabled}
                                 onCheckedChange={(enabled) => update(index, { enabled })}
                             />
                             <Input

@@ -889,10 +889,15 @@ export default function App() {
         });
     }, [wsData]);
 
-    // 删除工作区：必须先把该实例里的面板逐个关掉，让上面的 onDidRemovePanel 收尾
-    //（结束 pty、释放 xterm），再删数据行。反过来先删数据行会让 React 卸载整个实例，
-    // 面板移除事件不触发，shell 就变成没人管的孤儿进程
+    /** @param workspace 已确认删除的工作区。
+     * @returns 删除成功后在刷新工作区列表前逐个移除面板，让终端和请求有机会收尾。
+     */
     async function deleteWorkspace(workspace: Workspace) {
+        const result = await api.deleteWorkspace(workspace.id).catch(() => null);
+        if (!result?.ok) {
+            toast({ title: t("toast.error"), variant: "error" });
+            return;
+        }
         const dock = dockCtl.current.apis.get(workspace.id);
         if (dock) {
             for (const panel of [...dock.panels]) {
@@ -900,11 +905,6 @@ export default function App() {
                 if (panel.id === "tool:api") dock.removePanel(panel);
                 else panel.api.close();
             }
-        }
-        const r = await api.deleteWorkspace(workspace.id);
-        if (!r.ok) {
-            toast({ title: t("toast.error"), variant: "error" });
-            return;
         }
         clearDockLayout(workspace.id);
         await refreshWorkspaces();

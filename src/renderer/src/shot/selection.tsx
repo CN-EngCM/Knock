@@ -1,19 +1,23 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
-import { contains } from "../../../shotGeometry";
+import { contains, pixelRect } from "../../../shotGeometry";
 import type { Point, Rect, ShotInit } from "../../../main/shot/protocol";
 import { useI18n } from "@/i18n/useI18n";
-import { clamp, type Photo } from "./drawing";
+import { clamp, photoRegion, type Photo } from "./drawing";
 import { send } from "./bridge";
 
 export type Overlay = Extract<ShotInit, { mode: "capture" | "quick" }>;
 
-/** @param view 屏幕遮罩。 @param point 指针位置，拖选时暂停自动查找。 @returns 当前选中层级和切换操作。 */
-export function useTarget(view: Overlay | undefined, point: Point | null) {
+/** @param view 屏幕遮罩。 @param point 指针位置，拖选时暂停自动查找。
+ * @param detectControls 仅在控件模式下向主进程查询子控件。
+ * @returns 当前选中层级和切换操作。
+ */
+export function useTarget(view: Overlay | undefined, point: Point | null, detectControls: boolean) {
     const [children, setChildren] = useState<Rect[]>([]);
     const [level, setLevel] = useState(0);
     const index = view && point ? view.targets.findIndex((box) => contains(box, point)) : -1;
     const parent = view?.targets[index];
     useEffect(() => {
+        if (!detectControls) return;
         setChildren([]);
         setLevel(0);
         if (!parent || !point) return;
@@ -30,7 +34,7 @@ export function useTarget(view: Overlay | undefined, point: Point | null) {
             live = false;
             clearTimeout(timer);
         };
-    }, [index, point, parent]);
+    }, [detectControls, index, point, parent]);
     const choices = parent ? [...children, parent] : [];
     return {
         target: choices[Math.min(level, choices.length - 1)] ?? null,
@@ -52,18 +56,25 @@ function inspectPixel(
     const mid = Math.floor(side / 2);
     const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    /** @param image 本层图像。 @param bounds 该图像对应的桌面区域。 */
-    function sample(image: ImageBitmap | HTMLCanvasElement, bounds: Rect) {
-        const x = Math.round(((point.x - bounds.x) * image.width) / bounds.width);
-        const y = Math.round(((point.y - bounds.y) * image.height) / bounds.height);
-        const inside = contains(bounds, point);
-        const left = (inside ? Math.min(x, image.width - 1) : x) - mid;
-        const top = (inside ? Math.min(y, image.height - 1) : y) - mid;
-        ctx.drawImage(image, left, top, side, side, 0, 0, side, side);
+    // 先确定鼠标指向的原图像素。用实际裁剪起点对齐预览，避免分数缩放下对相对位置再次取整。
+    const pixel = 1 / photo.scale;
+    const { x, y } = pixelRect(photo.bounds, { ...point, width: pixel, height: pixel }, photo.scale, photo.image);
+    ctx.drawImage(photo.image, x - mid, y - mid, side, side, 0, 0, side, side);
+    const region = box && preview && photoRegion(photo, box, photo.scale);
+    if (preview && region) {
+        const { source, target } = region;
+        ctx.drawImage(
+            preview,
+            target.x,
+            target.y,
+            target.width,
+            target.height,
+            mid + source.x - x,
+            mid + source.y - y,
+            source.width,
+            source.height,
+        );
     }
-    // 取景框可能跨过选区边缘，框外保留原图，框内只显示已合成的像素。
-    sample(photo.image, photo.bounds);
-    if (box && preview) sample(preview, box);
     const [r, g, b] = ctx.getImageData(mid, mid, 1, 1).data;
     const channels = [r, g, b];
     return {

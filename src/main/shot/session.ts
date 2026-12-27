@@ -268,7 +268,7 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
             return frame.bitmap ? { bitmap: frame.bitmap } : { png: frame.png };
         }
         case "pinOutput":
-            return view.mode === "pin" ? outputImage(popup, command) : { error: "failed" };
+            return view.mode === "pin" ? outputImage(popup, { ...command, png: view.png }) : { error: "failed" };
         case "pinDrag":
             if (view.mode !== "pin") return { error: "failed" };
             if (process.platform === "win32") return { space: (await import("./windows")).holdingSpace() };

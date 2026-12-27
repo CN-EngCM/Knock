@@ -33,15 +33,14 @@ export type HttpResponse = {
 };
 
 type StoredBody = {
-    /** 小响应只在内存保留一份原始字节。 */
-    bytes?: Buffer;
-    /** 大响应只保留已解除文件名关联的句柄。 */
-    file?: FileHandle;
     /** 写入用户选择的位置期间，替换响应不应中断复制。 */
     saving?: boolean;
     /** 另存为时显示的文件名。 */
     name: string;
-};
+} & (
+    | { kind: "memory"; /** 小响应的完整字节。 */ bytes: Buffer }
+    | { kind: "file"; /** 已解除文件名关联的临时文件句柄。 */ file: FileHandle }
+);
 
 const bodies = new Map<string, StoredBody>();
 const PREVIEW_LIMIT = 2 * 1024 * 1024;
@@ -50,7 +49,7 @@ const PREVIEW_LIMIT = 2 * 1024 * 1024;
 export function releaseBody(id: string): void {
     const body = bodies.get(id);
     bodies.delete(id);
-    if (body?.file && !body.saving) void body.file.close().catch(() => {});
+    if (body?.kind === "file" && !body.saving) void body.file.close().catch(() => {});
 }
 
 /** @returns 按帧边界拆分输入，避免内置 zstd 解码器丢掉同一数据块中的后续帧，或把截断的帧当作完整正文。 */
@@ -199,6 +198,8 @@ function previewBody(
     truncated: boolean,
 ): Pick<HttpResponse, "mime" | "kind" | "preview"> {
     const mime = contentType.split(";")[0].trim().toLowerCase();
+    // HEAD 等响应可以描述图片或附件，但没有可供预览的正文。
+    if (!bytes.length) return { mime, kind: "text", preview: "" };
     if (!truncated && /^image\/(png|jpeg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)$/.test(mime)) {
         return { mime, kind: "image", preview: "data:" + mime + ";base64," + bytes.toString("base64") };
     }
@@ -235,7 +236,8 @@ export async function readHttpResponse(
     signal: AbortSignal,
     head: boolean,
 ): Promise<HttpResponse> {
-    const body: StoredBody = { name: suggestedName(res.headers["content-disposition"] ?? "", url) };
+    const name = suggestedName(res.headers["content-disposition"] ?? "", url);
+    let file: FileHandle | undefined;
     const preview: Buffer[] = [];
     let size = 0;
     const { stream, rawEncoding } = responseBody(res, head);
@@ -243,27 +245,26 @@ export async function readHttpResponse(
         for await (const chunk of stream) {
             signal.throwIfAborted();
             const bytes = Buffer.from(chunk);
-            if (!body.file && size + bytes.length > PREVIEW_LIMIT) {
+            if (!file && size + bytes.length > PREVIEW_LIMIT) {
                 // 先移除目录项，再通过句柄写正文。即使程序意外退出，系统关闭句柄时也会回收内容。
                 const path = join(app.getPath("temp"), "knock-api-" + randomUUID());
-                body.file = await open(path, "wx+", 0o600);
+                file = await open(path, "wx+", 0o600);
                 await unlink(path);
                 signal.throwIfAborted();
-                await body.file.writeFile(Buffer.concat(preview));
+                await file.writeFile(Buffer.concat(preview));
                 signal.throwIfAborted();
             }
-            if (body.file) await body.file.writeFile(bytes);
+            if (file) await file.writeFile(bytes);
             if (size < PREVIEW_LIMIT) preview.push(bytes.subarray(0, PREVIEW_LIMIT - size));
             size += bytes.length;
         }
         signal.throwIfAborted();
     } catch (error) {
-        await body.file?.close();
+        await file?.close();
         throw error;
     }
-    bodies.set(id, body);
     const bytes = Buffer.concat(preview);
-    if (!body.file) body.bytes = bytes;
+    bodies.set(id, file ? { kind: "file", name, file } : { kind: "memory", name, bytes });
     const headers: [string, string][] = [];
     for (let i = 0; i < res.rawHeaders.length; i += 2) headers.push([res.rawHeaders[i], res.rawHeaders[i + 1]]);
     return {
@@ -308,14 +309,12 @@ export async function saveHttpResponse(id: string): Promise<ApiResult<boolean>> 
             parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options),
         );
         if (result.canceled) return { ok: true, data: false };
-        if (body.file) await writeFile(result.filePath, storedChunks(body.file));
-        else if (body.bytes) await writeFile(result.filePath, body.bytes);
-        else return { ok: false, error: { kind: "not-found" } };
+        await writeFile(result.filePath, body.kind === "file" ? storedChunks(body.file) : body.bytes);
         return { ok: true, data: true };
     } catch {
         return { ok: false, error: { kind: "http", reason: "download" } };
     } finally {
         body.saving = false;
-        if (body.file && !bodies.has(id)) await body.file.close().catch(() => {});
+        if (body.kind === "file" && !bodies.has(id)) await body.file.close().catch(() => {});
     }
 }

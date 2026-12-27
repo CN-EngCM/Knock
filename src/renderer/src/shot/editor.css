@@ -48,7 +48,7 @@
     outline: 2px solid var(--edge);
     box-shadow: 0 0 0 100vmax var(--shade);
 }
-.shot-selection:has(> .shot-guides) {
+.shot-stage:has(> .shot-guides) {
     --edge: #36c0ff;
 }
 .shot-guides {
