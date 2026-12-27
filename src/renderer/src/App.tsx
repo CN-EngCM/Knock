@@ -53,6 +53,7 @@ import { ConfirmDialog } from "./components/dialogs/ConfirmDialog";
 import { SettingsDialog, type SectionId } from "./components/dialogs/SettingsDialog";
 import { applyFonts } from "./lib/fonts";
 import { itemIconName } from "./lib/kindIcon";
+import { sortItems } from "./lib/itemOrder";
 import { cleanTermTitle } from "./lib/termTitle";
 import { applyTheme, currentTheme } from "./lib/theme";
 import { isTextEntry, overlayOpen, shortcutOf } from "./lib/appShortcuts";
@@ -119,6 +120,43 @@ function useRpcValue<T>(load: () => Promise<ApiResult<T>>): [T | null, Dispatch<
         });
     }, []);
     return [value, setValue];
+}
+
+type ScratchAutoCloseProps = {
+    /** 临时工作区编号，工作区列表就绪前为空。 */
+    scratchId: number | null;
+    /** 当前正在使用的工作区编号。 */
+    activeId: number | null;
+    /** 连续离开多久后关闭工具，零表示禁用。 */
+    minutes: number;
+    /** @param id 计时结束时需要清理的临时工作区编号。 */
+    onTimeout: (id: number) => void;
+};
+
+/**
+ * @param props 临时工作区的计时条件。窗口显隐只影响这里，呼出时无需重绘整个工作台。
+ * @returns 不产生界面元素。
+ */
+function ScratchAutoClose({ scratchId, activeId, minutes, onTimeout }: ScratchAutoCloseProps) {
+    const [hidden, setHidden] = useState(false);
+    useEffect(() => {
+        // 钉住的窗口被其他应用遮挡时仍算显示，只认主进程的隐藏和显示事件。
+        const offHidden = window.knock.onWindowHidden(() => setHidden(true));
+        const offShown = window.knock.onWindowShown(() => setHidden(false));
+        return () => {
+            offHidden();
+            offShown();
+        };
+    }, []);
+
+    // 从隐藏窗口切换到别的工作区仍算连续离开，只有回到可见的临时工作区才取消计时。
+    const away = hidden || activeId !== scratchId;
+    useEffect(() => {
+        if (scratchId === null || minutes <= 0 || !away) return;
+        const timer = setTimeout(() => onTimeout(scratchId), minutes * 60 * 1000);
+        return () => clearTimeout(timer);
+    }, [scratchId, minutes, away, onTimeout]);
+    return null;
 }
 
 export default function App() {
@@ -284,7 +322,8 @@ export default function App() {
         try {
             const r = await api.getData();
             if (!r.ok) throw new Error(r.error.kind);
-            setItems(r.data.items);
+            // 列表、工具栏和搜索共用一份顺序，输入搜索词和切工作区都只需筛选。
+            setItems(sortItems(r.data.items));
             setServerOk(true);
         } catch {
             setServerOk(false);
@@ -950,39 +989,16 @@ export default function App() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [lang, t]);
 
-    // ── 临时工作区小工具自动关闭：用户看不到临时工作区满设定时长，就把里面的小工具面板全关掉 ──
-    // 「看不到」= 窗口藏起来了，或窗口开着但当前在别的工作区；回到临时工作区即取消，再离开从头数。
-    // 终端（term:）与网页（web:）面板不动，只关 tool: 面板，格子排布也不动。
-    // 窗口开着时只看 hide / show 事件：钉住时被别的窗口盖住不算藏起来（与文件树浮层同口径）。
-    // 计时放渲染端的原因：各工作区的停靠区实例在这里；定时器在窗口藏着时照走（AI 流式那边也是这么用的）
-    const [windowHidden, setWindowHidden] = useState(false);
-    useEffect(() => {
-        const offHidden = window.knock.onWindowHidden(() => setWindowHidden(true));
-        const offShown = window.knock.onWindowShown(() => setWindowHidden(false));
-        return () => {
-            offHidden();
-            offShown();
-        };
+    // 回调保持稳定，其他界面更新不应重置临时工作区的倒计时。
+    const closeScratchTools = useCallback((scratchId: number) => {
+        const dock = dockCtl.current.apis.get(scratchId);
+        if (!dock) return;
+        // 关闭会改变面板列表。保留终端、网页和未保存的接口草稿。
+        for (const panel of [...dock.panels]) {
+            if (panel.id === "tool:api" && hasApiEdits(scratchId)) continue;
+            if (panel.id.startsWith("tool:")) panel.api.close();
+        }
     }, []);
-    const scratchId = wsData?.workspaces.find((w) => w.builtin)?.id ?? null;
-    const scratchAway = windowHidden || activeWorkspaceId !== scratchId;
-    const scratchMinutes = scratchCfg?.minutes ?? 0;
-    useEffect(() => {
-        if (scratchId === null || scratchMinutes <= 0 || !scratchAway) return;
-        const timer = setTimeout(
-            () => {
-                const dock = dockCtl.current.apis.get(scratchId);
-                if (!dock) return;
-                // 复制一份再遍历：关面板会改动 dock.panels
-                for (const panel of [...dock.panels]) {
-                    if (panel.id === "tool:api" && hasApiEdits(scratchId)) continue;
-                    if (panel.id.startsWith("tool:")) panel.api.close();
-                }
-            },
-            scratchMinutes * 60 * 1000,
-        );
-        return () => clearTimeout(timer);
-    }, [scratchId, scratchMinutes, scratchAway]);
 
     // 终端字体/字号：termStore 直改实例并重排，不经过面板 props
     useEffect(() => {
@@ -1066,6 +1082,12 @@ export default function App() {
 
     return (
         <TooltipProvider>
+            <ScratchAutoClose
+                scratchId={wsData?.workspaces.find((workspace) => workspace.builtin)?.id ?? null}
+                activeId={activeWorkspaceId}
+                minutes={scratchCfg?.minutes ?? 0}
+                onTimeout={closeScratchTools}
+            />
             <div className="flex h-screen flex-col overflow-hidden font-sans text-foreground">
                 {/* 品牌区和搜索框两侧的留白用于拖动窗口，操作按钮独立接收鼠标事件。 */}
                 <header className="gan-drag relative z-20 flex h-12 flex-none items-center border-b border-line bg-panel select-none">

@@ -66,7 +66,7 @@ export default function FileTreePanel({
     const [rect, setRect] = useState<{ top: number; left: number; height: number } | null>(null);
     // 各工作区的展开列表只放内存，不跨重启；记下文件夹是为了工作区改了文件夹后让它作废
     const memoryRef = useRef(new Map<number, { folder: string; ids: string[] }>());
-    // 后台预读的第一层（原始列表，不建节点），按工作区存；每次打开读完后也会刷新它
+    // 按工作区缓存排好序的第一层。节点里的图标随主题变化，打开时再建。
     const warmRef = useRef(new Map<number, { folder: string; entries: DirEntry[] }>());
     // 点刷新是明确要看最新内容，不拿预读结果顶替；用一次就清掉
     const skipWarmRef = useRef(false);
@@ -108,7 +108,8 @@ export default function FileTreePanel({
         let cancelled = false;
         api.listDir(workspaceId, folder)
             .then((r) => {
-                if (!cancelled && r.ok) warmRef.current.set(workspaceId, { folder, entries: r.data.entries });
+                if (!cancelled && r.ok)
+                    warmRef.current.set(workspaceId, { folder, entries: sortEntries(r.data.entries) });
             })
             .catch(() => {});
         return () => {
@@ -130,7 +131,7 @@ export default function FileTreePanel({
         const warmEntries = new Map<string, DirEntry>();
         if (useWarm) {
             entriesRef.current = warmEntries;
-            setNodes(sortEntries(warm.entries).map((entry) => toNode(entry, warmEntries, light)));
+            setNodes(warm.entries.map((entry) => toNode(entry, warmEntries, light)));
             setExpanded([]);
             setTreeKey((k) => k + 1);
             setStatus({ kind: "ready" });
@@ -138,22 +139,32 @@ export default function FileTreePanel({
             setStatus({ kind: "loading" });
         }
         void (async () => {
-            const alive: string[] = [];
-            const fresh = new Map<string, DirEntry>();
-            const root = await readLevel(workspaceId, folder, new Set(wantedIds), alive, fresh, light);
+            const root = await api.listDir(workspaceId, folder).catch((): { ok: false; error: ApiError } => ({
+                ok: false,
+                error: { kind: "failed", path: folder },
+            }));
             if (cancelled) return;
             if (!root.ok) {
                 warmRef.current.delete(workspaceId);
                 setStatus({ kind: "error", error: root.error });
                 return;
             }
+            // 缓存与磁盘一致时直接保留当前树，避免重复排序、创建图标和打断用户操作。
+            if (useWarm && sameEntries(warmEntries, root.data.entries)) return;
+
+            const listing = sortEntries(root.data.entries);
+            const fresh = new Map<string, DirEntry>();
+            const nodes = listing.map((entry) => toNode(entry, fresh, light));
+            const alive: string[] = [];
+            if (wantedIds.length) {
+                await restoreExpanded(workspaceId, nodes, new Set(wantedIds), alive, fresh, light);
+                if (cancelled) return;
+            }
             // 展开列表里读不到的目录（被删了、没权限）不在 alive 里，悄悄去掉
             memoryRef.current.set(workspaceId, { folder, ids: alive });
-            warmRef.current.set(workspaceId, { folder, entries: root.listing });
-            // 内容与预读的一样：界面已经是对的，不去动它——换节点要让树重新挂载，会丢掉焦点和滚动位置
-            if (useWarm && sameEntries(warmEntries, fresh)) return;
+            warmRef.current.set(workspaceId, { folder, entries: listing });
             entriesRef.current = fresh;
-            setNodes(root.nodes);
+            setNodes(nodes);
             setExpanded(alive);
             setTreeKey((k) => k + 1);
             setStatus({ kind: "ready" });
@@ -445,46 +456,41 @@ function toNode(entry: DirEntry, entries: Map<string, DirEntry>, light: boolean)
     };
 }
 
-/** listing 是这一层读到的原始列表（预读缓存存它，不存建好的节点） */
-type Level = { ok: true; nodes: TreeNode[]; listing: DirEntry[] } | { ok: false; error: ApiError };
-
 /**
- * 读一层，并顺着用户上次展开的目录往下读：所有读到的条目登记进 entries，读成功的展开目录挂上 children 并记进 alive，
- * 读失败的只当普通目录留着（不展开）。返回失败只会出现在最上层——下层失败不影响上层。
+ * 只给需要展开的目录发异步请求，大目录中的普通文件不必各建一个 Promise。
+ * @param workspaceId 文件树所属工作区。
+ * @param nodes 本层节点，读到的子节点直接挂到对应目录上。
+ * @param wanted 上次展开的目录路径。
+ * @param alive 本次读取成功的展开路径，读不到的目录保持折叠。
+ * @param entries 供菜单和打开操作查找条目的登记表。
+ * @param light 是否使用浅色图标。
+ * @returns 所有可恢复的目录处理完毕时完成。
  */
-async function readLevel(
+async function restoreExpanded(
     workspaceId: number,
-    dir: string,
+    nodes: TreeNode[],
     wanted: Set<string>,
     alive: string[],
     entries: Map<string, DirEntry>,
     light: boolean,
-): Promise<Level> {
-    // 工作区 id 与路径在 api 层校验；抛异常（IPC 断了等）按读取失败处理，和主进程的 failed 同一口径
-    const r = await api.listDir(workspaceId, dir).catch((): { ok: false; error: ApiError } => ({
-        ok: false,
-        error: { kind: "failed", path: dir },
-    }));
-    if (!r.ok) return { ok: false, error: r.error };
-    const nodes = await Promise.all(
-        sortEntries(r.data.entries).map(async (entry) => {
-            const node = toNode(entry, entries, light);
-            if (entry.isDir && wanted.has(entry.path)) {
-                const sub = await readLevel(workspaceId, entry.path, wanted, alive, entries, light);
-                if (sub.ok) {
-                    node.children = sub.nodes;
-                    alive.push(entry.path);
-                }
-            }
-            return node;
+): Promise<void> {
+    const folders = nodes.filter((node) => node.hasChildren && wanted.has(node.id));
+    await Promise.all(
+        folders.map(async (node) => {
+            const result = await api.listDir(workspaceId, node.id).catch(() => null);
+            if (!result?.ok) return;
+            node.children = sortEntries(result.data.entries).map((entry) => toNode(entry, entries, light));
+            await restoreExpanded(workspaceId, node.children, wanted, alive, entries, light);
+            alive.push(node.id);
         }),
     );
-    return { ok: true, nodes, listing: r.data.entries };
 }
 
-/** 两份条目登记表是否一致：数量相同，且每个路径的「是不是目录」都对得上 */
-function sameEntries(a: Map<string, DirEntry>, b: Map<string, DirEntry>): boolean {
-    if (a.size !== b.size) return false;
-    for (const [path, entry] of a) if (b.get(path)?.isDir !== entry.isDir) return false;
-    return true;
+/**
+ * @param cached 预读时按路径登记的目录项。
+ * @param current 磁盘返回的未排序列表。
+ * @returns 路径和类型是否全部相同，忽略枚举顺序。
+ */
+function sameEntries(cached: Map<string, DirEntry>, current: DirEntry[]): boolean {
+    return cached.size === current.length && current.every((entry) => cached.get(entry.path)?.isDir === entry.isDir);
 }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState, type RefObject } from "react";
 import {
     ContextMenu,
     ContextMenuContent,
@@ -8,7 +8,6 @@ import {
 } from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { KindIcon } from "@/lib/kindIcon";
-import { sortItems } from "@/lib/itemOrder";
 import { cn } from "@/lib/utils";
 import type { Item, Workspace } from "@/api/client";
 import { useI18n } from "@/i18n/useI18n";
@@ -17,6 +16,7 @@ import { MoveToWorkspaceMenu } from "./MoveToWorkspaceMenu";
 type Props = {
     /** 侧栏收成了只有图标的窄条：每行只剩居中的图标，标题和目标放进悬停提示 */
     collapsed: boolean;
+    /** 已按显示顺序排列的全局条目。 */
     items: Item[];
     /** 目标经运行时确认是本机目录的条目 id：只有这些条目才出现「在此打开终端」一组 */
     dirIds: ReadonlySet<number>;
@@ -61,14 +61,12 @@ export function LauncherList({
 }: Props) {
     const { t } = useI18n();
     const listId = useId();
-    const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
+    const activeRow = useRef<HTMLDivElement>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     // 焦点是否在容器上：活动行只在此时铺选中底色，焦点去了搜索框或右键菜单，列表不留高亮
     const [focused, setFocused] = useState(false);
 
-    // 排序放在 memo 里：items 引用不变就不重排，行列表也保持引用稳定
-    const sorted = useMemo(() => sortItems(items), [items]);
-    const lastIndex = Math.max(sorted.length - 1, 0);
+    const lastIndex = Math.max(items.length - 1, 0);
     // 条目增删后旧索引可能越界：渲染时先夹住，首帧的 aria-activedescendant 就不会指向不存在的行
     const boundedIndex = Math.min(activeIndex, lastIndex);
     useEffect(() => {
@@ -77,11 +75,11 @@ export function LauncherList({
 
     // 活动行变化就滚到可见：键盘移动与点击都只改索引，滚动统一在这里做
     useEffect(() => {
-        rowRefs.current[boundedIndex]?.scrollIntoView({ block: "nearest" });
+        activeRow.current?.scrollIntoView({ block: "nearest" });
     }, [boundedIndex]);
 
     function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-        if (sorted.length === 0) return;
+        if (items.length === 0) return;
         if (event.key === "ArrowDown") {
             event.preventDefault();
             // 到边界停住，不绕回另一端
@@ -97,7 +95,7 @@ export function LauncherList({
             setActiveIndex(lastIndex);
         } else if (event.key === "Enter") {
             event.preventDefault();
-            onOpen(sorted[boundedIndex]);
+            onOpen(items[boundedIndex]);
         }
     }
 
@@ -105,7 +103,7 @@ export function LauncherList({
         <div
             role="listbox"
             aria-label={t("side.title")}
-            aria-activedescendant={sorted.length > 0 ? rowId(listId, sorted[boundedIndex].id) : undefined}
+            aria-activedescendant={items.length > 0 ? rowId(listId, items[boundedIndex].id) : undefined}
             tabIndex={0}
             // 图标条只有 52px：隐藏滚动条（10px 会把图标挤偏），滚轮和触摸板照常能滚；左右内边距也收窄
             className={cn("h-full overflow-y-auto pb-1 outline-none", collapsed ? "no-scrollbar px-1.5" : "px-2.5")}
@@ -113,27 +111,26 @@ export function LauncherList({
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
         >
-            {sorted.map((item, index) => (
+            {items.map((item, index) => (
                 <LauncherRow
                     key={item.id}
                     collapsed={collapsed}
                     id={rowId(listId, item.id)}
                     item={item}
+                    index={index}
                     active={index === boundedIndex}
-                    focused={focused}
+                    focused={index === boundedIndex && focused}
+                    activeRow={activeRow}
                     isDir={dirIds.has(item.id)}
                     light={light}
                     workspaces={workspaces}
-                    onActivate={() => setActiveIndex(index)}
+                    onActivate={setActiveIndex}
                     onOpen={onOpen}
                     onOpenInTerminal={onOpenInTerminal}
                     onOpenExternal={onOpenExternal}
                     onEdit={onEditItem}
                     onDelete={onDeleteItem}
                     onMove={onMoveItem}
-                    registerRef={(node) => {
-                        rowRefs.current[index] = node;
-                    }}
                 />
             ))}
         </div>
@@ -145,32 +142,41 @@ type RowProps = {
     /** aria-activedescendant 指向的行 id */
     id: string;
     item: Item;
+    /** 本行在键盘导航中的位置。 */
+    index: number;
     /** 活动行：aria-selected 跟着它 */
     active: boolean;
-    /** 容器是否持有焦点：没有焦点时活动行不着色 */
+    /** 仅在列表持有焦点时高亮活动行。 */
     focused: boolean;
+    /** 仅活动行挂载此引用，供键盘移动后滚动到可见区域。 */
+    activeRow: RefObject<HTMLDivElement | null>;
     /** 目标是本机目录：菜单多出「在此打开终端」一组 */
     isDir: boolean;
     light: boolean;
     /** 可移动到的普通工作区（不含临时工作区） */
     workspaces: Workspace[];
-    onActivate: () => void;
+    /** @param index 点击或右击的行号。 */
+    onActivate: (index: number) => void;
     onOpen: (item: Item) => void;
     onOpenInTerminal: (item: Item, command?: "opencode" | "claude") => void;
     onOpenExternal: (item: Item) => void;
     onEdit: (item: Item) => void;
     onDelete: (item: Item) => void;
     onMove: (item: Item, workspaceId: number | null) => void;
-    registerRef: (node: HTMLDivElement | null) => void;
 };
 
-/** 条目行：类型图标 + 标题，整行单击启动、整行右键弹菜单；活动行在列表有焦点时铺选中底色 */
-function LauncherRow({
+/**
+ * @param props 条目和行状态。父列表传入稳定的回调，移动高亮时只更新相关行的菜单和提示。
+ * @returns 单击启动、右击展开菜单的条目行。
+ */
+const LauncherRow = memo(function LauncherRow({
     collapsed,
     id,
     item,
+    index,
     active,
     focused,
+    activeRow,
     isDir,
     light,
     workspaces,
@@ -181,7 +187,6 @@ function LauncherRow({
     onEdit,
     onDelete,
     onMove,
-    registerRef,
 }: RowProps) {
     const { t } = useI18n();
     return (
@@ -190,7 +195,7 @@ function LauncherRow({
             <ContextMenuTrigger asChild>
                 <div
                     id={id}
-                    ref={registerRef}
+                    ref={active ? activeRow : null}
                     role="option"
                     aria-selected={active}
                     // 图标条里行内没有文字，读屏需要标题当名字
@@ -199,15 +204,15 @@ function LauncherRow({
                         "flex h-[30px] cursor-default items-center rounded-lg",
                         collapsed ? "justify-center" : "gap-2 px-2.5",
                         "text-control text-sidebar-foreground select-none",
-                        active && focused
+                        focused
                             ? "bg-(--state-selected) text-(--state-selected-foreground)"
                             : "hover:bg-(--state-hover)",
                     )}
                     onClick={() => {
-                        onActivate();
+                        onActivate(index);
                         onOpen(item);
                     }}
-                    onContextMenu={onActivate}
+                    onContextMenu={() => onActivate(index)}
                 >
                     {collapsed ? (
                         // 图标条：提示包住整行宽的图标区，悬停行内任何位置都出提示；
@@ -276,4 +281,4 @@ function LauncherRow({
             </ContextMenuContent>
         </ContextMenu>
     );
-}
+});

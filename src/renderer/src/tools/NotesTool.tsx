@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useToastManager, type ToastId } from "@/components/ui/toast";
 import { api, type Note } from "@/api/client";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -21,7 +21,7 @@ type PendingDelete = { timer: ReturnType<typeof setTimeout>; toastId: ToastId };
 
 export default function NotesTool() {
     const { t } = useI18n();
-    const { toast, dismiss } = useToastManager();
+    const { toast } = useToastManager();
     const workspaceId = useContext(ToolWorkspaceContext);
     const draft = useNoteDraft();
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -29,9 +29,6 @@ export default function NotesTool() {
     const listRef = useRef<HTMLDivElement>(null);
     const [saving, setSaving] = useState(false);
     const [dragOver, setDragOver] = useState(false);
-    // 点删除后先在界面上藏起来，5 秒后才真正删；撤销就把它放回来
-    const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set());
-    const pendingDeletes = useRef(new Map<number, PendingDelete>());
 
     const focusInput = useCallback((toEnd = false) => {
         // 等一帧：面板刚被激活时 display 还没切回来，focus 会落空
@@ -101,6 +98,69 @@ export default function NotesTool() {
         }
     }
 
+    const removeNote = useCallback((id: number) => {
+        setNotes((cur) => cur?.filter((n) => n.id !== id) ?? null);
+    }, []);
+
+    return (
+        <div
+            className="relative flex h-full flex-col"
+            // 文件拖到面板任意位置都加到顶部输入区；落在编辑中条目的输入区上时由它自己接走（见 NoteInput）。
+            // 必须接住 dragover/drop，否则 Electron 会把文件当链接直接导航过去
+            onDragOver={(e) => {
+                if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+                e.preventDefault();
+                setDragOver(true);
+            }}
+            onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+            }}
+            // 捕获阶段先复位高亮：落在输入区上时子层 stopPropagation，根的 onDrop 收不到
+            onDropCapture={() => setDragOver(false)}
+            onDrop={(e) => {
+                if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+                e.preventDefault();
+                draft.addFiles(Array.from(e.dataTransfer.files));
+            }}
+        >
+            {/* 输入区单独成一条浅色横带加底边线：输入框本身比面板底色还深，不加横带就和下面的列表混在一起 */}
+            <div className="max-h-[65%] flex-none overflow-y-auto border-b border-line bg-background p-3">
+                <NoteInput draft={draft} textareaRef={textareaRef} saving={saving} onSave={() => void saveNew()} />
+            </div>
+
+            <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-3">
+                <NoteHistory notes={notes} onChanged={reload} onDeleted={removeNote} />
+            </div>
+
+            {dragOver && (
+                <div className="pointer-events-none absolute inset-2 grid place-items-center rounded-md border border-dashed border-primary bg-(--state-selected)/60 text-xs text-foreground">
+                    {t("notes.dropHint")}
+                </div>
+            )}
+        </div>
+    );
+}
+
+type NoteHistoryProps = {
+    /** 当前工作区的已保存便签，加载期间为空值。 */
+    notes: Note[] | null;
+    /** 编辑完成后重新读取便签和图片。 */
+    onChanged: () => void;
+    /** @param id 撤销期结束后从列表移除的便签编号。 */
+    onDeleted: (id: number) => void;
+};
+
+/**
+ * @param props 已保存的便签与更新操作。草稿输入不影响它们，无需重建每行的按钮和提示。
+ * @returns 当前可见的便签或空列表提示。
+ */
+const NoteHistory = memo(function NoteHistory({ notes, onChanged, onDeleted }: NoteHistoryProps) {
+    const { t } = useI18n();
+    const { toast, dismiss } = useToastManager();
+    // 点删除后先在界面上藏起来，5 秒后才真正删；撤销就把它放回来
+    const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set());
+    const pendingDeletes = useRef(new Map<number, PendingDelete>());
+
     // ── 删除 + 撤销：界面先藏，到时间才调 noteDelete；撤销就取消定时器 ──
     async function commitDelete(id: number) {
         const pending = pendingDeletes.current.get(id);
@@ -110,7 +170,7 @@ export default function NotesTool() {
         dismiss(pending.toastId);
         const r = await api.noteDelete(id);
         if (!r.ok && r.error.kind !== "not-found") toast({ title: t("toast.error"), variant: "error" });
-        setNotes((cur) => cur?.filter((n) => n.id !== id) ?? null);
+        onDeleted(id);
         setHidden((cur) => {
             const next = new Set(cur);
             next.delete(id);
@@ -157,51 +217,19 @@ export default function NotesTool() {
     const visible = (notes ?? []).filter((n) => !hidden.has(n.id));
 
     return (
-        <div
-            className="relative flex h-full flex-col"
-            // 文件拖到面板任意位置都加到顶部输入区；落在编辑中条目的输入区上时由它自己接走（见 NoteInput）。
-            // 必须接住 dragover/drop，否则 Electron 会把文件当链接直接导航过去
-            onDragOver={(e) => {
-                if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-                e.preventDefault();
-                setDragOver(true);
-            }}
-            onDragLeave={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
-            }}
-            // 捕获阶段先复位高亮：落在输入区上时子层 stopPropagation，根的 onDrop 收不到
-            onDropCapture={() => setDragOver(false)}
-            onDrop={(e) => {
-                if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-                e.preventDefault();
-                draft.addFiles(Array.from(e.dataTransfer.files));
-            }}
-        >
-            {/* 输入区单独成一条浅色横带加底边线：输入框本身比面板底色还深，不加横带就和下面的列表混在一起 */}
-            <div className="max-h-[65%] flex-none overflow-y-auto border-b border-line bg-background p-3">
-                <NoteInput draft={draft} textareaRef={textareaRef} saving={saving} onSave={() => void saveNew()} />
-            </div>
-
-            <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-3">
-                {notes !== null && visible.length === 0 && (
-                    <Empty className="flex-1 py-6">
-                        <ToolIcon id="notes" className="size-10" />
-                        <EmptyHeader>
-                            <EmptyTitle>{t("notes.empty")}</EmptyTitle>
-                            <EmptyDescription>{t("notes.emptyHint")}</EmptyDescription>
-                        </EmptyHeader>
-                    </Empty>
-                )}
-                {visible.map((note) => (
-                    <NoteItem key={note.id} note={note} onDelete={requestDelete} onChanged={() => void reload()} />
-                ))}
-            </div>
-
-            {dragOver && (
-                <div className="pointer-events-none absolute inset-2 grid place-items-center rounded-md border border-dashed border-primary bg-(--state-selected)/60 text-xs text-foreground">
-                    {t("notes.dropHint")}
-                </div>
+        <>
+            {notes !== null && visible.length === 0 && (
+                <Empty className="flex-1 py-6">
+                    <ToolIcon id="notes" className="size-10" />
+                    <EmptyHeader>
+                        <EmptyTitle>{t("notes.empty")}</EmptyTitle>
+                        <EmptyDescription>{t("notes.emptyHint")}</EmptyDescription>
+                    </EmptyHeader>
+                </Empty>
             )}
-        </div>
+            {visible.map((note) => (
+                <NoteItem key={note.id} note={note} onDelete={requestDelete} onChanged={onChanged} />
+            ))}
+        </>
     );
-}
+});

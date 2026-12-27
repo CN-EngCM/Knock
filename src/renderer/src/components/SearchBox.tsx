@@ -6,7 +6,6 @@ import folderOpenIcon from "@/assets/icons/folder-open.svg";
 import { SHOT_ACTIONS, TOOLS, type ToolId } from "@/tools/registry";
 import { api, type Expert, type Item, type ToolAliases, type Workspace } from "@/api/client";
 import { KindIcon } from "@/lib/kindIcon";
-import { sortItems } from "@/lib/itemOrder";
 import { matchText } from "@/lib/pinyinMatch";
 import { useExperts } from "@/lib/experts";
 import { ToolIcon } from "./ToolIcon";
@@ -76,7 +75,7 @@ function candidateIcon(c: Candidate, dirIds: ReadonlySet<number>, light: boolean
 type Props = {
     /** 用于区分本地路径写法。 */
     platform: string;
-    /** 全部条目（含工作区里的）：归属的区分在组件内做，排序与匹配规则不同 */
+    /** 按显示顺序排列的全部条目，全局条目在工作区条目前。 */
     items: Item[];
     /** 普通工作区：工作区条目的候选行尾要写所属工作区名（选中会切过去，得让人看得出去哪） */
     workspaces: Workspace[];
@@ -189,15 +188,11 @@ export function SearchBox({
         const toolLiteral: Candidate[] = [];
         const toolPinyin: Candidate[] = [];
 
-        // 先按侧栏同一套规则排序再匹配：候选顺序与列表顺序一致，不会随数据落库次序跳动。
-        // 全局条目排前、工作区条目排后（各自内部再排序），全局的候选次序不受工作区条目影响。
         // 目标只对文件夹条目参与匹配（用路径找文件夹，全局与工作区的一视同仁）；
         // 网址、应用、命令、文件的目标一律不匹配，否则打 "com"、"exe" 之类会命中一大片。
         // 路径也不走拼音：路径一长，首字母串跟着变长，短关键词会乱命中。
         // 目录判定是异步的，回来之前文件夹条目只按标题命中
-        const global = items.filter((item) => item.workspaceId === null);
-        const inWorkspace = items.filter((item) => item.workspaceId !== null);
-        for (const item of [...sortItems(global), ...sortItems(inWorkspace)]) {
+        for (const item of items) {
             const targetHit = dirIds.has(item.id) && item.target.toLowerCase().includes(q);
             const kind = targetHit ? "literal" : matchText(item.title, q);
             if (kind === "literal") itemLiteral.push({ kind: "item", item });

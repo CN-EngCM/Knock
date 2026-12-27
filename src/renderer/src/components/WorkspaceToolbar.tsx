@@ -1,4 +1,4 @@
-import { useMemo, type RefObject } from "react";
+import type { RefObject } from "react";
 import { FolderTree, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Scopebar } from "@/components/ui/toolbar";
@@ -11,7 +11,6 @@ import {
 } from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { FolderIcon, KindIcon } from "@/lib/kindIcon";
-import { sortItems } from "@/lib/itemOrder";
 import type { Item, Workspace } from "@/api/client";
 import { useI18n } from "@/i18n/useI18n";
 import { MoveToWorkspaceMenu } from "./MoveToWorkspaceMenu";
@@ -23,7 +22,7 @@ const ITEM_CLASS =
 type Props = {
     /** 当前工作区的文件夹；空串表示旧库还没补过目录，此时不渲染固定按钮 */
     folder: string;
-    /** 当前工作区的条目（调用方已按归属过滤） */
+    /** 已按显示顺序排列的当前工作区条目。 */
     items: Item[];
     /** 目标经运行时确认是本机目录的条目 id：只有这些条目才出现「在此打开终端」一组 */
     dirIds: ReadonlySet<number>;
@@ -52,7 +51,7 @@ type Props = {
 /**
  * 工作区顶部的项目快捷启动工具栏：固定「打开当前文件夹」+ 横向条目 + 右端固定的「＋」。
  * 文件夹按钮是工作区自带的动作，写死在这里不进 items 表；其余条目按归属从数据库来。
- * 只有普通工作区才有（临时工作区没有归属条目）；条目顺序复用左栏的 sortItems，
+ * 只有普通工作区才有（临时工作区没有归属条目）；条目顺序与左栏一致，
  * 保证两处看到同一套排序规则。右侧「＋」不参与滚动：条目再多也要能一眼看到添加入口。
  */
 export function WorkspaceToolbar({
@@ -75,7 +74,6 @@ export function WorkspaceToolbar({
     onMoveItem,
 }: Props) {
     const { t } = useI18n();
-    const sorted = useMemo(() => sortItems(items), [items]);
     // 用组件库 Scopebar 变体承载内容条的面板材质与边框（它自带 gan-no-drag）；
     // 只覆盖两处：42px 固定高度、根节点不滚动（条目在内部横滚，「＋」固定右端）
     return (
@@ -114,7 +112,7 @@ export function WorkspaceToolbar({
                         <TooltipContent className="max-w-64 break-all font-mono text-caption">{folder}</TooltipContent>
                     </Tooltip>
                 )}
-                {sorted.map((item) => (
+                {items.map((item) => (
                     <WorkspaceToolbarItem
                         key={item.id}
                         item={item}
