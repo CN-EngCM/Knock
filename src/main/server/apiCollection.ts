@@ -44,6 +44,26 @@ export async function loadCollection(workspaceId: number): Promise<ApiResult<Htt
             { nodes: string } | undefined;
         if (!row) return { ok: true, data: [] };
         nodes = httpCollectionSchema.parse(JSON.parse(row.nodes));
+        // 网址中确实存在的空键需要和表格待填行分开，读入时按值和出现次数补齐标识。
+        for (const { request } of nodes) {
+            if (
+                !request ||
+                request.params.some((field) => field.emptyKey) ||
+                !request.params.some((field) => field.enabled && !field.key)
+            )
+                continue;
+            const address = request.url.split("#", 1)[0];
+            const start = address.indexOf("?");
+            if (start < 0) continue;
+            const values = new URLSearchParams(address.slice(start)).getAll("");
+            for (const field of request.params) {
+                if (!field.enabled || field.key) continue;
+                const match = values.indexOf(field.value);
+                if (match < 0) continue;
+                field.emptyKey = true;
+                values.splice(match, 1);
+            }
+        }
         encrypted = getSetting(`apiCredentials:${workspaceId}`, "");
     } catch {
         return storageError;

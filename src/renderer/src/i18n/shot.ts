@@ -53,6 +53,8 @@ export const shotZh = {
     "shot.pin": "贴图",
     "shot.edit": "重新标注",
     "shot.reset": "恢复原始大小",
+    "shot.resetLimited": "恢复至最大比例（{percent}%）",
+    "shot.zoomLimit": "已达贴图尺寸上限，恢复至 {percent}%",
     "shot.replace": "更新贴图",
     "shot.close": "关闭",
     "shot.draw": "标注",
@@ -89,6 +91,7 @@ export const shotZh = {
     "shot.stopped": "画面未变化，自动滚动已暂停。",
     "shot.scrollLimit": "已达到长图上限，请完成截图。",
     "shot.finish": "完成截图",
+    "shot.finishPartial": "仅完成预览",
     "shot.barcode": "扫码结果",
     "shot.open": "打开网址",
     "shot.source": "原图",
@@ -126,6 +129,9 @@ export const shotZh = {
 
 export const shotEn: Record<keyof typeof shotZh, string> = {
     "shot.capture": "Screenshot",
+    "shot.finishPartial": "Use preview",
+    "shot.resetLimited": "Restore maximum size ({percent}%)",
+    "shot.zoomLimit": "Pin size limit reached. Restored to {percent}%.",
     "shot.autoKey": "Start or pause automatic scrolling",
     "shot.newline": "New line in a text annotation",
     "shot.selectPin": "Select all text in a pin",

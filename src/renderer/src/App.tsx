@@ -94,8 +94,16 @@ type DialogState =
     | { kind: "item-delete"; item: Item }
     | { kind: "ws-create"; initialName: string }
     | { kind: "ws-rename"; workspace: Workspace }
-    | { kind: "ws-delete"; workspace: Workspace; noteCount: number; apiCount: number }
-    | { kind: "api-discard"; close: () => void }
+    | {
+          kind: "ws-delete";
+          /** 即将连同关联数据一起删除的工作区。 */
+          workspace: Workspace;
+          /** 删除确认中展示的便签数。 */
+          noteCount: number;
+          /** 已保存接口数，不含目录和未保存的草稿。 */
+          apiCount: number;
+      }
+    | { kind: "api-discard"; /** 确认放弃草稿后关闭相应面板。 */ close: () => void }
     // section：设置页打开时直接定位的分节（工具内「打开设置」引导用；缺省回基础设置）
     | { kind: "settings"; section?: SectionId };
 

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/useI18n";
-import { highlightJson, locateError } from "../jsonView";
+import { focusJsonError, highlightJson, jsonErrorText, locateError } from "../jsonView";
 import { FieldTable } from "./FieldTable";
 import { formatJson } from "./model";
 
@@ -40,19 +40,8 @@ export function RequestBody({ request, onChange }: Props) {
                 return;
             }
             const { error: cause, pos } = locateError(body, e);
-            setError(
-                typeof cause === "object"
-                    ? t("json.errAt").replace("{line}", String(cause.line)).replace("{col}", String(cause.col))
-                    : t(cause === "end" ? "json.errEnd" : "json.errUnknown"),
-            );
-            const el = textarea.current;
-            if (!el) return;
-            el.focus();
-            if (pos !== null) {
-                el.setSelectionRange(pos, Math.min(pos + 1, body.length));
-                el.blur();
-                el.focus();
-            }
+            setError(jsonErrorText(cause, t));
+            focusJsonError(textarea.current, pos);
         }
     }
 

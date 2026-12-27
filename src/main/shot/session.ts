@@ -5,14 +5,18 @@ import { setTimeout as delay } from "node:timers/promises";
 import { contains, intersection } from "../../shotGeometry";
 import { isPinned } from "../server/pin";
 import { nativeDialogOpen, withNativeDialog } from "../server/util/nativeDialog";
-import { shotOp, type ShotOp, type ShotAction, type ShotResult, type Rect } from "./protocol";
+import type { ShotAction, ShotPermissionKind } from "../server/schemas";
+import { shotOp, type ShotOp, type ShotResult, type Rect, type Frame } from "./protocol";
 import { captureScreens, controlTargets, scrollScreen, windowTargets } from "./screens";
 import { stopControls } from "./controls";
-import { createPopup, handoff, label, outputImage, pinOperation, popups, type Popup } from "./popup";
+import { createPopup, handoff, label, outputImage, pinOperation, popups, restorePins, type Popup } from "./popup";
 import { initShotKeys, releaseShotKeys, shotSettings } from "./preferences";
 
 let main: BrowserWindow;
+let onCaptureEnd: () => void;
 interface Capture {
+    /** 只在本轮截图会话中保留完整原图。 */
+    frames: Frame[];
     /** 同一桌面每屏一个窗口，任一窗退出时整组释放。 */
     layers: Set<Popup>;
     /** 所有屏幕都绘制好后再同时显示。 */
@@ -45,10 +49,11 @@ function end(cancel = false): void {
         if (cancel) main.show();
         else if (isPinned()) main.showInactive();
     }
+    onCaptureEnd();
 }
 
 /** @param kind 需要引导用户授予的权限。 @returns 系统设置能否打开。 */
-export async function shotPermission(kind: "screen" | "accessibility"): Promise<ApiResult<null>> {
+export async function shotPermission(kind: ShotPermissionKind): Promise<ApiResult<null>> {
     if (process.platform !== "darwin") return { ok: false, error: { kind: "bad-request" } };
     const pane = kind === "screen" ? "ScreenCapture" : "Accessibility";
     try {
@@ -90,7 +95,7 @@ export async function startShot(action: ShotAction, fromMain = false): Promise<A
             const popup = createPopup(image ? { mode: "pin", png: image.toPNG() } : { mode: "image" });
             if (!(await popup.shown)) throw new Error("window");
         } else {
-            current = { ready: new Set(), layers: new Set(), hidden: fromMain && main.isVisible() };
+            current = { frames: [], ready: new Set(), layers: new Set(), hidden: fromMain && main.isVisible() };
             active = current;
             await freeze(current, action);
         }
@@ -125,8 +130,10 @@ async function freeze(current: Capture, action: "capture" | "quick"): Promise<vo
     clearTimeout(current.startup);
     if (active !== current) throw new Error("cancelled");
     const group = randomUUID();
-    frames.forEach(({ bounds }, index) => {
-        const popup = createPopup({ mode: action, group, index, frames, targets }, bounds);
+    current.frames = frames;
+    const screens = frames.map(({ bounds, scale }) => ({ bounds, scale }));
+    frames.forEach(({ bounds, png }, index) => {
+        const popup = createPopup({ mode: action, group, index, frames: screens, png, targets }, bounds);
         current.layers.add(popup);
         popup.win.once("closed", () => {
             if (active === current) end(true);
@@ -149,7 +156,6 @@ function reveal(popup: Popup): void {
     }
     active.ready.add(popup);
     if (active.ready.size !== active.layers.size) return;
-    clearTimeout(active.startup);
     const cursor = screen.getCursorScreenPoint();
     let front = win;
     for (const layer of active.layers) {
@@ -195,7 +201,7 @@ async function beginLong(popup: Popup, rect: Rect): Promise<ShotResult> {
         return { error: "failed" };
     }
     await delay(110);
-    return { bounds: win.getBounds() };
+    return {};
 }
 
 /** @param popup 滚动控制窗。 @param scroll 本次是否请求程序代滚。 @returns 排除控制窗的选区像素。 */
@@ -250,6 +256,13 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
             if (active?.layers.has(popup)) end(!command.completed);
             else win.destroy();
             break;
+        case "screen": {
+            if (!active?.layers.has(popup)) return { error: "failed" };
+            const frame = active.frames[command.index];
+            return frame ? { png: frame.png } : { error: "failed" };
+        }
+        case "pinOutput":
+            return view.mode === "pin" ? outputImage(popup, command) : { error: "failed" };
         case "cursor":
             return { point: screen.getCursorScreenPoint() };
         case "pinDrag":
@@ -275,7 +288,7 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
             return image.isEmpty() ? {} : { png: image.toPNG() };
         }
         case "output": {
-            if (view.mode === "quick") return { error: "failed" };
+            if (view.mode === "quick" || view.mode === "pin") return { error: "failed" };
             const result = await outputImage(popup, command);
             if (!result.cancelled && !result.error) {
                 if (active?.layers.has(popup)) end();
@@ -305,9 +318,12 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
     return {};
 }
 
-/** @param window 主窗口只负责触发操作，不接收截图像素。 */
-export function initShots(window: BrowserWindow): void {
+/** @param window 主窗口只负责触发操作，不接收截图像素。
+ * @param afterCapture 截图窗口退出后重新判断主窗是否失焦。
+ */
+export function initShots(window: BrowserWindow, afterCapture: () => void): void {
     main = window;
+    onCaptureEnd = afterCapture;
     let recording = false;
     ipcMain.on("mp:record-shot-key", (event, value: unknown) => {
         if (event.sender === main.webContents) recording = value === true;
@@ -333,11 +349,16 @@ export function initShots(window: BrowserWindow): void {
             return { error: "failed" };
         }
     });
-    const cancel = () => end(true);
+    // 贴图可能被系统移动到另一块屏，旧穿透热区不再可靠。
+    const cancel = () => {
+        restorePins();
+        end(true);
+    };
     screen.on("display-added", cancel);
     screen.on("display-removed", cancel);
     screen.on("display-metrics-changed", (_e, _d, changes) => {
         if (changes.some((key) => key !== "workArea")) cancel();
+        else restorePins();
     });
 }
 

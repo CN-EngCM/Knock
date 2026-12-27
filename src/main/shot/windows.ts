@@ -1,5 +1,6 @@
 import { nativeImage, screen } from "electron";
 import koffi from "koffi";
+import { pixelRect } from "../../shotGeometry";
 import type { Point, Rect, Target } from "./protocol";
 
 const user = koffi.load("user32.dll"),
@@ -84,12 +85,8 @@ export function capture(bounds: Rect, cursor: boolean): Buffer {
     // 起点按所属屏转换，尺寸保持固定，拼接时无需再对整帧做一次插值。
     const display = screen.getDisplayMatching(bounds);
     const origin = screen.dipToScreenPoint(display.bounds);
-    const pixels = {
-        x: origin.x + Math.round((bounds.x - display.bounds.x) * display.scaleFactor),
-        y: origin.y + Math.round((bounds.y - display.bounds.y) * display.scaleFactor),
-        width: Math.max(1, Math.round(bounds.width * display.scaleFactor)),
-        height: Math.max(1, Math.round(bounds.height * display.scaleFactor)),
-    };
+    const area = pixelRect(display.bounds, bounds, display.scaleFactor);
+    const pixels = { ...area, x: origin.x + area.x, y: origin.y + area.y };
     const { x, y, width, height } = pixels;
     const source = getDC(null),
         dc = createDC(source),

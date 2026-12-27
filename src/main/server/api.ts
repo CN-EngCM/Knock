@@ -10,7 +10,6 @@ import { listDir, type DirEntry } from "./fileTree";
 import { applyHotkey, currentHotkey, readBlockApps, writeBlockApps } from "../hotkey";
 import { shotSettings, saveShotSettings } from "../shot/preferences";
 import { startShot, shotPermission } from "../shot/session";
-import { shotAction, type ShotSettings, type ShotConfig, type ShotAction } from "../shot/protocol";
 import { launchItem } from "./launcher";
 import { getPinState as readPinState } from "./pin";
 import { killSession, readTermConfig, resizeSession, spawnSession, writeSession } from "./pty";
@@ -121,6 +120,13 @@ import {
     type UpdateItemInput,
     type Note,
     type Workspace,
+    shotAction,
+    shotConfig,
+    shotPermissionKind,
+    type ShotPermissionKind,
+    type ShotSettings,
+    type ShotConfig,
+    type ShotAction,
 } from "./schemas";
 
 // ── 渲染进程 API 契约（v2.1：标准 Electron IPC，替代 v2.0 的 Hono 假 HTTP）──
@@ -172,7 +178,7 @@ export interface MpApi {
     /** @param action 来自工具箱或搜索的截图动作。 @returns 是否已接收。 */
     startShot(action: ShotAction): Promise<ApiResult<null>>;
     /** @param kind macOS 权限类型。 @returns 打开系统设置的结果。 */
-    shotPermission(kind: "screen" | "accessibility"): Promise<ApiResult<null>>;
+    shotPermission(kind: ShotPermissionKind): Promise<ApiResult<null>>;
     /** 常用无线网络，不返回密码。 */
     getWifiConfig(): Promise<ApiResult<import("./schemas").WifiConfig>>;
     saveWifiConfig(input: import("./schemas").WifiSave): Promise<ApiResult<import("./schemas").WifiConfig>>;
@@ -340,15 +346,18 @@ function guard<T>(
 
 export const apiHandlers: ApiHandlers = {
     getShotSettings: async () => ({ ok: true, data: shotSettings() }),
-    setShotSettings: async (config) => saveShotSettings(config),
+    setShotSettings: async (config) => {
+        const value = guard(shotConfig, config);
+        return value ? saveShotSettings(value) : badRequest;
+    },
     startShot: async (action) => {
         const value = guard(shotAction, action);
         if (!value) return badRequest;
         return startShot(value, true);
     },
     shotPermission: async (kind) => {
-        if (process.platform !== "darwin" || (kind !== "screen" && kind !== "accessibility")) return badRequest;
-        return shotPermission(kind);
+        const value = guard(shotPermissionKind, kind);
+        return value ? shotPermission(value) : badRequest;
     },
     getWifiConfig: async () => ({ ok: true, data: wifi.getWifiConfig() }),
     saveWifiConfig: async (input) => {

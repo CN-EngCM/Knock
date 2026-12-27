@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent } from "react";
 import { MousePointer2 } from "lucide-react";
+import { TipButton } from "@/tools/TipButton";
 import { useI18n } from "@/i18n/useI18n";
 import { maxPinZoom } from "../../../shotGeometry";
 import { send, pngBlob } from "./bridge";
@@ -61,15 +62,19 @@ export function PinView({ png }: { png: Uint8Array }) {
         if (infoTimer.current) clearTimeout(infoTimer.current);
         infoTimer.current = window.setTimeout(() => setMessage(""), 950);
     }
-    /** @param command 菜单或快捷键提交的操作。 */
+    /** @param command 菜单或快捷键提交的操作。 @returns 相应命令完成后的界面反馈。 */
     async function execute(command: PinCommand) {
         if (command === "close") {
             void send({ op: "close" });
             return;
         }
-        if (command === "pass" || command === "restore") {
-            const value = command === "pass";
-            const result = await send({ op: "pass", value });
+        if (command === "restore") {
+            // 托盘或屏幕变化已由主进程解除穿透。
+            setPass(undefined);
+            return;
+        }
+        if (command === "pass") {
+            const result = await send({ op: "pass", value: true });
             if (result.error) info(t("shot.failed"));
             else setPass(result.point);
             return;
@@ -77,7 +82,10 @@ export function PinView({ png }: { png: Uint8Array }) {
         if (command === "reset") {
             scale.current = devicePixelRatio;
             zoom.current = Math.min(1, maxPinZoom(size));
-            await send({ op: "zoom", factor: zoom.current });
+            const result = await send({ op: "zoom", factor: zoom.current });
+            if (result.error) info(t("shot.failed"));
+            else if (zoom.current < 1)
+                info(t("shot.zoomLimit").replace("{percent}", String(Math.floor(zoom.current * 100))));
             return;
         }
         if (command === "copy" && selection) {
@@ -90,12 +98,16 @@ export function PinView({ png }: { png: Uint8Array }) {
             info(t(result.error ? "shot.failed" : "shot.copied"));
             return;
         }
-        const result = await send({ op: "output", action: command, png: new Uint8Array(png) });
+        const result = await send({ op: "pinOutput", action: command });
         if (result.error) info(t(command === "save" ? "shot.dirError" : "shot.failed"));
         else if (command === "copy") info(t("shot.copiedImage"));
     }
+    const onCommand = useEffectEvent(execute);
+    const selectAll = useEffectEvent(() => {
+        if (boxes.length) setSelection([0, boxes.length - 1]);
+    });
     useEffect(() => {
-        const unsubscribe = window.shot.onMenu((command) => void execute(command));
+        const unsubscribe = window.shot.onMenu((command) => void onCommand(command));
         const down = (e: KeyboardEvent) => {
             if (e.code === "Space") {
                 setSpace(true);
@@ -103,17 +115,17 @@ export function PinView({ png }: { png: Uint8Array }) {
             }
             if ((e.ctrlKey || e.metaKey) && e.code === "KeyC") {
                 e.preventDefault();
-                void execute("copy");
+                void onCommand("copy");
             }
             if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") {
                 e.preventDefault();
-                void execute("save");
+                void onCommand("save");
             }
-            if ((e.ctrlKey || e.metaKey) && e.code === "KeyA" && boxes.length) {
+            if ((e.ctrlKey || e.metaKey) && e.code === "KeyA") {
                 e.preventDefault();
-                setSelection([0, boxes.length - 1]);
+                selectAll();
             }
-            if (e.code === "KeyO" && !e.ctrlKey && !e.metaKey) void execute("image");
+            if (e.code === "KeyO" && !e.ctrlKey && !e.metaKey && !e.repeat) void onCommand("image");
         };
         const up = (e: KeyboardEvent) => {
             if (e.code === "Space") setSpace(false);
@@ -131,7 +143,7 @@ export function PinView({ png }: { png: Uint8Array }) {
             window.removeEventListener("keyup", up);
             window.removeEventListener("blur", blur);
         };
-    });
+    }, []);
     /** @param event 指针事件。 @returns 当前坐标命中的字，移动经过空白时保留原选择。 */
     function hit(event: PointerEvent): number | null {
         const index = (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.dataset.glyph;
@@ -167,7 +179,7 @@ export function PinView({ png }: { png: Uint8Array }) {
             });
         } else if (anchor.current !== null) {
             const end = hit(e);
-            if (end !== null) setSelection([anchor.current, end]);
+            if (end !== null && end !== selection?.[1]) setSelection([anchor.current, end]);
         }
     }
     function release() {
@@ -246,16 +258,22 @@ export function PinView({ png }: { png: Uint8Array }) {
                 />
             ))}
             {pass && (
-                <button
+                <TipButton
+                    variant="ghost"
+                    size="icon"
                     className="exit-pass"
                     style={{ left: pass.x, top: pass.y + 4 }}
                     aria-label={t("shot.restore")}
-                    title={t("shot.restore")}
-                    onClick={() => void execute("restore")}
+                    label={t("shot.restore")}
+                    onClick={async () => {
+                        const result = await send({ op: "pass", value: false });
+                        if (result.error) info(t("shot.failed"));
+                        else setPass(undefined);
+                    }}
                     onDoubleClick={(e) => e.stopPropagation()}
                 >
                     <MousePointer2 size={17} />
-                </button>
+                </TipButton>
             )}
             {message && <small>{message}</small>}
         </main>

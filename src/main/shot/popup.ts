@@ -24,8 +24,10 @@ export interface Popup {
     shown: Promise<boolean>;
     /** 初始化时传给窗口的画面。 */
     view: ShotInit;
-    /** 用于在标注结束时替换对应的贴图。 */
+    /** 编辑或识字期间隐藏的来源贴图，窗口关闭后恢复。 */
     original?: BrowserWindow;
+    /** 贴图正在打开的标注或识字窗口，按键连发时只交接一次。 */
+    opening?: boolean;
     /** 遮罩原始边界或贴图上次请求的大小。 */
     size: Rect;
     /** 贴图以原始像素计算倍率，首次适应屏幕不影响恢复原始大小。 */
@@ -46,6 +48,7 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
         height = Math.min(area.height, view.mode === "image" ? 590 : 730);
     const pixels = pin && view.png ? nativeImage.createFromBuffer(Buffer.from(view.png)).getSize() : undefined;
     if (pixels) {
+        if (!pixels.width || !pixels.height) throw new Error("image");
         const factor = Math.min(
             1 / on.scaleFactor,
             (area.width * 0.85) / pixels.width,
@@ -122,6 +125,8 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
     win.on("closed", () => {
         clearInterval(popup.passTimer);
         popups.delete(id);
+        const pin = popup.original;
+        if (pin && !pin.isDestroyed() && !pin.isVisible()) pin.showInactive();
     });
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (e) => e.preventDefault());
@@ -139,15 +144,14 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
     return popup;
 }
 
-/** @param win 要调整的窗口。 @param bounds 请求的位置和尺寸。 @returns 约束到桌面后实际可用的区域。 */
-function placePin(win: BrowserWindow, bounds: Rect): Rect {
+/** @param win 要调整的窗口。 @param bounds 请求的位置和尺寸。 仅在边缘保留一块可拖动区域。 */
+function placePin(win: BrowserWindow, bounds: Rect): void {
     const area = screen.getDisplayMatching(bounds).workArea;
     const visible = Math.min(24, bounds.width, bounds.height);
     const x = Math.min(area.x + area.width - visible, Math.max(area.x - bounds.width + visible, bounds.x));
     const top = area.y + Math.min(0, area.height - bounds.height);
     const y = Math.min(area.y + area.height - visible, Math.max(top, bounds.y));
     win.setBounds({ ...bounds, x, y });
-    return win.getBounds();
 }
 
 /** @param popup 一张贴图。 @param pass 是否穿透。 @returns 可见区域顶部中央的恢复按钮位置，相对贴图左上角。 */
@@ -182,19 +186,20 @@ export function restorePins(): void {
     }
 }
 
-/** @param popup 已校验归属的贴图。 @param command 窗口位置、缩放、透明度和右键操作。 @returns 实际位置或菜单显示结果。 */
+/** @param popup 已校验归属的贴图。 @param command 窗口位置、缩放、透明度和右键操作。 @returns 穿透按钮位置或菜单执行结果。 */
 export function pinOperation(popup: Popup, command: ShotOp): ShotResult {
     const { win, pixels } = popup;
-    const box = win.getBounds();
     switch (command.op) {
         case "move":
             // 分数缩放下系统返回的边界会向外取整，拖动时反复写回会使贴图越拖越大。
-            return { bounds: placePin(win, { ...popup.size, ...command.point }) };
+            placePin(win, { ...popup.size, ...command.point });
+            break;
         case "opacity":
             win.setOpacity(command.value);
             break;
         case "zoom": {
             if (!pixels) return { error: "failed" };
+            const box = win.getBounds();
             const factor = Math.min(command.factor, maxPinZoom(pixels)) / screen.getDisplayMatching(box).scaleFactor;
             const width = Math.max(1, Math.round(pixels.width * factor));
             const height = Math.max(1, Math.round(pixels.height * factor));
@@ -204,17 +209,23 @@ export function pinOperation(popup: Popup, command: ShotOp): ShotResult {
                 x: box.x + Math.round((box.width - width) / 2),
                 y: box.y + Math.round((box.height - height) / 2),
             };
-            const bounds = placePin(win, requested);
+            placePin(win, requested);
             popup.size = requested;
-            return { bounds };
+            break;
         }
         case "pass":
             return { point: setPass(popup, command.value) };
         case "menu": {
             const items: PinCommand[] = ["copy", "save", "image", "edit", "reset", "pass", "close"];
+            // 超长贴图的顶部可能在屏外，恢复前就把受限倍率显示在指针旁的菜单里。
+            const maximum = pixels ? maxPinZoom(pixels) : 1;
+            const reset =
+                maximum < 1
+                    ? label("shot.resetLimited").replace("{percent}", String(Math.floor(maximum * 100)))
+                    : label("shot.reset");
             Menu.buildFromTemplate(
                 items.map((action) => ({
-                    label: label(action === "image" ? "shot.ocr" : `shot.${action}`),
+                    label: action === "reset" ? reset : label(action === "image" ? "shot.ocr" : `shot.${action}`),
                     click: () => win.webContents.send("mp:shot-menu", action),
                 })),
             ).popup({ window: win });
@@ -241,15 +252,28 @@ export async function handoff(source: Popup, target: Popup): Promise<boolean> {
 }
 
 /** @param popup 执行操作的窗口。 @param command 已验证的图像和动作。 @returns 另存为被取消时保留当前画面。 */
-export async function outputImage(popup: Popup, command: Extract<ShotOp, { op: "output" }>): Promise<ShotResult> {
-    const { action, png, bounds } = command;
+export async function outputImage(
+    popup: Popup,
+    command: Extract<ShotOp, { op: "output" | "pinOutput" }>,
+): Promise<ShotResult> {
+    const { action } = command;
+    const png = command.op === "output" ? command.png : popup.view.png;
+    if (!png) return { error: "failed" };
     const bytes = Buffer.from(png.buffer, png.byteOffset, png.byteLength);
-    const image = nativeImage.createFromBuffer(bytes);
-    if (image.isEmpty()) return { error: "failed" };
+    // 贴图的原图在创建窗口时已经解码过。另存和转交新标注的内容前先确认图片可读。
+    if (
+        command.op === "output" &&
+        (action === "save" || action === "image" || action === "edit") &&
+        nativeImage.createFromBuffer(bytes).isEmpty()
+    )
+        return { error: "failed" };
     switch (action) {
-        case "copy":
+        case "copy": {
+            const image = nativeImage.createFromBuffer(bytes);
+            if (image.isEmpty()) return { error: "failed" };
             clipboard.writeImage(image);
             break;
+        }
         case "save": {
             const directory = shotSettings().config.directory || app.getPath("pictures");
             const filename = `Knock-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
@@ -267,9 +291,22 @@ export async function outputImage(popup: Popup, command: Extract<ShotOp, { op: "
         case "image":
         case "pin":
         case "edit": {
-            const original = action === "edit" && popup.view.mode === "pin" ? popup.win : undefined;
-            const next = createPopup({ mode: action, png }, action === "pin" ? bounds : undefined, original);
-            if (!(await handoff(popup, next))) return { error: "failed" };
+            const original = action === "pin" ? undefined : popup.view.mode === "pin" ? popup.win : popup.original;
+            const bounds = command.op === "output" && action === "pin" ? command.bounds : undefined;
+            if (popup.opening || (popup.view.mode === "pin" && !popup.win.isVisible())) return { cancelled: true };
+            const next = createPopup({ mode: action, png }, bounds, action === "edit" ? original : undefined);
+            popup.opening = true;
+            try {
+                if (!(await handoff(popup, next))) return { error: "failed" };
+            } finally {
+                popup.opening = false;
+            }
+            // 新窗口就绪后再让出置顶位置。编辑器转到识字时由识字窗口负责恢复。
+            if (original && !original.isDestroyed()) {
+                next.original = original;
+                popup.original = undefined;
+                original.hide();
+            }
             break;
         }
         case "replace": {

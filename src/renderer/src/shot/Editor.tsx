@@ -3,7 +3,7 @@ import { contains, intersection } from "../../../shotGeometry";
 import type { Point, Rect, ShotStart } from "../../../main/shot/protocol";
 import { useI18n } from "@/i18n/useI18n";
 import { encode, pngBlob, send } from "./bridge";
-import { clamp, compose, decode, outputScale, region, union, type Mark, type Photo } from "./drawing";
+import { clamp, compose, decode, outputScale, region, union, visibleRect, type Mark, type Photo } from "./drawing";
 import { Lens, edges, inspectPixel, move, resize, useTarget, type Edge, type Overlay } from "./selection";
 import { Toolbar, initialBrush, type Action, type Brush } from "./Toolbar";
 import { LongShot } from "./LongShot";
@@ -41,16 +41,18 @@ interface Drag {
 export function Editor({ start }: { start: ShotStart }) {
     const { t } = useI18n();
     const { view } = start;
-    const [photos, setPhotos] = useState<Photo[]>();
+    const [photo, setPhoto] = useState<Photo>();
     const [failed, setFailed] = useState(false);
     useEffect(() => {
-        let images: Photo[] = [];
+        let image: ImageBitmap | undefined;
         const load = async () => {
-            if (view.mode === "edit" && view.png) {
-                const image = await createImageBitmap(pngBlob(view.png));
-                images = [{ image, scale: 1, bounds: { x: 0, y: 0, width: image.width, height: image.height } }];
-            } else if ("frames" in view) images = await Promise.all(view.frames.map(decode));
-            setPhotos(images);
+            if (!view.png) throw new Error("image");
+            image = await createImageBitmap(pngBlob(view.png));
+            const screen =
+                "frames" in view
+                    ? view.frames[view.index]
+                    : { scale: 1, bounds: { x: 0, y: 0, width: image.width, height: image.height } };
+            setPhoto({ ...screen, image });
         };
         void load().catch(() => {
             if (view.mode === "edit") {
@@ -60,7 +62,7 @@ export function Editor({ start }: { start: ShotStart }) {
             setFailed(true);
             void send({ op: "ready" });
         });
-        return () => images.forEach((p) => p.image.close());
+        return () => image?.close();
     }, [view]);
     if (failed)
         return (
@@ -68,25 +70,65 @@ export function Editor({ start }: { start: ShotStart }) {
                 {t("shot.fileError")}
             </button>
         );
-    if (!photos) return null;
-    return <Workspace start={start} photos={photos} overlay={"frames" in view ? view : undefined} />;
+    if (!photo) return null;
+    return <Workspace start={start} current={photo} overlay={"frames" in view ? view : undefined} />;
 }
 
 interface WorkspaceProps {
     /** 当前窗口任务。 */
     start: ShotStart;
-    /** 屏幕或图片的原始像素。 */
-    photos: Photo[];
+    /** 首帧只解码当前窗口对应的屏幕或图片。 */
+    current: Photo;
     /** 独立编辑长图和贴图时没有屏幕遮罩。 */
     overlay?: Overlay;
 }
 
 /** @param props 本次窗口的坐标系及图像。 @returns 可跨屏框选的编辑区。 */
-function Workspace({ start, photos, overlay }: WorkspaceProps) {
+function Workspace({ start, current, overlay }: WorkspaceProps) {
     const { t } = useI18n();
     const index = overlay?.index ?? 0;
-    const current = photos[index];
-    const desktop = useMemo(() => union(photos), [photos]);
+    const photos = useMemo(() => [current], [current]);
+    const screens = overlay?.frames ?? photos;
+    const bounds = useMemo(() => screens.map((screen) => screen.bounds), [screens]);
+    const desktop = useMemo(() => union(bounds), [bounds]);
+    const others = useRef(new Map<number, Promise<Photo>>());
+    useEffect(() => {
+        const loaded = others.current;
+        return () => {
+            for (const photo of loaded.values())
+                void photo.then(
+                    (p) => p.image.close(),
+                    () => {},
+                );
+            loaded.clear();
+        };
+    }, []);
+
+    /** @param rect 已确认的桌面选区。
+     * @returns 仅补取相交屏的定格图。扫码和导出同时请求时共用一次解码。
+     */
+    async function photosFor(rect: Rect): Promise<Photo[]> {
+        if (!overlay || screens.length === 1) return photos;
+        const parts: (Photo | Promise<Photo>)[] = [];
+        for (const [i, screen] of screens.entries()) {
+            if (!intersection(screen.bounds, rect)) continue;
+            if (i === index) {
+                parts.push(current);
+                continue;
+            }
+            let photo = others.current.get(i);
+            if (!photo) {
+                photo = send({ op: "screen", index: i }).then(({ png }) => {
+                    if (!png) throw new Error("screen");
+                    return decode({ ...screen, png });
+                });
+                others.current.set(i, photo);
+                void photo.catch(() => others.current.delete(i));
+            }
+            parts.push(photo);
+        }
+        return Promise.all(parts);
+    }
     const [scene, setScene] = useState<Scene>(() => ({
         brush: initialBrush(),
         box: overlay ? null : desktop,
@@ -101,17 +143,34 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
     const [dragging, setDragging] = useState(false);
     const [message, setMessage] = useState("");
     const [busy, setBusy] = useState(false);
-    const [long, setLong] = useState<Rect | null>(null);
+    const [long, setLong] = useState<{
+        /** 开始滚动前的选区。 */
+        rect: Rect;
+        /** 仅包含与选区相交的原屏。 */
+        photos: Photo[];
+    } | null>(null);
     const [code, setCode] = useState("");
     const area = useRef<HTMLDivElement>(null);
     const background = useRef<HTMLCanvasElement>(null);
     const preview = useRef<HTMLDivElement>(null);
     const channel = useRef<BroadcastChannel | null>(null);
     const drag = useRef<Drag | null>(null);
-    const tap = useRef<{ at: number; point: Point; marks: Mark[] } | null>(null);
+    const tap = useRef<{
+        /** 首次按下的时间。 */
+        at: number;
+        /** 首次按下的桌面坐标。 */
+        point: Point;
+        /** 只撤回这次手势产生的笔划，保留输入框失焦时提交的文字。 */
+        mark?: Mark;
+    } | null>(null);
     const quick = overlay?.mode === "quick";
-    const { target, cycle } = useTarget(overlay, box || dragging || busy ? null : point);
+    const { target: candidate, cycle } = useTarget(overlay, box || dragging || busy ? null : point);
+    const target = candidate && visibleRect(candidate, bounds);
     const visible = box ?? target;
+    const anchor = useMemo(
+        () => (overlay && box ? { ...box, x: box.x - current.bounds.x, y: box.y - current.bounds.y } : undefined),
+        [overlay, box, current],
+    );
     const active = index === owner;
     const pending = useRef<AbortController | null>(null);
 
@@ -122,7 +181,7 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
             canvas.width = current.image.width;
             canvas.height = current.image.height;
             canvas.getContext("2d")!.drawImage(current.image, 0, 0);
-            if (photos.length > 1) {
+            if (screens.length > 1) {
                 const peer = new BroadcastChannel(overlay.group);
                 peer.onmessage = (event) => {
                     if (event.data === "reading") setBusy(true);
@@ -157,6 +216,7 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
         }
         try {
             const previous = holder.querySelector("canvas");
+            // 遮罩只绘制本屏可见的部分，跨屏的完整图像在需要输出时合成。
             const canvas = compose(photos, box, draft ? [...marks, draft] : marks, previous);
             if (canvas !== previous) holder.replaceChildren(canvas);
         } catch {
@@ -172,7 +232,10 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
         const timer = setTimeout(async () => {
             try {
                 const { readCode } = await import("./barcode");
-                if (live) setCode(readCode(preview.current?.querySelector("canvas") ?? compose(photos, box, marks)));
+                if (!live) return;
+                const painted = screens.length === 1 ? preview.current?.querySelector("canvas") : null;
+                const images = painted ? photos : await photosFor(box);
+                if (live) setCode(readCode(painted ?? compose(images, box, marks)));
             } catch {
                 /* 大图仍可手动调整选区。 */
             }
@@ -194,7 +257,7 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
         const y = Math.round(((e.clientY - bounds.top) * current.bounds.height) / bounds.height) + current.bounds.y;
         const outside =
             overlay &&
-            photos.length > 1 &&
+            screens.length > 1 &&
             (e.clientX < 0 || e.clientX >= innerWidth || e.clientY < 0 || e.clientY >= innerHeight);
         return {
             x: clamp(outside ? Math.round(e.screenX) : x, desktop.x, desktop.x + desktop.width),
@@ -213,7 +276,7 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
         channel.current?.postMessage("reading");
         setMessage(t("shot.recognizing"));
         try {
-            const lines = await recognize(await encode(compose(photos, rect)), controller.signal);
+            const lines = await recognize(await encode(compose(await photosFor(rect), rect)), controller.signal);
             const text = readableText(lines, start.config.merge);
             if (text.trim()) {
                 const result = await send({ op: "text", text });
@@ -242,13 +305,14 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
             if (undone.length) update({ marks: [...marks, undone.at(-1)!], undone: undone.slice(0, -1) });
             return;
         }
-        if (action === "long") {
-            if (overlay) setLong(box);
-            return;
-        }
         setBusy(true);
         try {
-            const png = new Uint8Array(await (await encode(compose(photos, box, confirmed))).arrayBuffer());
+            const images = await photosFor(box);
+            if (action === "long") {
+                if (overlay) setLong({ rect: box, photos: images });
+                return;
+            }
+            const png = new Uint8Array(await (await encode(compose(images, box, confirmed))).arrayBuffer());
             const result = await send({ op: "output", action, png, bounds: overlay ? box : undefined });
             if (result.error) setMessage(t(action === "save" ? "shot.dirError" : "shot.failed"));
         } catch {
@@ -289,14 +353,13 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
             }
             if (quick) return;
             if (key === "c" && !mod && point && overlay) {
-                const photo = photos.find((p) => contains(p.bounds, point));
-                if (photo) {
+                if (contains(current.bounds, point)) {
                     // 标注后的取色只看预览，避免直接读取马赛克下的颜色。
                     const painted = preview.current?.querySelector("canvas");
                     const color =
                         painted && box && contains(box, point)
                             ? inspectPixel({ bounds: box, image: painted }, point)
-                            : inspectPixel(photo, point);
+                            : inspectPixel(current, point);
                     const result = await send({ op: "text", text: color });
                     if (!result.error) void send({ op: "close", completed: true });
                 }
@@ -305,16 +368,16 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
             if (!box) return;
             if (overlay && !marks.length && key.startsWith("arrow")) {
                 e.preventDefault();
-                update({
-                    box: move(
-                        box,
-                        {
-                            x: Number(key === "arrowright") - Number(key === "arrowleft"),
-                            y: Number(key === "arrowdown") - Number(key === "arrowup"),
-                        },
-                        desktop,
-                    ),
-                });
+                const next = move(
+                    box,
+                    {
+                        x: Number(key === "arrowright") - Number(key === "arrowleft"),
+                        y: Number(key === "arrowdown") - Number(key === "arrowup"),
+                    },
+                    desktop,
+                );
+                const clipped = visibleRect(next, bounds);
+                if (clipped?.width === box.width && clipped.height === box.height) update({ box: next });
                 return;
             }
             if (window.getSelection()?.toString()) return;
@@ -342,9 +405,10 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
         if (last && e.timeStamp - last.at < 400 && Math.hypot(last.point.x - p.x, last.point.y - p.y) <= 4) {
             e.preventDefault();
             e.stopPropagation();
-            update({ marks: last.marks, draft: null });
-            void run("copy", last.marks);
-        } else tap.current = { at: e.timeStamp, point: p, marks };
+            const confirmed = last.mark && marks.at(-1) === last.mark ? marks.slice(0, -1) : marks;
+            update({ marks: confirmed, draft: null });
+            void run("copy", confirmed);
+        } else tap.current = { at: e.timeStamp, point: p };
     }
 
     /** @param e 按下时先判定手柄、移动或标注，直到抬起不再切换动作。 */
@@ -364,6 +428,7 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
             const mark: Mark = { ...brush, tool: brush.tool, points: [p] };
             if (brush.tool === "number") {
                 mark.label = String(marks.filter((m) => m.tool === "number").length + 1);
+                if (tap.current) tap.current.mark = mark;
                 update({ marks: [...marks, mark], undone: [] });
                 return;
             }
@@ -410,8 +475,10 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
             const free = mark.tool === "pen" || mark.tool === "highlight";
             const path = free ? [...mark.points, p] : [event.start, p];
             event.mark = { ...mark, points: path };
-            if (complete) update({ marks: [...marks, event.mark], undone: [], draft: null });
-            else update({ draft: event.mark });
+            if (complete) {
+                if (tap.current) tap.current.mark = event.mark;
+                update({ marks: [...marks, event.mark], undone: [], draft: null });
+            } else update({ draft: event.mark });
             return;
         }
         const click = event.kind === "select" && Math.hypot(event.start.x - p.x, event.start.y - p.y) < 3;
@@ -423,9 +490,9 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
     if (long)
         return (
             <LongShot
-                rect={long}
+                rect={long.rect}
                 marks={marks}
-                photos={photos}
+                photos={long.photos}
                 onCancel={() => {
                     setLong(null);
                     setMessage(t("shot.failed"));
@@ -435,7 +502,7 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
     const pos = visible && local(visible);
     const style =
         visible && pos ? { left: pos.x, top: pos.y, width: visible.width, height: visible.height } : undefined;
-    const scale = visible ? outputScale(visible, photos) : 1;
+    const scale = visible ? outputScale(visible, screens) : 1;
     const onScreen = visible && intersection(visible, current.bounds);
     return (
         <main
@@ -453,7 +520,7 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
                 onPointerDownCapture={doubleTap}
                 onPointerDown={down}
                 onPointerEnter={() => {
-                    if (overlay && photos.length > 1 && !drag.current) void send({ op: "focus" });
+                    if (overlay && screens.length > 1 && !drag.current) void send({ op: "focus" });
                 }}
                 onPointerMove={(e) => track(e)}
                 onPointerUp={(e) => track(e, true)}
@@ -489,39 +556,46 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
                         )}
                     </div>
                 )}
-                {typing && (
-                    <textarea
-                        className="shot-text"
-                        autoFocus
-                        placeholder={t("shot.input")}
-                        style={{
-                            left: local(typing).x,
-                            top: local(typing).y,
-                            color: brush.color,
-                            fontSize: 12 + brush.size * 3,
-                        }}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onKeyDown={(e) => {
-                            e.stopPropagation();
-                            if (e.nativeEvent.isComposing) return;
-                            if (e.key === "Escape") {
-                                e.currentTarget.value = "";
-                                e.currentTarget.blur();
-                            } else if (e.key === "Enter" && !e.shiftKey) {
-                                e.preventDefault();
-                                e.currentTarget.blur();
-                            }
-                        }}
-                        onBlur={(e) => {
-                            const label = e.currentTarget.value;
-                            if (label.trim())
-                                update({
-                                    marks: [...marks, { ...brush, tool: "text", label, points: [typing] }],
-                                    undone: [],
-                                });
-                            setTyping(null);
-                        }}
-                    />
+                {typing && box && (
+                    <form className="contents" onSubmit={(event) => event.preventDefault()}>
+                        <textarea
+                            className="shot-text"
+                            name="label"
+                            wrap="hard"
+                            autoFocus
+                            placeholder={t("shot.input")}
+                            style={{
+                                left: local(typing).x,
+                                top: local(typing).y,
+                                minWidth: Math.min(120, box.x + box.width - typing.x),
+                                maxWidth: `min(70vw, 780px, ${box.x + box.width - typing.x}px)`,
+                                color: brush.color,
+                                fontSize: 12 + brush.size * 3,
+                            }}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.nativeEvent.isComposing) return;
+                                if (e.key === "Escape") {
+                                    e.currentTarget.value = "";
+                                    e.currentTarget.blur();
+                                } else if (e.key === "Enter" && !e.shiftKey) {
+                                    e.preventDefault();
+                                    e.currentTarget.blur();
+                                }
+                            }}
+                            onBlur={(e) => {
+                                // hard 换行由浏览器按文字框的实际排版生成，同时保留手动换行。
+                                const label = new FormData(e.currentTarget.form!).get("label") as string;
+                                if (label.trim())
+                                    update({
+                                        marks: [...marks, { ...brush, tool: "text", label, points: [typing] }],
+                                        undone: [],
+                                    });
+                                setTyping(null);
+                            }}
+                        />
+                    </form>
                 )}
                 {point && overlay && !busy && (!box || (dragging && !draft)) && contains(current.bounds, point) && (
                     <Lens photo={current} point={point} quick={quick} smart={start.config.detect !== "off"} />
@@ -529,7 +603,7 @@ function Workspace({ start, photos, overlay }: WorkspaceProps) {
             </div>
             {active && box && !quick && !dragging && !busy && !typing && (
                 <Toolbar
-                    anchor={overlay ? { ...box, ...local(box) } : undefined}
+                    anchor={anchor}
                     brush={brush}
                     change={(brush) => update({ brush })}
                     undo={!!marks.length}

@@ -38,6 +38,7 @@ export function FieldTable({ rows, onChange, multipart = false, contentType }: P
     function update(index: number, patch: Partial<HttpField>) {
         const next = [...rows];
         next[index] = { ...(rows[index] ?? emptyField()), ...patch };
+        if (patch.key) delete next[index].emptyKey;
         onChange(next);
     }
 

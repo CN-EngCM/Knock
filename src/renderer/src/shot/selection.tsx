@@ -83,7 +83,7 @@ export function Lens({ photo, point, quick, smart }: { photo: Photo; point: Poin
             <p>
                 <i style={{ background: color }} />
                 {color}
-                <kbd>C</kbd>
+                {!quick && <kbd>C</kbd>}
             </p>
             <small>{t(quick ? "shot.quick" : smart ? "shot.select" : "shot.manual")}</small>
         </aside>

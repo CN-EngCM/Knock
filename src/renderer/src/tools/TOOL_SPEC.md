@@ -37,7 +37,7 @@
 - 浏览器（`browser`）同样可多开、`Component` 为 `null`：`App.openTool` 遇到它就调 `openWeb()` 新开一块空白网页面板（`web:<号>`，组件 `src/renderer/src/components/WebPanel.tsx`），不走 `tool:<id>` 面板，不注入素材。网页收藏也开成同样的面板。
 - 唯一例外（同为用户决策，2026-08）：AI 助手的会话经模块级内存 store（`src/renderer/src/tools/aiSessions.ts`）在关 tab 后保留、流继续推进、重开恢复；应用重启仍从空开始（不落盘）。
 
-截图（`screenshot`）的 `Component` 为 `null`。首页卡片调用 `startShot`，使用独立全局热键。工具集、搜索和托盘还提供快速 OCR、图片识字、剪贴板贴图。独立窗口使用 `shot.html`，预加载只暴露主题和限定当前窗口的 `mp:shot` 操作。配置和启动走 `MpApi`，窗口消息的类型和校验在 `src/main/shot/protocol.ts`。截图不加入工作区布局或历史记录。
+截图（`screenshot`）的 `Component` 为 `null`。首页卡片调用 `startShot`，使用独立全局热键。工具集、搜索和托盘还提供快速 OCR、图片识字、剪贴板贴图。独立窗口使用 `shot.html`，预加载只暴露主题和限定当前窗口的 `mp:shot` 操作。配置和启动走 `MpApi`，窗口消息的类型和校验在 `src/main/shot/protocol.ts`。截图不加入工作区布局或历史记录。每个遮罩只接收本屏图像和所有屏幕的位置，跨屏合成时通过 `screen` 按需获取相交屏的定格图。贴图操作通过 `pinOutput` 复用主进程持有的原图。滚动截图完成前等待当前帧并补采一次静止画面。无法对齐时，选择「仅完成预览」会立即保存点击时的画布，忽略仍在返回的帧。
 
 ## 4. 搜索与素材注入
 
@@ -105,8 +105,8 @@
 ### API 测试的存储和请求
 
 - `api_collections` 按工作区存储已保存的接口和目录。身份验证、请求头经 Electron `safeStorage` 加密后写入 `settings` 的 `apiCredentials:<工作区 id>`，集合与密文在同一事务提交。删除工作区由外键和触发器清理两者。
-- `Ctrl+S` 只提交当前接口。编辑面板通过 `Ctrl+Enter` 发送，`Ctrl+F` 搜索响应。文件行保留路径，主进程按发送时的内容读取。
-- `httpSend` 只访问 HTTP 和 HTTPS，不使用浏览器的会话。每次发送有独立标识和 30 秒总超时，首个响应直接返回，包括 3xx、4xx、5xx。界面接收最多 2 MiB 的预览，超出的完整正文由主进程临时保管，`httpRelease` 负责取消或释放。关闭面板、替换响应和删除节点都释放关联资源。
+- `Ctrl+S` 只提交当前接口。编辑面板通过 `Ctrl+Enter` 发送，`Ctrl+F` 搜索响应。文件行保留路径，主进程按发送时的内容读取。查询参数行用 `emptyKey` 区分网址中的显式空键与表格待填行。注入查询型 API Key 时保留其他参数的原始编码和顺序。
+- `httpSend` 只访问 HTTP 和 HTTPS，不使用浏览器的会话。每次发送有独立标识和 30 秒总超时，首个响应直接返回，包括 3xx、4xx、5xx。HTTP 101 只返回握手状态和响应头，立即关闭升级连接。gzip、deflate、br、zstd 逐层逆序解压。空正文保留 HTTP 状态，压缩数据损坏或 zstd 帧不完整时提示解码失败。遇到未知编码时 `rawEncoding` 表示按原始大小与字节提供下载。界面接收最多 2 MiB 的预览，超出的完整正文由主进程临时保管，`httpRelease` 负责取消或释放。关闭面板、替换响应和删除节点都释放关联资源。
 
 ## 8. i18n 约定
 

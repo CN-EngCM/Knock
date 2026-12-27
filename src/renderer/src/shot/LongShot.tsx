@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, Check, GripHorizontal, Pause, Play, X } from "lucide-react";
+import { TipButton } from "@/tools/TipButton";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/useI18n";
 import type { MessageKey } from "@/i18n";
@@ -33,7 +34,8 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
     const output = useRef<HTMLCanvasElement | null>(null);
     const direction = useRef(false);
     const automatic = useRef(false);
-    const done = useRef(false);
+    const finishMode = useRef<"sample" | "preview" | null>(null);
+    const [partial, setPartial] = useState(false);
     const previous = useRef<Uint8Array | null>(null);
 
     /** @param value 请求自动滚动，采样前还会检查指针是否位于选区。 */
@@ -59,17 +61,20 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
             previous.current = signature(raw, false);
             output.current = marks.length ? compose(photos, rect, marks, raw) : raw;
             preview.current?.replaceChildren(output.current);
-            setSize(`${raw.width} × ${raw.height}`);
         } catch {
             onCancel();
             return;
         }
+        // 仅保存预览时立即冻结点击时的画布，忽略仍在采集或解码的帧。
+        const finished = () => stopped || finishMode.current === "preview";
         const tick = async () => {
-            if (stopped || done.current) return;
-            const scroll =
-                automatic.current && previous.current ? (direction.current ? "horizontal" : "vertical") : "manual";
+            if (finished()) return;
+            // 完成请求在下一次采样开始时生效，上一帧必须先拼完，再补取一次不滚动的画面。
+            const last = finishMode.current === "sample";
+            const scroll = !last && automatic.current ? (direction.current ? "horizontal" : "vertical") : "manual";
             const result = await send({ op: "frame", scroll });
-            if (stopped || done.current) return;
+            if (finished()) return;
+            let matched = false;
             try {
                 if (result.cancelled) return;
                 if (result.error === "outside") {
@@ -83,29 +88,37 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
                 }
                 if (!result.frames) throw new Error("frame");
                 const frames = await Promise.all(result.frames.map(decode));
-                const canvas = compose(frames, rect);
-                frames.forEach((f) => f.image.close());
-                if (stopped || done.current) return;
+                let canvas: HTMLCanvasElement;
+                try {
+                    if (finished()) return;
+                    canvas = compose(frames, rect);
+                } finally {
+                    for (const frame of frames) frame.image.close();
+                }
                 const horizontal = direction.current;
                 const next = signature(canvas, horizontal);
-                if (previous.current && output.current) {
-                    const shift = displacement(previous.current, next);
-                    if (shift < 0) {
+                const shift = displacement(previous.current!, next);
+                if (shift < 0) {
+                    toggleAuto(false);
+                    setHint("shot.mismatch");
+                    setPartial(true);
+                    return;
+                }
+                if (shift === 0) {
+                    matched = true;
+                    setPartial(false);
+                    setHint((old) => (old === "shot.mismatch" || old === "shot.captureError" ? "shot.rolling" : old));
+                    if (scroll !== "manual" && ++stalled >= 3) {
                         toggleAuto(false);
-                        setHint("shot.mismatch");
-                        return;
+                        setHint("shot.stopped");
+                        stalled = 0;
                     }
-                    if (shift === 0) {
-                        if (scroll !== "manual" && ++stalled >= 3) {
-                            toggleAuto(false);
-                            setHint("shot.stopped");
-                            stalled = 0;
-                        }
-                        return;
-                    }
-                    output.current = appendFrame(output.current, canvas, shift, horizontal);
-                    setExtended(true);
-                } else output.current = canvas;
+                    return;
+                }
+                output.current = appendFrame(output.current!, canvas, shift, horizontal);
+                matched = true;
+                setPartial(false);
+                setExtended(true);
                 stalled = 0;
                 previous.current = next;
                 setHint("shot.rolling");
@@ -114,21 +127,34 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
             } catch (error) {
                 toggleAuto(false);
                 setHint(error instanceof RangeError ? "shot.scrollLimit" : "shot.captureError");
+                setPartial(true);
                 if (error instanceof RangeError) {
                     stopped = true;
                     setFrozen(true);
                 }
             } finally {
-                if (!stopped && !done.current) timer = setTimeout(tick, automatic.current ? 110 : 190);
+                if (last && matched && !stopped) {
+                    stopped = true;
+                    await exportPreview();
+                } else {
+                    if (last || stopped) {
+                        finishMode.current = null;
+                        setBusy(false);
+                    }
+                    if (!finished()) timer = setTimeout(tick, finishMode.current ? 0 : automatic.current ? 110 : 190);
+                }
             }
         };
         void send({ op: "long", rect }).then((result) => {
             if (stopped) return;
             if (result.error) onCancel();
-            else void tick();
+            else {
+                setSize(`${output.current!.width} × ${output.current!.height}`);
+                void tick();
+            }
         });
         const key = (e: KeyboardEvent) => {
-            if (!stopped && !done.current && e.code === "KeyA" && !e.ctrlKey && !e.metaKey && !e.repeat)
+            if (!stopped && !finishMode.current && e.code === "KeyA" && !e.ctrlKey && !e.metaKey && !e.repeat)
                 toggleAuto(!automatic.current);
         };
         window.addEventListener("keydown", key);
@@ -139,15 +165,22 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
         };
     }, [rect]);
 
-    async function finish() {
-        const image = output.current;
-        if (!image || busy) return;
+    /** 停止发起新滚动，最后一次取样无法对齐时允许用户保留已拼接的画面。 */
+    function finish() {
+        if (busy || !output.current) return;
         setBusy(true);
-        done.current = true;
-        setFrozen(true);
         toggleAuto(false);
+        if (frozen || partial) {
+            finishMode.current = "preview";
+            void exportPreview();
+        } else finishMode.current = "sample";
+    }
+
+    /** @returns 把已确认的画面交给编辑器。打开失败时允许再次提交。 */
+    async function exportPreview() {
+        setFrozen(true);
         try {
-            const png = new Uint8Array(await (await encode(image)).arrayBuffer());
+            const png = new Uint8Array(await (await encode(output.current!)).arrayBuffer());
             if ((await send({ op: "finish", png })).error) setHint("shot.failed");
         } catch {
             setHint("shot.scrollLimit");
@@ -161,31 +194,34 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
                 <GripHorizontal size={16} />
                 {t("shot.scroll")}
                 <span>{size}</span>
-                <Button
+                <TipButton
+                    label={t("shot.close")}
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon"
                     aria-label={t("shot.close")}
                     onClick={() => void send({ op: "close" })}
                 >
                     <X />
-                </Button>
+                </TipButton>
             </header>
             <div className="shot-long-preview" ref={preview} />
             <p role="status">{t(hint)}</p>
             <div className="flex gap-1">
                 <Button
-                    variant={horizontal ? "outline" : "default"}
+                    size="sm"
+                    variant="outline"
+                    active={!horizontal}
                     disabled={extended || busy || frozen}
-                    aria-pressed={!horizontal}
                     onClick={() => changeAxis(false)}
                 >
                     <ArrowDown />
                     {t("shot.vertical")}
                 </Button>
                 <Button
-                    variant={horizontal ? "default" : "outline"}
+                    size="sm"
+                    variant="outline"
+                    active={horizontal}
                     disabled={extended || busy || frozen}
-                    aria-pressed={horizontal}
                     onClick={() => changeAxis(true)}
                 >
                     <ArrowRight />
@@ -193,18 +229,20 @@ export function LongShot({ rect, marks, photos, onCancel }: Props) {
                 </Button>
             </div>
             <div className="flex gap-1">
-                <Button
+                <TipButton
                     variant="outline"
+                    size="sm"
+                    appearance="standard"
                     disabled={!size || busy || frozen}
                     onClick={() => toggleAuto(!auto)}
-                    title="A"
+                    label={t("shot.autoKey") + " (A)"}
                 >
                     {auto ? <Pause /> : <Play />}
                     {t(auto ? "shot.pause" : "shot.scrollAuto")}
-                </Button>
-                <Button disabled={!size || busy} onClick={() => void finish()}>
+                </TipButton>
+                <Button size="sm" appearance="standard" variant="primary" disabled={!size || busy} onClick={finish}>
                     <Check />
-                    {t("shot.finish")}
+                    {t(partial ? "shot.finishPartial" : "shot.finish")}
                 </Button>
             </div>
         </div>

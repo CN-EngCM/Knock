@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Copy, FilePlus2, Folder, FolderOpen, FolderPlus, Pencil, Trash2 } from "lucide-react";
 import type { HttpNode } from "@/api/client";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -16,7 +16,7 @@ import { useI18n } from "@/i18n/useI18n";
 import { TipButton } from "../TipButton";
 import type { RequestRun } from "./model";
 
-type Props = {
+type TreeData = {
     /** 草稿和已保存节点合并后的显示顺序。 */
     nodes: HttpNode[];
     /** 只有已保存节点可以参与持久化排序。 */
@@ -29,6 +29,9 @@ type Props = {
     runs: Record<string, RequestRun>;
     /** 提交期间暂停所有结构性编辑。 */
     busy: boolean;
+};
+
+type Props = TreeData & {
     /** 单击叶子切换请求。 */
     onSelect: (id: string) => void;
     /** 在指定父目录里开始编辑空白请求。 */
@@ -48,21 +51,70 @@ type Props = {
 /** @param props 当前工作区的树和编辑操作。
  * @returns 搜索时显示命中行与祖先，不改变原树排序。
  */
-export function CollectionTree({
+export function CollectionTree(props: Props) {
+    // 正文编辑无需重绘整棵树，菜单操作仍应读取最近一次提交到界面的草稿。
+    const latest = useRef(props);
+    useLayoutEffect(() => {
+        latest.current = props;
+    });
+    const { nodes, saved, dirty, currentId, runs, busy } = props;
+    return (
+        <TreeView
+            latest={latest}
+            nodes={nodes}
+            saved={saved}
+            dirty={dirty}
+            currentId={currentId}
+            runs={runs}
+            busy={busy}
+        />
+    );
+}
+
+/** @param a 上一帧的节点和状态。
+ * @param b 当前节点和状态。
+ * @returns 只比较影响显示、筛选、排序的字段。
+ */
+function sameTree(a: TreeData, b: TreeData): boolean {
+    if (
+        a.saved !== b.saved ||
+        a.busy !== b.busy ||
+        a.currentId !== b.currentId ||
+        a.runs !== b.runs ||
+        a.nodes.length !== b.nodes.length
+    )
+        return false;
+    return a.nodes.every((node, i) => {
+        const other = b.nodes[i];
+        if (node.id !== other.id || a.dirty.has(node.id) !== b.dirty.has(node.id)) return false;
+        return (
+            node === other ||
+            (node.name === other.name &&
+                node.parentId === other.parentId &&
+                node.request?.method === other.request?.method &&
+                node.request?.url === other.request?.url)
+        );
+    });
+}
+
+/** @param props 树上可见内容及操作所需的最新快照。
+ * @returns 接口树与右键菜单。
+ */
+const TreeView = memo(function TreeView({
     nodes,
     saved,
     currentId,
     dirty,
     runs,
     busy,
-    onSelect,
-    onNew,
-    onFolder,
-    onRename,
-    onCopy,
-    onDelete,
-    onMove,
-}: Props) {
+    latest,
+}: TreeData & { /** 让异步菜单读取最新正文和回调。 */ latest: RefObject<Props> }) {
+    /** @param id 菜单或重命名命中的节点。
+     * @returns 包含所有未保存字段的节点。
+     */
+    function currentNode(id: string) {
+        return latest.current.nodes.find((node) => node.id === id)!;
+    }
     const { t } = useI18n();
     const [filter, setFilter] = useState("");
     const [selected, setSelected] = useState(currentId);
@@ -130,8 +182,8 @@ export function CollectionTree({
      */
     function create(folder: boolean, node?: HttpNode) {
         setFilter("");
-        if (folder) onFolder(parentOf(node));
-        else onNew(parentOf(node));
+        if (folder) latest.current.onFolder(parentOf(node));
+        else latest.current.onNew(parentOf(node));
     }
 
     return (
@@ -199,7 +251,7 @@ export function CollectionTree({
                                 selectedIds={selected ? [selected] : []}
                                 onSelectedChange={([id]) => setSelected(id)}
                                 onActivate={(node) => {
-                                    if (byId.get(node.id)?.request) onSelect(node.id);
+                                    if (byId.get(node.id)?.request) latest.current.onSelect(node.id);
                                 }}
                                 expandedIds={keyword ? [...byId.keys()] : expanded}
                                 onExpandedChange={(ids) => {
@@ -218,7 +270,8 @@ export function CollectionTree({
                                     enabled: !busy,
                                     validate: (value) =>
                                         !value.trim() || value.trim().length > 100 ? t("api.invalidName") : null,
-                                    onRename: (item, value) => onRename(byId.get(item.id)!, value.trim()),
+                                    onRename: (item, value) =>
+                                        latest.current.onRename(currentNode(item.id), value.trim()),
                                 }}
                                 dnd={
                                     !keyword && !busy
@@ -234,7 +287,7 @@ export function CollectionTree({
                                               onMove: (drag, target, position) => {
                                                   if (position === "inside")
                                                       setExpanded((ids) => [...new Set([...ids, target.id])]);
-                                                  onMove(drag.id, target.id, position);
+                                                  latest.current.onMove(drag.id, target.id, position);
                                               },
                                           }
                                         : undefined
@@ -286,7 +339,7 @@ export function CollectionTree({
                                 disabled={busy}
                                 onSelect={() => {
                                     setFilter("");
-                                    onCopy(contextNode);
+                                    latest.current.onCopy(currentNode(contextNode.id));
                                 }}
                             >
                                 <Copy />
@@ -296,7 +349,7 @@ export function CollectionTree({
                             <ContextMenuItem
                                 disabled={busy}
                                 variant="destructive"
-                                onSelect={() => onDelete(contextNode)}
+                                onSelect={() => latest.current.onDelete(currentNode(contextNode.id))}
                             >
                                 <Trash2 />
                                 {t("common.delete")}
@@ -307,4 +360,4 @@ export function CollectionTree({
             </ContextMenu>
         </aside>
     );
-}
+}, sameTree);

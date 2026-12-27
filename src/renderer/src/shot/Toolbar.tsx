@@ -58,7 +58,9 @@ export type Brush = {
 export function initialBrush(): Brush {
     const brush: Brush = { tool: null, color: colors[0], size: sizes[0] };
     try {
-        const saved = JSON.parse(localStorage.getItem("knock-brush") || "{}");
+        const saved = JSON.parse(
+            localStorage.getItem("mypage-screenshot-brush") ?? localStorage.getItem("knock-brush") ?? "{}",
+        );
         if (colors.includes(saved.color)) brush.color = saved.color;
         if (sizes.includes(saved.size)) brush.size = saved.size;
     } catch {
@@ -115,7 +117,7 @@ export function Toolbar({ anchor, brush, change, undo, redo, replace, code, mac,
     function apply(next: Brush) {
         change(next);
         try {
-            localStorage.setItem("knock-brush", JSON.stringify({ color: next.color, size: next.size }));
+            localStorage.setItem("mypage-screenshot-brush", JSON.stringify({ color: next.color, size: next.size }));
         } catch {
             /* 仍允许本次绘制。 */
         }

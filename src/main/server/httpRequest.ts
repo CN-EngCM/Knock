@@ -18,6 +18,7 @@ export type HttpErrorReason =
     | "timeout"
     | "cancelled"
     | "network"
+    | "decode"
     | "certificate"
     | "credentials"
     | "storage"
@@ -106,6 +107,28 @@ async function prepareBody(
     }
 }
 
+/** @param url 仅修改发送副本，保持无关查询片段的原始转义、重复项和顺序。
+ * @param name 身份验证参数名。
+ * @param secret 替换同名项或追加的新值。
+ */
+function setQueryKey(url: URL, name: string, secret: string): void {
+    const pair = new URLSearchParams([[name, secret]]).toString();
+    const parts: string[] = [];
+    let replaced = false;
+    if (url.search) {
+        for (const part of url.search.slice(1).split("&")) {
+            const key = new URLSearchParams("key=" + part.split("=", 1)[0]).get("key");
+            if (key !== name) parts.push(part);
+            else if (!replaced) {
+                parts.push(pair);
+                replaced = true;
+            }
+        }
+    }
+    if (!replaced) parts.push(pair);
+    url.search = "?" + parts.join("&");
+}
+
 /** @param input 未经网络处理的请求配置。
  * @param url 只修改发送用的副本，避免把 API Key 回填进地址栏。
  * @returns 头名按大小写无关的方式合并，身份验证页优先于同名的手填值。
@@ -125,7 +148,7 @@ function prepareHeaders(input: HttpRequest, url: URL): Record<string, string | s
         headers.authorization = "Basic " + Buffer.from(auth.name + ":" + auth.secret).toString("base64");
     if (auth.type === "key") {
         const name = auth.name.trim();
-        if (auth.location === "query") url.searchParams.set(name, auth.secret);
+        if (auth.location === "query") setQueryKey(url, name, auth.secret);
         else {
             if (/^(content-length|transfer-encoding)$/i.test(name)) throw new Error("headers");
             headers[name.toLowerCase()] = auth.secret;
@@ -167,6 +190,11 @@ function connect(
             resolve,
         );
         req.once("error", reject);
+        // 协议升级不走普通响应回调。只保留 HTTP 握手，后续协议不属于本次调试。
+        req.once("upgrade", (response, socket) => {
+            socket.destroy();
+            resolve(response);
+        });
         if (!body) req.end();
         else void pipeline(body.stream(), req, { signal }).catch(reject);
     });
@@ -198,7 +226,7 @@ export async function sendHttpRequest(id: string, input: HttpRequest): Promise<A
         const body = await Promise.race([prepareBody(input, headers, controller.signal), cancelled]);
         controller.signal.throwIfAborted();
         reason = "network";
-        const res = await connect(url, input, headers, body, controller.signal);
+        const res = await Promise.race([connect(url, input, headers, body, controller.signal), cancelled]);
         const data = await Promise.race([
             readHttpResponse(id, res, url, started, controller.signal, input.method === "HEAD"),
             cancelled,
@@ -208,6 +236,7 @@ export async function sendHttpRequest(id: string, input: HttpRequest): Promise<A
         const code = (error as NodeJS.ErrnoException)?.code ?? "";
         if (controller.signal.aborted) reason = controller.signal.reason === "timeout" ? "timeout" : "cancelled";
         else if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/i.test(code)) reason = "certificate";
+        else if (/^(Z_|ZSTD_|ERR_(ZSTD|BROTLI|_ERROR)_)/.test(code)) reason = "decode";
         else if (code === "ENOSPC") reason = "storage";
         releaseHttpRun(id);
         // 错误对象可能含地址、请求头或本机路径，界面仅按原因显示本地化说明。

@@ -1,44 +1,5 @@
 import { z } from "zod";
-
-// 只接受可显示、可重新录入的组合，避免把单字母注册成系统热键。
-const shortcut = z
-    .string()
-    .max(64)
-    .regex(
-        /^(?:$|(?:Command\+)?(?:Control\+)?(?:Alt\+)?(?:Shift\+)?(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|PrintScreen))$/,
-    )
-    .refine(
-        (value) => !value || /^(Command|Control|Alt)\+/.test(value) || /^(Shift\+)?(F\d+|PrintScreen)$/.test(value),
-    );
-export const shotAction = z.enum(["capture", "quick", "image", "paste"]);
-export type ShotAction = z.infer<typeof shotAction>;
-export const shotConfig = z.object({
-    /** 全局截图组合键，空字符串表示已清除。 */
-    capture: shortcut,
-    /** 框选后直接提取文字。 */
-    quick: shortcut,
-    /** 从剪贴板创建贴图。 */
-    paste: shortcut,
-    /** 智能选区的最细粒度。 */
-    detect: z.enum(["off", "window", "control"]),
-    /** 在静态截图中保留指针。 */
-    cursor: z.boolean(),
-    /** 另存为对话框的起始目录，空值使用图片目录。 */
-    directory: z
-        .string()
-        .max(32767)
-        .refine((path) => !path.includes("\0")),
-    /** 识字结果按段落合并软换行。 */
-    merge: z.boolean(),
-});
-export type ShotConfig = z.infer<typeof shotConfig>;
-export type ShotHotkey = "capture" | "quick" | "paste";
-export interface ShotSettings {
-    /** 已保存的偏好。 */
-    config: ShotConfig;
-    /** 启动时被其他应用占用的组合键。 */
-    conflicts: ShotHotkey[];
-}
+import type { ShotConfig } from "../server/schemas";
 
 const pixel = z.number().int().min(-100000).max(100000);
 const point = z.object({ x: pixel, y: pixel });
@@ -67,8 +28,10 @@ export type ShotInit =
           group: string;
           /** 由前至后的可见窗口。 */
           targets: Target[];
-          /** 全部显示器的定格图。 */
-          frames: Frame[];
+          /** 各屏的位置与比例，跨屏时才按索引取其他屏的像素。 */
+          frames: Omit<Frame, "png">[];
+          /** 当前窗口所在屏的原始图。 */
+          png: Uint8Array;
       }
     | {
           /** 贴图、标注或对照识字窗口。 */
@@ -105,6 +68,8 @@ export const shotOp = z.discriminatedUnion("op", [
     z.object({ op: z.literal("quickRead") }),
     z.object({ op: z.literal("close"), completed: z.boolean().optional() }),
     z.object({ op: z.literal("cursor") }),
+    z.object({ op: z.literal("screen"), index: z.number().int().nonnegative() }),
+    z.object({ op: z.literal("pinOutput"), action: z.enum(["copy", "save", "image", "edit"]) }),
     z.object({ op: z.literal("pinDrag") }),
     z.object({ op: z.literal("focus") }),
     z.object({ op: z.literal("controls"), point, index: z.number().int().nonnegative() }),
@@ -144,13 +109,11 @@ export type ShotResult = {
     point?: Point;
     /** 滚动时仅传回框中的像素。 */
     frames?: Frame[];
-    /** 长图控制窗的位置，或移动后的贴图位置。 */
-    bounds?: Rect;
     /** 操作取消时留在编辑器内。 */
     cancelled?: boolean;
     /** 只在贴图文字处起拖时查询空格。 */
     space?: boolean;
-    /** 仅在点击识字窗口的粘贴按钮时读取。 */
+    /** 当前会话指定屏的定格图，或识字窗口主动请求的剪贴板图片。 */
     png?: Uint8Array;
     /** 错误代码由窗口在本地翻译。 */
     error?: "failed" | "permission" | "outside";

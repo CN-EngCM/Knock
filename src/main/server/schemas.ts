@@ -220,6 +220,8 @@ const httpFieldSchema = z.object({
     description: z.string(),
     /** 只有 multipart 表单使用文件行。 */
     file: z.boolean().optional(),
+    /** 来自网址的显式空参数名，区别于表格里尚未输入名称的草稿。 */
+    emptyKey: z.boolean().optional(),
 });
 export type HttpField = z.infer<typeof httpFieldSchema>;
 
@@ -459,6 +461,49 @@ export const HOTKEY_IDS = [
 export type HotkeyId = (typeof HOTKEY_IDS)[number];
 
 export const hotkeySchema = z.object({ hotkey: z.enum(HOTKEY_IDS) });
+
+// ── 截图设置与主窗口操作 ──
+// 只接受可显示、可重新录入的组合，避免把单字母注册成系统热键。
+const shotShortcut = z
+    .string()
+    .max(64)
+    .regex(
+        /^(?:$|(?:Command\+)?(?:Control\+)?(?:Alt\+)?(?:Shift\+)?(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|PrintScreen))$/,
+    )
+    .refine(
+        (value) => !value || /^(Command|Control|Alt)\+/.test(value) || /^(Shift\+)?(F\d+|PrintScreen)$/.test(value),
+    );
+export const shotPermissionKind = z.enum(["screen", "accessibility"]);
+export type ShotPermissionKind = z.infer<typeof shotPermissionKind>;
+export const shotAction = z.enum(["capture", "quick", "image", "paste"]);
+export type ShotAction = z.infer<typeof shotAction>;
+export const shotConfig = z.object({
+    /** 全局截图组合键，空字符串表示已清除。 */
+    capture: shotShortcut,
+    /** 框选后直接提取文字。 */
+    quick: shotShortcut,
+    /** 从剪贴板创建贴图。 */
+    paste: shotShortcut,
+    /** 智能选区的最细粒度。 */
+    detect: z.enum(["off", "window", "control"]),
+    /** 在静态截图中保留指针。 */
+    cursor: z.boolean(),
+    /** 另存为对话框的起始目录，空值使用图片目录。 */
+    directory: z
+        .string()
+        .max(32767)
+        .refine((path) => !path.includes("\0")),
+    /** 识字结果按段落合并软换行。 */
+    merge: z.boolean(),
+});
+export type ShotConfig = z.infer<typeof shotConfig>;
+export type ShotHotkey = "capture" | "quick" | "paste";
+export interface ShotSettings {
+    /** 已保存的偏好。 */
+    config: ShotConfig;
+    /** 启动时被其他应用占用的组合键。 */
+    conflicts: ShotHotkey[];
+}
 
 // ── 窗口内快捷键：切工作区（Ctrl+`）与切面板（Ctrl+Tab）──
 // 主进程只在网页面板里用得上：<webview> 会吃掉所有按键，得在主进程拦下再转给主窗口。

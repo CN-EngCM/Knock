@@ -4,6 +4,7 @@ import { TOOLS, type ToolId } from "@/tools/registry";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { isTextEntry, overlayOpen } from "@/lib/appShortcuts";
 import { useI18n } from "@/i18n/useI18n";
+import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { api } from "@/api/client";
 import { formatShortcut } from "@/lib/shortcut";
@@ -100,14 +101,13 @@ export function ToolHome({ onOpen }: Props) {
                         const previewDigit = () => {
                             if (digit) setPreview(Number(digit));
                         };
-                        return (
+                        const card = (
                             <button
                                 key={tool.id}
                                 type="button"
                                 data-tool={tool.id}
                                 className="tool-key"
                                 aria-keyshortcuts={digit ? `Control+${digit}` : (!conflict && shotKey) || undefined}
-                                title={tool.id === "screenshot" && conflict ? t("shot.conflict") : undefined}
                                 onPointerEnter={previewDigit}
                                 onFocus={previewDigit}
                                 onClick={() => onOpen(tool.id)}
@@ -140,6 +140,14 @@ export function ToolHome({ onOpen }: Props) {
                                     <ArrowUpRight className="size-4" />
                                 </span>
                             </button>
+                        );
+                        return tool.id === "screenshot" && conflict ? (
+                            <Tooltip key={tool.id}>
+                                <TooltipTrigger asChild>{card}</TooltipTrigger>
+                                <TooltipContent>{t("shot.conflict")}</TooltipContent>
+                            </Tooltip>
+                        ) : (
+                            card
                         );
                     })}
                 </div>

@@ -7,7 +7,8 @@ const { DatabaseSync } = require("node:sqlite");
 const http = require("node:http");
 const path = require("node:path");
 const { promisify } = require("node:util");
-const { gzipSync } = require("node:zlib");
+const { gzipSync, brotliCompressSync, zstdCompressSync } = require("node:zlib");
+const assert = require("node:assert/strict");
 const port = process.argv[2] || "9222";
 
 /** @param expression 在隔离窗口中执行的表达式。
@@ -29,7 +30,29 @@ async function evaluate(expression) {
 async function endpoint(req, res) {
     const bytes = [];
     for await (const chunk of req) bytes.push(chunk);
-    if (req.url === "/error") {
+    if (req.url === "/empty" || req.url === "/chunked-empty") {
+        res.writeHead(400, {
+            "Content-Encoding": "gzip",
+            ...(req.url === "/empty" ? { "Content-Length": "0" } : { "Transfer-Encoding": "chunked" }),
+        });
+        res.end();
+    } else if (req.url === "/zstd-short" || req.url === "/zstd-multiple") {
+        const first = zstdCompressSync('{"ok":');
+        const second = zstdCompressSync("true}");
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "zstd" });
+        // 把帧头拆开并拼入第二帧，HTTP 层正常结束时仍需检查压缩流本身。
+        res.write(first.subarray(0, 3));
+        res.write(Buffer.concat([first.subarray(3), second.subarray(0, 6)]));
+        res.end(req.url === "/zstd-short" ? second.subarray(6, -1) : second.subarray(6));
+    } else if (req.url.startsWith("/encoding/")) {
+        const name = req.url.split("/").pop();
+        const raw = Buffer.from('{"ok":true}');
+        res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Content-Encoding": name === "stack" ? "gzip, br" : name,
+        });
+        res.end(name === "stack" ? brotliCompressSync(gzipSync(raw)) : name === "zstd" ? zstdCompressSync(raw) : raw);
+    } else if (req.url === "/error") {
         res.writeHead(500, {
             "Content-Type": "application/json",
             "Content-Encoding": "gzip",
@@ -39,6 +62,12 @@ async function endpoint(req, res) {
     } else if (req.url === "/move") {
         res.writeHead(302, { Location: "/echo" });
         res.end("redirect");
+    } else if (req.url === "/timeout") {
+        // 持续发送数据，区分总超时和空闲连接超时。
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.write("start");
+        const timer = setInterval(() => res.write("."), 1000);
+        res.once("close", () => clearInterval(timer));
     } else if (req.url === "/slow") {
         setTimeout(() => res.end("delayed"), 1200).unref();
     } else if (req.url === "/large") {
@@ -119,12 +148,54 @@ async function verify(base, ws, file) {
     for (const method of ["DELETE", "OPTIONS"]) {
         check((await echo({ method })).method === method, "按选择发送 " + method);
     }
+    const upgrade = await Promise.race([
+        send({ url: base + "/upgrade", headers: [field("Connection", "Upgrade"), field("Upgrade", "sample")] }),
+        new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+    ]);
+    check(
+        upgrade?.data?.status === 101 &&
+            upgrade.data.size === 0 &&
+            upgrade.data.headers.some(([key, value]) => key.toLowerCase() === "upgrade" && value === "sample"),
+        "101 只读取握手状态和响应头，原请求正常结束",
+    );
+    for (const endpoint of ["empty", "chunked-empty"]) {
+        const empty = await send({ url: base + "/" + endpoint });
+        check(empty.data?.status === 400 && empty.data.size === 0, endpoint + " 空压缩响应保留 HTTP 400");
+    }
+    for (const encoding of ["zstd", "stack"]) {
+        const decoded = await send({ url: base + "/encoding/" + encoding });
+        check(decoded.data?.preview === '{"ok":true}' && decoded.data.size === 11, encoding + " 解码后的正文和大小");
+    }
+    check((await send({ url: base + "/zstd-short" })).error?.reason === "decode", "zstd 最后一帧截断时不展示残缺正文");
+    check(
+        (await send({ url: base + "/zstd-multiple" })).data?.preview === '{"ok":true}',
+        "分块传输的多帧 zstd 正常解码",
+    );
+    const unsupported = await send({ url: base + "/encoding/unknown" });
+    check(
+        unsupported.data?.rawEncoding === "unknown" &&
+            unsupported.data.kind === "binary" &&
+            !unsupported.data.preview &&
+            unsupported.data.size === 11,
+        "未知编码仅提供原始响应下载",
+    );
+    for (const encoding of ["gzip", "br"]) {
+        check(
+            (await send({ url: base + "/encoding/" + encoding })).error?.reason === "decode",
+            encoding + " 非空无效压缩正文明确提示解码失败",
+        );
+    }
     const move = await send({ url: base + "/move" });
     check(move.data?.status === 302 && move.data.preview === "redirect", "显示首个重定向响应");
     check(!(await echo({})).headers.cookie, "不自动带入前一个响应的 Cookie");
     const url = "/echo?v=a%20b&v=%2B&flag";
     const manual = await echo({ url: base + url, headers: [field("Cookie", "session=sample")] });
     check(manual.url === url && manual.headers.cookie === "session=sample", "保留原始查询编码、重复参数和手填 Cookie");
+    const queryKey = { type: "key", location: "query", name: "access", secret: "a&b" };
+    const signed = await echo({ url: base + url + "&x=~", auth: queryKey });
+    check(signed.url === url + "&x=~&access=a%26b", "查询型密钥不改变空格、裸参数和特殊字符的原始编码");
+    const replaced = await echo({ url: base + url + "&a%63cess=old&x=~&access=other#client", auth: queryKey });
+    check(replaced.url === url + "&access=a%26b&x=~", "查询型密钥只替换同名参数，片段不发送");
     check((await send({ headers: [field("Bad Header", "x")] })).error?.reason === "headers", "提示非法请求头");
     const post = await echo({
         method: "POST",
@@ -200,6 +271,16 @@ async function verify(base, ws, file) {
     check((await pending).error?.reason === "cancelled", "取消进行中的请求");
     check((await invoke("httpDownload", runId)).error?.kind === "not-found", "已取消的响应不能再另存");
 
+    const started = performance.now();
+    const timed = await Promise.race([
+        send({ url: base + "/timeout" }),
+        new Promise((resolve) => setTimeout(() => resolve(null), 35000)),
+    ]);
+    check(
+        timed?.error?.reason === "timeout" && performance.now() - started >= 29500,
+        "正文持续传输时仍在 30 秒总时限结束请求",
+    );
+
     const dir = { id: crypto.randomUUID(), parentId: null, name: "分组", request: null };
     const leaf = {
         id: crypto.randomUUID(),
@@ -207,6 +288,8 @@ async function verify(base, ws, file) {
         name: "接口",
         request: {
             ...req,
+            url: req.url + "?=explicit",
+            params: [field("", "draft"), field("", "explicit")],
             headers: [field("X-Custom", "header-only")],
             auth: { type: "key", location: "header", name: "X-Key", secret: "workspace-only" },
         },
@@ -215,6 +298,10 @@ async function verify(base, ws, file) {
     const reopening = invoke("httpCollection", ws);
     check((await saving).ok, "保存接口树和凭据");
     const loaded = await reopening;
+    check(
+        !loaded.data?.[1].request.params[0].emptyKey && loaded.data?.[1].request.params[1].emptyKey,
+        "读入保存的请求时识别显式空参数名，保留待填行",
+    );
     check(loaded.data?.[1].request.headers[0].value === "header-only", "保存后立刻重开可读到最新数据");
     check(
         loaded.data?.[1].request.auth.secret === "workspace-only" && (await invoke("httpCount", ws)).data === 1,
@@ -259,8 +346,12 @@ async function verifyEditor(base) {
     await waitFor("Ctrl+0 打开 API 面板", address);
     const editor = document.querySelector(".api-tool");
     const url = base + "/echo?page=1&tag=a&tag=b";
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(address(), url);
-    address().dispatchEvent(new Event("input", { bubbles: true }));
+    /** @param input 正式编辑器中的受控输入框。 @param value 本次输入。 */
+    function fill(input, value) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    fill(address(), url);
     await waitFor(
         "地址与参数表同步，未保存显示圆点",
         () =>
@@ -273,6 +364,35 @@ async function verifyEditor(base) {
     await waitFor("Ctrl+Enter 发送后可查看格式化响应", () =>
         editor.querySelector(".api-preview")?.textContent.includes("tag=a&tag=b"),
     );
+    const preview = editor.querySelector(".api-preview");
+    const shortcut = (key, target) => {
+        target.focus();
+        if (document.activeElement !== target) throw new Error("响应正文无法获得焦点");
+        document.activeElement.dispatchEvent(
+            new KeyboardEvent("keydown", {
+                key,
+                code: "Key" + key.toUpperCase(),
+                ctrlKey: true,
+                bubbles: true,
+                cancelable: true,
+            }),
+        );
+    };
+    shortcut("f", preview);
+    await waitFor("响应正文获得焦点后 Ctrl+F 可以查找", () => editor.querySelector(".api-response input[type=search]"));
+    for (const [target, label] of [
+        [preview, "响应正文"],
+        [editor.querySelector(".api-response"), "响应区空白处"],
+    ]) {
+        shortcut("s", target);
+        await waitFor(label + "获得焦点后 Ctrl+S 可以命名保存", () => document.querySelector('[role="dialog"] form'));
+        const buttons = document.querySelectorAll('[role="dialog"] form button');
+        buttons[buttons.length - 2].click();
+        await waitFor(
+            label + "取消命名后保留原草稿",
+            () => !document.querySelector('[role="dialog"]') && editor.querySelector(".api-main .api-dirty"),
+        );
+    }
     document.querySelector('button[aria-label="工具集"],button[aria-label="Tools"]').click();
     const menuItem = () => document.querySelector('[role="menuitem"] [data-tool="api"]')?.closest('[role="menuitem"]');
     await waitFor("工具集列出 API 测试", menuItem);
@@ -286,6 +406,31 @@ async function verifyEditor(base) {
             address().value === url &&
             editor.querySelector(".api-preview"),
     );
+    // 备注不影响树的外观，复制必须读取最后一次输入的草稿。
+    const description = (index) =>
+        editor.querySelectorAll(".api-field-line[data-disabled]")[index]?.querySelectorAll("input")[2];
+    fill(description(1), "first tag");
+    await waitFor("参数说明不改变请求地址", () => description(1).value === "first tag" && address().value === url);
+    fill(description(2), "draft");
+    fill(description(2), "latest draft");
+    await waitFor("同名参数连续编辑说明", () => description(2).value === "latest draft");
+    editor
+        .querySelector("[data-api-node]")
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    const duplicate = () =>
+        Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) =>
+            /^(复制|Duplicate)$/.test(item.textContent.trim()),
+        );
+    await waitFor("草稿右键菜单提供复制", duplicate);
+    duplicate().click();
+    await waitFor(
+        "复制草稿使用最新的参数说明",
+        () =>
+            editor.querySelectorAll("[data-api-node]").length === 2 &&
+            !editor.querySelector(".api-preview") &&
+            description(1)?.value === "first tag" &&
+            description(2)?.value === "latest draft",
+    );
     if (document.querySelectorAll(".gan-tab-close").length !== 1) throw new Error("窗口里出现了其他面板");
     document.querySelector(".gan-tab-close").click();
     const discard = () => document.querySelector('[role="alertdialog"] [data-slot="alert-dialog-action"]');
@@ -295,7 +440,39 @@ async function verifyEditor(base) {
     return checks;
 }
 
+/** @returns 使用正式编辑器的纯函数检查同名行、空键、草稿和 JSON 排版。 */
+async function checkModel() {
+    const { paramsFromUrl, urlWithParams, formatJson } = await import("../../src/renderer/src/tools/api/model.ts");
+    const rows = paramsFromUrl("?tag=a&tag=b", []);
+    rows[0].description = "A";
+    rows[1].description = "B";
+    assert.equal(paramsFromUrl("?tag=b", rows)[0].description, "B");
+    assert.deepEqual(
+        paramsFromUrl("?tag=c&tag=a", rows).map((r) => r.description),
+        ["B", "A"],
+    );
+    console.log("通过 同名参数删除或改值保留正确备注");
+    const blank = { enabled: true, key: "", value: "draft", description: "pending" };
+    const disabled = { enabled: false, key: "tag", value: "saved", description: "off" };
+    const all = paramsFromUrl("/v2?=demo&x=a", [blank, disabled]);
+    assert.deepEqual(all.slice(0, 2), [blank, disabled]);
+    all[2].description = "updated";
+    assert.equal(urlWithParams("/v2?=demo&x=a", all), "/v2?=demo&x=a");
+    assert.deepEqual(
+        paramsFromUrl("/v3?x=a", all).map((r) => r.value),
+        ["draft", "saved", "a"],
+    );
+    console.log("通过 修改路径和备注不丢待填行、停用行或网址中的空键");
+    const formatted = formatJson("[" + "1,".repeat(279999) + "1]");
+    assert.equal(formatted.length, 1400002);
+    assert.equal(formatJson(formatted), formatted);
+    assert.throws(() => formatJson("[" + "1,".repeat(430000) + "1]"), RangeError);
+    assert.equal(formatJson('{"id":9007199254740993,"id":1}'), '{\n  "id": 9007199254740993,\n  "id": 1\n}');
+    console.log("通过 JSON 重复排版、输出限额、长整数与重复字段");
+}
+
 async function main() {
+    await checkModel();
     const root = path.resolve(__dirname, "../../test-output");
     const profile = await evaluate('await window.knock.invoke("getDataDir")');
     const relative = path.relative(root, profile.data.dir);
@@ -305,6 +482,12 @@ async function main() {
     const folder = await mkdtemp(path.join(root, "api-check-"));
     const file = path.join(folder, randomUUID() + ".txt");
     const server = http.createServer(endpoint);
+    server.on("upgrade", (_req, socket) => {
+        socket.on("error", () => socket.destroy());
+        socket.setTimeout(4000, () => socket.destroy());
+        socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: sample\r\n\r\n");
+        socket.on("end", () => socket.end());
+    });
     try {
         await writeFile(file, "fixture-file-data");
         await new Promise((ok, fail) => server.once("error", fail).listen(0, "127.0.0.1", ok));

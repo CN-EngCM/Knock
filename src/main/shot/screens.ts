@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { intersection, contains } from "../../shotGeometry";
+import { intersection, contains, pixelRect } from "../../shotGeometry";
 import type { Frame, Point, Rect, Target } from "./protocol";
 import { winControls } from "./controls";
 
@@ -111,22 +111,8 @@ export async function captureScreens(cursor: boolean, region?: Rect): Promise<Fr
             if (!source || source.thumbnail.isEmpty()) throw new Error("screen");
             const image = source.thumbnail;
             if (!region) return { bounds, scale, png: image.toPNG() };
-            const { width, height } = image.getSize(),
-                d = display.bounds;
-            const x = Math.round(((bounds.x - d.x) * width) / d.width),
-                y = Math.round(((bounds.y - d.y) * height) / d.height);
-            return {
-                bounds,
-                scale,
-                png: image
-                    .crop({
-                        x,
-                        y,
-                        width: Math.min(width - x, Math.round((bounds.width * width) / d.width)),
-                        height: Math.min(height - y, Math.round((bounds.height * height) / d.height)),
-                    })
-                    .toPNG(),
-            };
+            const crop = pixelRect(display.bounds, bounds, scale, image.getSize());
+            return { bounds, scale, png: image.crop(crop).toPNG() };
         }),
     );
 }

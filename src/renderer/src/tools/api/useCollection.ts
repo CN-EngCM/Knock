@@ -116,6 +116,7 @@ export function useCollection(workspaceId: number, release: (ids: Set<string>) =
         toast({ title: t("api.saved").replace("{name}", () => node.name), variant: "success" });
     }
 
+    /** 只保存点击时的当前接口快照，取消命名或写入失败时保留草稿。 */
     function save() {
         if (!saved || !canSave) return;
         if (busy) {
@@ -202,6 +203,7 @@ export function useCollection(workspaceId: number, release: (ids: Set<string>) =
         if ((await persist([...saved, ...added])) && node.request) setSelected(id);
     }
 
+    /** @returns 删除成功后才释放请求和草稿，写入失败时保留原树。 */
     async function remove() {
         if (!deleting || !saved) return;
         const ids = subtree(nodes, deleting.id);

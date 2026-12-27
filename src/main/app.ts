@@ -159,9 +159,10 @@ export function startApp(): void {
         },
         toggleWindow,
         showWindow,
+        checkBlur,
     );
     initHotkey(toggleByHotkey, !startHidden);
-    initShots(win!);
+    initShots(win!, checkBlur);
     ipcMain.on("mp:menu-lang", (event, lang: unknown) => {
         if (event.sender !== win?.webContents || (lang !== "zh" && lang !== "en")) return;
         setMenuLang(lang);
@@ -180,6 +181,15 @@ export function startApp(): void {
         killAllSessions(); // 终端会话随应用退出回收，避免孤儿 shell 进程
         shutdownHotkey(); // 反注册组合键，避免残留系统级注册
     });
+}
+
+/** 截图和托盘菜单可能暂时抢走焦点。操作结束后和普通失焦共用同一判断。 */
+function checkBlur(): void {
+    setTimeout(() => {
+        if (quitting || !win || win.isDestroyed() || !win.isVisible() || win.isFocused()) return;
+        if (isPinned() || nativeDialogOpen() || capturing() || trayMenuOpen()) return;
+        hideMainWindow();
+    }, 200);
 }
 
 function createWindow(): BrowserWindow {
@@ -226,17 +236,8 @@ function createWindow(): BrowserWindow {
         }
     });
 
-    // 失焦自动隐藏（spotlight 式）：窗口要么藏、要么可见且聚焦，「可见但失焦」
-    // 的中间态是旧版「提到前面」激活被拒 bug 的温床，从形态上消灭它。
-    // 延迟一拍再判：点自家任务栏图标等瞬态失焦会立刻回焦；期间重聚焦 /
-    // 钉住 / 原生对话框在场（弹窗本身必然抢走焦点）都不藏
-    w.on("blur", () => {
-        setTimeout(() => {
-            if (w.isDestroyed() || !w.isVisible() || w.isFocused()) return;
-            if (isPinned() || nativeDialogOpen() || capturing() || trayMenuOpen()) return;
-            hideMainWindow();
-        }, 200);
-    });
+    // 等任务栏点击或系统菜单归还焦点后判断。
+    w.on("blur", checkBlur);
     // 通知渲染端窗口藏起来了（文件树浮层据此自动收起）。不能用页面的 visibilitychange 代替：
     // 钉住时窗口可见但被别的窗口完全盖住，Chromium 也会报 hidden，那不是用户要的收起
     w.on("hide", () => {

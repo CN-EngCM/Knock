@@ -1,6 +1,7 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { FolderOpen, X, RotateCcw } from "lucide-react";
 import { api } from "@/api/client";
+import { TipButton } from "@/tools/TipButton";
 import { useI18n } from "@/i18n/useI18n";
 import { formatShortcut } from "@/lib/shortcut";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,7 @@ import { FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { OptionCombobox } from "@/components/OptionCombobox";
 import { FormRow } from "./shared";
-import type { ShotSettings, ShotConfig, ShotHotkey } from "../../../../../main/shot/protocol";
+import type { ShotSettings, ShotConfig, ShotHotkey } from "../../../../../main/server/schemas";
 
 /** @param mac 是否显示 macOS 的权限入口。 @returns 截图按键和输出设置。 */
 export function ShotSection({ mac }: { mac: boolean }) {
@@ -119,15 +120,16 @@ export function ShotSection({ mac }: { mac: boolean }) {
                                   ? formatShortcut(config[key]) || config[key]
                                   : t("shot.unset")}
                         </Button>
-                        <Button
+                        <TipButton
                             variant="ghost"
                             size="icon"
+                            label={t("shot.clear") + " " + t(`shot.${key}`)}
                             aria-label={t("shot.clear") + " " + t(`shot.${key}`)}
                             disabled={busy || !config[key]}
                             onClick={() => void save({ [key]: "" })}
                         >
                             <X />
-                        </Button>
+                        </TipButton>
                     </div>
                 </FormRow>
             ))}
@@ -163,27 +165,28 @@ export function ShotSection({ mac }: { mac: boolean }) {
             <FormRow>
                 <FieldLabel htmlFor="shot-folder">{t("shot.folder")}</FieldLabel>
                 <div className="flex min-w-0 items-center gap-2">
-                    <Button
+                    <TipButton
                         variant="outline"
                         id="shot-folder"
                         aria-label={t("shot.choose")}
-                        title={config.directory || t("shot.pictures")}
+                        label={config.directory || t("shot.pictures")}
                         disabled={busy}
                         className="min-w-0 flex-1 justify-start"
                         onClick={() => void choose()}
                     >
                         <FolderOpen />
                         <span className="truncate">{config.directory || t("shot.pictures")}</span>
-                    </Button>
-                    <Button
+                    </TipButton>
+                    <TipButton
                         size="icon"
                         variant="ghost"
+                        label={t("shot.resetFolder")}
                         aria-label={t("shot.resetFolder")}
                         disabled={busy || !config.directory}
                         onClick={() => void save({ directory: "" })}
                     >
                         <RotateCcw />
-                    </Button>
+                    </TipButton>
                 </div>
             </FormRow>
             <FormRow>

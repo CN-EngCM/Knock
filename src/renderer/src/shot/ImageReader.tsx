@@ -19,7 +19,12 @@ export function ImageReader({ start }: { start: ShotStart }) {
     const [lines, setLines] = useState<TextLine[]>([]);
     const [merge, setMerge] = useState(start.config.merge);
     // 两种排版分别保留校对内容，切换回来时不丢失用户改过的字和换行。
-    const [changes, setChanges] = useState<{ keep?: string; merge?: string }>({});
+    const [changes, setChanges] = useState<{
+        /** 保留原换行时的校对稿。 */
+        keep?: string;
+        /** 合并段落时的校对稿。 */
+        merge?: string;
+    }>({});
     const [status, setStatus] = useState<"empty" | "busy" | "error" | "ready" | "fileError">("empty");
     const [copied, setCopied] = useState(false);
     const [drag, setDrag] = useState(false);
@@ -132,11 +137,11 @@ export function ImageReader({ start }: { start: ShotStart }) {
                 <ScanText size={19} className="text-primary" />
                 <h1>{t("shot.image")}</h1>
                 <span>{t("shot.offline")}</span>
-                <Button variant="outline" onClick={() => picker.current?.click()}>
+                <Button size="sm" appearance="standard" variant="outline" onClick={() => picker.current?.click()}>
                     <FolderOpen />
                     {t("shot.browse")}
                 </Button>
-                <Button variant="outline" onClick={() => void pasteImage()}>
+                <Button size="sm" appearance="standard" variant="outline" onClick={() => void pasteImage()}>
                     <ClipboardPaste />
                     {t("shot.pasteImage")}
                 </Button>
@@ -170,7 +175,7 @@ export function ImageReader({ start }: { start: ShotStart }) {
                     <h2 className="flex-1">{t("shot.result")}</h2>
                     <TipButton
                         variant="ghost"
-                        size="icon-sm"
+                        size="icon"
                         disabled={!file || status === "busy"}
                         label={t("shot.retry")}
                         aria-label={t("shot.retry")}
@@ -215,6 +220,9 @@ export function ImageReader({ start }: { start: ShotStart }) {
                         ))}
                     </div>
                     <Button
+                        size="sm"
+                        appearance="standard"
+                        variant="primary"
                         className="ms-auto"
                         disabled={!text.trim() || status === "busy"}
                         onClick={() => void copy()}

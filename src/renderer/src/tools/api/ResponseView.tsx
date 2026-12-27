@@ -17,7 +17,7 @@ type Props = {
     run?: RequestRun;
 };
 
-/** @param size 解压后的响应字节数。
+/** @param size 界面显示的正文大小，单位为字节。
  * @returns 便于比较的大小和单位。
  */
 function sizeText(size: number): string {
@@ -51,6 +51,7 @@ export function ResponseView({ run }: Props) {
     const [match, setMatch] = useState(0);
     const hit = useRef<HTMLElement>(null);
     const response = run?.status === "done" ? run.response : undefined;
+    const rawEncoding = response?.rawEncoding;
     const pretty = useMemo(() => prettyBody(response), [response]);
     const text = headers
         ? (response?.headers.map(([key, value]) => key + ": " + value).join("\n") ?? "")
@@ -92,6 +93,7 @@ export function ResponseView({ run }: Props) {
         if (count) setMatch((current) => (current + delta + count) % count);
     }
 
+    /** @returns 将当前视图的文本写入剪贴板并提示结果。 */
     async function copy() {
         try {
             await navigator.clipboard.writeText(text);
@@ -101,6 +103,7 @@ export function ResponseView({ run }: Props) {
         }
     }
 
+    /** @returns 让主进程保存完整正文，取消选择时不弹出成功提示。 */
     async function download() {
         if (!run) return;
         const result = await api.httpDownload(run.id);
@@ -115,7 +118,11 @@ export function ResponseView({ run }: Props) {
     }
 
     return (
-        <section className="api-response flex min-h-0 flex-1 flex-col bg-well" aria-label={t("api.response")}>
+        <section
+            tabIndex={-1}
+            className="api-response flex min-h-0 flex-1 flex-col bg-well"
+            aria-label={t("api.response")}
+        >
             <Toolbar className="api-toolbar">
                 <ToolbarGroup>
                     <strong className="text-xs font-semibold">{t("api.response")}</strong>
@@ -133,7 +140,10 @@ export function ResponseView({ run }: Props) {
                                 {response.status} {response.statusText}
                             </span>
                             <span>{response.elapsed} ms</span>
-                            <span>{sizeText(response.size)}</span>
+                            <span>
+                                {rawEncoding && t("api.rawSize") + " "}
+                                {sizeText(response.size)}
+                            </span>
                         </div>
                     )}
                 </ToolbarGroup>
@@ -297,14 +307,21 @@ export function ResponseView({ run }: Props) {
                             </TipButton>
                         </div>
                     )}
-                    {!headers && response.truncated && (
+                    {!headers && rawEncoding && (
+                        <div role="status" className="border-b border-line px-3 py-1 text-xs text-warning">
+                            {t("api.rawEncoding").replace("{encoding}", () => rawEncoding)}
+                        </div>
+                    )}
+                    {!headers && !rawEncoding && response.truncated && (
                         <div className="border-b border-line px-3 py-1 text-xs text-warning">
                             {t(response.kind === "text" ? "api.truncated" : "api.tooLarge")}
                         </div>
                     )}
                     {headers || response.kind === "text" ? (
                         text ? (
-                            <pre className="api-preview">{preview}</pre>
+                            <pre className="api-preview" tabIndex={0}>
+                                {preview}
+                            </pre>
                         ) : (
                             <Empty>
                                 <EmptyDescription>{t("api.emptyBody")}</EmptyDescription>

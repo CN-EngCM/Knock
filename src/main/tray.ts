@@ -31,12 +31,19 @@ export function trayMenuOpen(): boolean {
  * @param onSettings 打开设置
  * @param onToggle 切换主窗口显隐
  * @param onShow 显示主窗口
+ * @param onMenuClosed 菜单关闭后补做主窗失焦检查。
  * @returns 语言变化时重绘托盘菜单的函数
  */
-export function createTray(onSettings: () => void, onToggle: () => void, onShow: () => void): () => void {
+export function createTray(
+    onSettings: () => void,
+    onToggle: () => void,
+    onShow: () => void,
+    onMenuClosed: () => void,
+): () => void {
     const tray = new Tray(trayIcon());
     tray.setToolTip("敲敲 Knock");
 
+    let closing: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
         const menu = Menu.buildFromTemplate([
             { label: label("shot.showMain"), click: onShow },
@@ -58,11 +65,13 @@ export function createTray(onSettings: () => void, onToggle: () => void, onShow:
             },
         ]);
         menu.on("menu-will-show", () => {
+            clearTimeout(closing);
             menuOpen = true;
         });
         menu.on("menu-will-close", () => {
-            setTimeout(() => {
+            closing = setTimeout(() => {
                 menuOpen = false;
+                onMenuClosed();
             }, 180);
         });
         tray.setContextMenu(menu);

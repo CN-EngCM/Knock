@@ -1,6 +1,6 @@
 import { globalShortcut } from "electron";
 import { getSetting, setSetting } from "../server/util/settings";
-import { shotConfig, type ShotConfig, type ShotHotkey, type ShotSettings } from "./protocol";
+import { shotConfig, type ShotConfig, type ShotHotkey, type ShotSettings } from "../server/schemas";
 import type { ApiResult } from "../server/api";
 
 const defaults: ShotConfig = {
@@ -44,11 +44,8 @@ export function initShotKeys(trigger: (action: ShotHotkey) => void): void {
     for (const action of keys) if (config[action]) bind(action, config[action]);
 }
 
-/** @param value 设置页提交的完整配置。 @returns 成功时返回实际生效的设置。 */
-export function saveShotSettings(value: ShotConfig): ApiResult<ShotSettings> {
-    const parsed = shotConfig.safeParse(value);
-    if (!parsed.success) return { ok: false, error: { kind: "bad-request" } };
-    const next = parsed.data;
+/** @param next 经主进程入口校验的配置。 @returns 成功时返回实际生效的设置。 */
+export function saveShotSettings(next: ShotConfig): ApiResult<ShotSettings> {
     const requested = keys.map((k) => next[k]).filter(Boolean);
     if (new Set(requested).size !== requested.length) return { ok: false, error: { kind: "conflict" } };
     // 先取得新按键，失败只回滚这次取得的组合键，不影响呼出和其它已生效动作。

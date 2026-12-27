@@ -1,4 +1,4 @@
-import { intersection } from "../../../shotGeometry";
+import { intersection, pixelRect } from "../../../shotGeometry";
 import type { Frame, Point, Rect } from "../../../main/shot/protocol";
 import { pngBlob } from "./bridge";
 
@@ -35,16 +35,25 @@ export function region(a: Point, b: Point): Rect {
     };
 }
 
-/** @param photos 全部显示器。 @returns 包围桌面的逻辑矩形，保留负坐标。 */
-export function union(photos: Photo[]): Rect {
-    const x = Math.min(...photos.map((p) => p.bounds.x)),
-        y = Math.min(...photos.map((p) => p.bounds.y));
+/** @param rects 屏幕或选区的可见部分。 @returns 最小外接矩形，保留负坐标。 */
+export function union(rects: Rect[]): Rect {
+    const x = Math.min(...rects.map((p) => p.x)),
+        y = Math.min(...rects.map((p) => p.y));
     return {
         x,
         y,
-        width: Math.max(...photos.map((p) => p.bounds.x + p.bounds.width)) - x,
-        height: Math.max(...photos.map((p) => p.bounds.y + p.bounds.height)) - y,
+        width: Math.max(...rects.map((p) => p.x + p.width)) - x,
+        height: Math.max(...rects.map((p) => p.y + p.height)) - y,
     };
+}
+
+/** @param rect 窗口或微调后的选区。
+ * @param screens 每块屏幕在桌面上的边界。
+ * @returns 裁掉错位显示器之间没有像素的外边，不打乱跨屏内容的相对位置。
+ */
+export function visibleRect(rect: Rect, screens: Rect[]): Rect | null {
+    const parts = screens.map((bounds) => intersection(rect, bounds)).filter((part) => part !== null);
+    return parts.length ? union(parts) : null;
 }
 
 /** @param n 请求的坐标。 @param min 最小值。 @param max 最大值。 @returns 可用范围内的坐标。 */
@@ -53,7 +62,7 @@ export function clamp(n: number, min: number, max: number): number {
 }
 
 /** @param rect 选区。 @param photos 原屏。 @returns 跨缩放屏按最清晰的一侧合成，单屏按原生比例。 */
-export function outputScale(rect: Rect, photos: Photo[]): number {
+export function outputScale(rect: Rect, photos: Omit<Frame, "png">[]): number {
     const scales = photos.filter((p) => intersection(p.bounds, rect)).map((p) => p.scale);
     return scales.length ? Math.max(...scales) : 1;
 }
@@ -178,32 +187,17 @@ export function compose(
     const canvas = reuse?.width === w && reuse.height === h ? reuse : canvasOf(w, h);
     const ctx = canvas.getContext("2d")!;
     if (canvas === reuse) ctx.reset();
-    for (const { bounds, image } of photos) {
+    for (const { bounds, image, scale: sourceScale } of photos) {
         const part = intersection(bounds, rect);
         if (!part) continue;
         const x = (col: number) => Math.round((col - rect.x) * scale);
         const y = (row: number) => Math.round((row - rect.y) * scale);
-        const u = (col: number) => Math.round(((col - bounds.x) * image.width) / bounds.width);
-        const v = (row: number) => Math.round(((row - bounds.y) * image.height) / bounds.height);
+        const source = pixelRect(bounds, part, sourceScale, image);
         const endX = part.x + part.width,
             endY = part.y + part.height;
         const width = x(endX) - x(part.x),
             height = y(endY) - y(part.y);
-        const native =
-            Math.abs(image.width - bounds.width * scale) < 1 && Math.abs(image.height - bounds.height * scale) < 1;
-        const sw = native ? width : u(endX) - u(part.x),
-            sh = native ? height : v(endY) - v(part.y);
-        ctx.drawImage(
-            image,
-            Math.min(image.width - sw, u(part.x)),
-            Math.min(image.height - sh, v(part.y)),
-            sw,
-            sh,
-            x(part.x),
-            y(part.y),
-            width,
-            height,
-        );
+        ctx.drawImage(image, source.x, source.y, source.width, source.height, x(part.x), y(part.y), width, height);
     }
     ctx.scale(scale, scale);
     ctx.translate(-rect.x, -rect.y);

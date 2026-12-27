@@ -8,7 +8,7 @@ import { Toolbar, ToolbarGroup } from "@/components/ui/toolbar";
 import { ToolIcon } from "@/components/ToolIcon";
 import { useI18n } from "@/i18n/useI18n";
 import { useToolInput } from "./toolInput";
-import { highlightJson, locateError, type JsonError } from "./jsonView";
+import { focusJsonError, highlightJson, jsonErrorText, locateError, type JsonError } from "./jsonView";
 
 // JSON 格式化 / 压缩：纯前端实现，无依赖。
 // 关闭工具即卸载本组件，输入内容随之丢弃（重开回到初始态）。
@@ -40,13 +40,7 @@ export default function JsonTool({ initialInput }: { initialInput?: string | nul
             const { error: located, pos } = locateError(text, e);
             setOutput("");
             setError(located);
-            const el = inputRef.current;
-            if (mode === "auto" || pos === null || !el) return;
-            el.focus();
-            el.setSelectionRange(pos, Math.min(pos + 1, text.length));
-            // Chrome 设了选区也不会滚过去：失焦再聚焦一次，才会把出错的位置滚进视野
-            el.blur();
-            el.focus();
+            if (mode !== "auto" && pos !== null) focusJsonError(inputRef.current, pos);
         }
     }, []);
 
@@ -70,14 +64,7 @@ export default function JsonTool({ initialInput }: { initialInput?: string | nul
         }
     }
 
-    const errorText =
-        error === null
-            ? null
-            : error === "unknown"
-              ? t("json.errUnknown")
-              : error === "end"
-                ? t("json.errEnd")
-                : t("json.errAt").replace("{line}", String(error.line)).replace("{col}", String(error.col));
+    const errorText = error === null ? null : jsonErrorText(error, t);
 
     return (
         <div className="@container flex h-full min-h-0 flex-col">

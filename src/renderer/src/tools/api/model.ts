@@ -38,7 +38,8 @@ function sameFields(a: HttpField[], b: HttpField[]): boolean {
                     row.key === other.key &&
                     row.value === other.value &&
                     row.description === other.description &&
-                    Boolean(row.file) === Boolean(other.file)
+                    Boolean(row.file) === Boolean(other.file) &&
+                    Boolean(row.emptyKey) === Boolean(other.emptyKey)
                 );
             }))
     );
@@ -89,6 +90,13 @@ export function newRequest(parentId: string | null): HttpNode {
     };
 }
 
+/** @param row 参数表中的一行。
+ * @returns 是否写入地址，区分网址中的空键与尚未填写名称的新行。
+ */
+export function isQueryParam(row: HttpField): boolean {
+    return row.enabled && (!!row.key || !!row.emptyKey);
+}
+
 /** @param url 用户直接编辑的地址，允许协议或主机尚未输完。
  * @param previous 已有的参数和说明。
  * @returns 按地址中的顺序展开同名参数，保留已停用行和匹配行的备注。
@@ -96,17 +104,28 @@ export function newRequest(parentId: string | null): HttpNode {
 export function paramsFromUrl(url: string, previous: HttpField[]): HttpField[] {
     const address = url.split("#", 1)[0];
     const start = address.indexOf("?");
-    const active = previous.filter((row) => row.enabled);
-    const result: HttpField[] = [];
-    if (start !== -1) {
-        for (const [key, value] of new URLSearchParams(address.slice(start + 1))) {
-            const index = active.findIndex((row) => row.key === key);
-            const old = index === -1 ? null : active.splice(index, 1)[0];
-            result.push({ key, value, enabled: true, description: old?.description ?? "" });
-        }
+    const active = previous.filter(isQueryParam);
+    const query = start < 0 ? "" : address.slice(start);
+    const result: HttpField[] = Array.from(new URLSearchParams(query), ([key, value]) => ({
+        enabled: true,
+        key,
+        value,
+        description: "",
+        ...(!key && { emptyKey: true }),
+    }));
+    // 先为键值都没变的行保留备注，再给改值的行分配剩余同名备注。
+    const unmatched: HttpField[] = [];
+    for (const row of result) {
+        const index = active.findIndex((old) => old.key === row.key && old.value === row.value);
+        if (index < 0) unmatched.push(row);
+        else row.description = active.splice(index, 1)[0].description;
+    }
+    for (const row of unmatched) {
+        const index = active.findIndex((old) => old.key === row.key);
+        if (index >= 0) row.description = active.splice(index, 1)[0].description;
     }
     previous.forEach((row, index) => {
-        if (!row.enabled) result.splice(index, 0, row);
+        if (!isQueryParam(row)) result.splice(index, 0, row);
     });
     return result;
 }
@@ -121,7 +140,7 @@ export function urlWithParams(url: string, params: HttpField[]): string {
     const base = address.split("?", 1)[0];
     const query = new URLSearchParams();
     for (const row of params) {
-        if (row.enabled && row.key) query.append(row.key, row.value);
+        if (isQueryParam(row)) query.append(row.key, row.value);
     }
     // 只写备注或添加空行时，保留原始网址的转义和不带等号的参数。
     const original = new URLSearchParams(address.slice(base.length));
@@ -193,14 +212,14 @@ export function formatJson(text: string): string {
     JSON.parse(text);
     let depth = 0;
     // 缩进后的体积也受预览上限约束，深层数组不能靠大量换行撑满渲染进程。
-    let remaining = limit - text.length;
+    let remaining = limit;
     const line = () => {
         const spaces = Math.min(depth, 100) * 2;
         remaining -= spaces + 1;
         if (remaining < 0) throw new RangeError("JSON preview limit");
         return "\n" + " ".repeat(spaces);
     };
-    return text.replace(/"(?:[^"\\]|\\.)*"|\{\s*\}|\[\s*\]|\s+|[{}\[\],:]/g, (token) => {
+    const formatted = text.replace(/"(?:[^"\\]|\\.)*"|\{\s*\}|\[\s*\]|\s+|[{}\[\],:]/g, (token) => {
         if (token.startsWith('"')) return token;
         if (!token.trim()) return "";
         if (token.length > 1) return token[0] + token.at(-1);
@@ -216,4 +235,7 @@ export function formatJson(text: string): string {
         depth--;
         return line() + token;
     });
+    // 只统计最终保留的 UTF-8 字节，原文中的旧缩进不占用新缩进的额度。
+    if (new TextEncoder().encode(formatted).length > limit) throw new RangeError("JSON preview limit");
+    return formatted;
 }

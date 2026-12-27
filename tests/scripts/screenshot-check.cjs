@@ -18,10 +18,26 @@ const actions = [];
 ipcMain.on("mp:get-theme-sync", (event) => {
     event.returnValue = "dark";
 });
-ipcMain.handle("mp:shot", (event, command) => {
+ipcMain.handle("mp:shot", async (event, command) => {
     const item = windows.get(event.sender.id);
-    if (command.op === "init")
-        return { start: { view: item.view, mac: false, config: { merge: false, detect: "off" } } };
+    if (command.op === "init") {
+        const source = item.view;
+        const view = source.frames
+            ? {
+                  ...source,
+                  png: source.frames[source.index].png,
+                  frames: source.frames.map(({ bounds, scale }) => ({ bounds, scale })),
+              }
+            : source;
+        return { start: { view, mac: false, config: { merge: false, detect: "off" } } };
+    }
+    if (command.op === "screen") {
+        item.requests.push(command.index);
+        return { png: item.view.frames[command.index].png };
+    }
+    if (command.op === "frame") return { frames: [await item.sample(command.scroll)] };
+    if (command.op === "pass") return command.value ? { point: { x: 300, y: 4 } } : {};
+    if (command.op === "finish" || command.op === "pinOutput") actions.push(command);
     if (command.op === "ready") item.ready = true;
     if (command.op === "cursor") return { point: { x: 3, y: 4 } };
     if (["output", "text", "url", "zoom"].includes(command.op)) actions.push(command);
@@ -55,12 +71,14 @@ async function open(view) {
         },
     });
     const wc = win.webContents;
-    const item = { view, ready: false };
-    windows.set(wc.id, item);
+    const item = { view, ready: false, requests: [] };
+    const id = wc.id;
+    windows.set(id, item);
+    win.once("closed", () => windows.delete(id));
     await win.loadFile(join(out, "renderer/shot.html"));
     await until(() => item.ready, "截图窗口未就绪");
     assert.equal(await wc.executeJavaScript("typeof window.knock.invoke"), "undefined");
-    return { win, run: (code) => wc.executeJavaScript(code, true) };
+    return { win, item, run: (code) => wc.executeJavaScript(code, true) };
 }
 
 /** @param run 图片窗口的执行方法。 @param width 物理宽度。 @param height 物理高度。 @param paint 受控的绘图语句。 @returns 合成的 PNG 字节。 */
@@ -78,6 +96,177 @@ async function fixture(run, width, height, paint) {
 function frame(png, scale = 1, x = 0) {
     const { width, height } = nativeImage.createFromBuffer(png).getSize();
     return { bounds: { x, y: 0, width: width / scale, height: height / scale }, png, scale };
+}
+
+/** @param page 隐藏的测试窗口。 @returns 单击指定的窗口内坐标，不移动系统鼠标。 */
+function mouse(page) {
+    const input = page.win.webContents.debugger;
+    input.attach("1.3");
+    return async (x, y, timestamp = Date.now() / 1000) => {
+        for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+            await input.sendCommand("Input.dispatchMouseEvent", {
+                type,
+                x,
+                y,
+                timestamp,
+                button: "left",
+                buttons: type === "mousePressed" ? 1 : 0,
+            });
+            await delay(22);
+        }
+    };
+}
+
+/** @param run 生成样图的窗口。 @param key 模拟键盘事件。 @returns 核对模拟窗口和物理像素边界。 */
+async function checkBounds(run, key) {
+    const png = await fixture(run, 800, 560, 'g.fillStyle="#228844";g.fillRect(0,0,800,560)');
+    const screen = {
+        mode: "capture",
+        index: 0,
+        group: "edges",
+        frames: [frame(png)],
+        targets: [{ x: -100, y: 0, width: 740, height: 330, handle: 1 }],
+    };
+    const page = await open(screen);
+    const click = mouse(page);
+    await until(() => page.run("!!document.querySelector('.shot-selection')"), "未命中窗口");
+    await click(110, 90);
+    await key(page, "ArrowLeft");
+    await key(page, "Enter");
+    const result = await until(() => actions.shift(), "没有导出裁剪画面");
+    const image = nativeImage.createFromBuffer(Buffer.from(result.png));
+    assert.deepEqual(image.getSize(), { width: 640, height: 330 });
+    assert.equal(image.toBitmap()[3], 255);
+    page.win.destroy();
+    console.log("通过：移出屏幕的窗口裁到可见范围，左移不跳动");
+
+    const staggered = await open({
+        ...screen,
+        frames: [frame(png), { ...frame(png), bounds: { x: -800, y: 360, width: 800, height: 560 } }],
+    });
+    await until(() => staggered.run("!!document.querySelector('.shot-selection')"), "未命中错位屏窗口");
+    await mouse(staggered)(110, 90);
+    await key(staggered, "ArrowLeft");
+    await key(staggered, "Enter");
+    const clipped = await until(() => actions.shift(), "错位屏未交付选区");
+    assert.deepEqual(nativeImage.createFromBuffer(Buffer.from(clipped.png)).getSize(), { width: 640, height: 330 });
+    assert.deepEqual(staggered.item.requests, []);
+    staggered.win.destroy();
+    console.log("通过：错位双屏之间的空隙不计入选区");
+
+    const stripes = await fixture(
+        run,
+        1366,
+        768,
+        'for(let x=0;x<1366;x++){g.fillStyle=x%2?"#111111":"#eeeeee";g.fillRect(x,0,1,768)}',
+    );
+    const scaled = await open({
+        ...screen,
+        frames: [{ png: stripes, bounds: { x: 0, y: 0, width: 1093, height: 614 }, scale: 1.25 }],
+        targets: [{ x: 102, y: 102, width: 600, height: 400, handle: 1 }],
+    });
+    await mouse(scaled)(350, 255);
+    await until(() => scaled.run("!!document.querySelector('.shot-selection[data-chosen=true]')"), "分数缩放未选中");
+    await key(scaled, "Enter");
+    const crop = nativeImage.createFromBuffer(
+        Buffer.from((await until(() => actions.shift(), "没有导出分数缩放画面")).png),
+    );
+    assert.deepEqual(crop.getSize(), { width: 750, height: 500 });
+    assert.equal(crop.toBitmap()[0], 238, "首列应与区域采样一样从物理坐标 128 开始");
+    scaled.win.destroy();
+    console.log("通过：125% 缩放时首帧起点与滚动采样一致");
+}
+
+/** @param run 生成样图的窗口。 @param key 模拟窗口内按键。 @returns 双击交付的图片必须包含刚才输入的每一行。 */
+async function checkText(run, key) {
+    const png = await fixture(run, 800, 560, "");
+    const page = await open({ mode: "capture", index: 0, group: "type", frames: [frame(png)], targets: [] });
+    const click = mouse(page);
+    await key(page, "a", true);
+    await until(() => page.run("!!document.querySelector('[data-pen=text]')"), "文字工具未就绪");
+    await page.run("document.querySelector('[data-pen=text]').click()");
+    await click(100, 60);
+    await until(() => page.run("!!document.querySelector('.shot-text')"), "未开始输入文字");
+    await page.run(
+        `document.querySelector('.shot-text').value="ABCDEFGHI JKLMNOPQR STUVWXYZ 0123456789 ".repeat(2)+"\\nNOTE"`,
+    );
+    // 隐藏窗口调度可能被系统降速，显式传入双击事件的发生时间。
+    const at = Date.now() / 1000 + 0.5;
+    await click(345, 250, at);
+    await click(345, 250, at + 0.15);
+    const copy = await until(() => actions.shift(), "双击后未复制");
+    assert.equal(copy.action, "copy");
+    const data = nativeImage.createFromBuffer(Buffer.from(copy.png)).toBitmap();
+    const painted = (top, bottom) => data.subarray(800 * top * 4, 800 * bottom * 4).some((byte) => byte !== 255);
+    assert.ok(painted(60, 82) && painted(83, 105) && painted(106, 128), "导出应保留自动换行和手动换行");
+    page.win.destroy();
+    console.log("通过：直接双击导出保留文字、自动换行和手动换行");
+}
+
+/** @param run 合成列表样图的窗口。 @param key 模拟按键。 @param horizontal 横向滚动时将列表转置。 @returns 正文每次滚动五行，最后一帧延迟到点击完成后返回。 */
+async function checkLong(run, key, horizontal) {
+    const paint = (offset) =>
+        fixture(
+            run,
+            horizontal ? 1200 : 620,
+            horizontal ? 620 : 1200,
+            `
+        if(${horizontal})g.transform(0,1,1,0,0,0);
+        g.fillStyle="#181818";g.font="13px monospace";
+        for(let y=0;y<1200;y+=20){const i=y/20+${offset};g.fillText("No."+i+" sample "+(i*71723)+" product code: "+(i*4951)+"  "+(i*1276)+" ms",25,y+15)}`,
+        );
+    const [first, second, last] = await Promise.all([paint(0), paint(5), paint(10)]);
+    const page = await open({ mode: "capture", index: 0, group: "list", targets: [], frames: [frame(first)] });
+    let ready = !horizontal,
+        step = 0,
+        release;
+    page.item.sample = async (scroll) => {
+        assert.equal(scroll, "manual");
+        if (!ready) return frame(first);
+        step++;
+        if (step === 1) return frame(second);
+        if (step === 2)
+            await new Promise((resolve) => {
+                release = resolve;
+            });
+        return frame(last);
+    };
+    await key(page, "a", true);
+    await until(() => page.run("!!document.querySelector('.shot-selection')"), "等待选区");
+    await key(page, "l");
+    await until(() => page.run("!!document.querySelector('.shot-long-preview canvas')"), "无法进入长截图");
+    if (horizontal) {
+        await page.run("document.querySelectorAll('.shot-long [aria-pressed]')[1].click()");
+        await until(
+            () => page.run("document.querySelectorAll('.shot-long [aria-pressed]')[1]?.ariaPressed==='true'"),
+            "横向按钮未选中",
+        );
+        ready = true;
+    }
+    await until(() => release, "没有开始读取延迟帧");
+    const axis = horizontal ? "width" : "height";
+    assert.equal(
+        await page.run(`document.querySelector('.shot-long-preview canvas').${axis}`),
+        1300,
+        "行间空白不能判为静止",
+    );
+    await page.run("document.querySelector('.shot-long>div:last-child button:last-child').click()");
+    release();
+    const finished = await until(() => actions.shift(), "未等到拼接结果");
+    assert.equal(finished.op, "finish");
+    assert.ok(step >= 3, "完成前应在延迟帧之后再补采静止帧");
+    const output = nativeImage.createFromBuffer(Buffer.from(finished.png));
+    assert.equal(output.getSize()[axis], 1400);
+    const tail = horizontal ? { width: 100, height: 620 } : { width: 620, height: 100 };
+    const crop = (image, offset) =>
+        image.crop({ ...tail, x: horizontal ? offset : 0, y: horizontal ? 0 : offset }).toBitmap();
+    assert.deepEqual(
+        crop(output, 1300),
+        crop(nativeImage.createFromBuffer(last), 1100),
+        "最后五行内容必须与末帧完全相同",
+    );
+    page.win.destroy();
+    console.log("通过：", horizontal ? "横向" : "纵向", "等行高列表、延迟回帧、最后五行像素与静止帧去重");
 }
 
 /** 在 Electron 内加载正式的预加载脚本和网页，网络请求一律拒绝并留作断言。 */
@@ -109,6 +298,8 @@ async function check() {
         page.run(
             `window.dispatchEvent(new KeyboardEvent("keydown",{key:"${key}",ctrlKey:${ctrlKey},bubbles:true,cancelable:true}))`,
         );
+    assert.deepEqual(first.item.requests, []);
+    assert.deepEqual(second.item.requests, []);
     await key(first, "a", true);
     await until(() => first.run("!!document.querySelector('.shot-selection')"), "选中当前屏幕");
     await key(first, "a", true);
@@ -117,6 +308,8 @@ async function check() {
     const result = await until(() => actions.shift(), "没有复制跨屏图片");
     const image = nativeImage.createFromBuffer(Buffer.from(result.png));
     assert.deepEqual(image.getSize(), { width: 960, height: 360 });
+    assert.deepEqual(first.item.requests, [1], "跨屏只补取相交的另一块屏");
+    assert.deepEqual(second.item.requests, []);
     const pixel = (x) => Array.from(image.crop({ x, y: 100, width: 1, height: 1 }).toBitmap());
     assert.deepEqual(pixel(359), [0, 0, 255, 255]);
     assert.deepEqual(pixel(360), [255, 0, 0, 255]);
@@ -136,6 +329,91 @@ async function check() {
     precise.win.destroy();
     console.log("通过：200% 缩放时放大镜与取色能命中第 201 个物理坐标");
 
+    await checkBounds(source.run, key);
+    await checkText(source.run, key);
+    await checkLong(source.run, key, false);
+    await checkLong(source.run, key, true);
+    // 空白恰好落在采样点时，既不能误判静止，也不能把相邻像素看成同一个偏移。
+    for (const [height, line, start, end, rows] of [
+        [600, 21, 10, 18, 5],
+        [1180, 20, 5, 14, 5],
+        [860, 25, 7, 17, 4],
+    ]) {
+        const stripes = (offset) =>
+            fixture(
+                source.run,
+                56,
+                height,
+                `
+            for(let y=0;y<${height};y++){
+                if(y%${line}<${start}||y%${line}>${end})continue;
+                for(let x=3;x<=46;x++){
+                    const v=((Math.floor((y+${line - start})/${line})+${offset})*501+x*17)%207;
+                    g.fillStyle="rgb("+v+","+v+","+v+")";g.fillRect(x,y,1,1);
+                }
+            }`,
+            );
+        const list = await open({ ...screen, frames: [frame(await stripes(0))] });
+        const next = frame(await stripes(rows));
+        list.item.sample = () => next;
+        await key(list, "a", true);
+        await until(() => list.run("!!document.querySelector('.shot-selection')"), "未建立等高列表选区");
+        await key(list, "l");
+        await until(
+            () => list.run(`document.querySelector('.shot-long-preview canvas')?.height===${height + line * rows}`),
+            `行高 ${line} 的列表拼接尺寸错误`,
+        );
+        list.win.destroy();
+        console.log(`通过：行高 ${line} 的列表精确拼入 ${line * rows} 像素`);
+    }
+
+    const chart = (offset) =>
+        fixture(
+            source.run,
+            240,
+            240,
+            `
+        for(let y=0;y<240;y++){
+            const i=y+${offset};
+            g.fillStyle="rgb("+(i*73%251)+","+(i*19%229)+",130)";g.fillRect(0,y,240,1);
+        }`,
+        );
+    const initialChart = await chart(0),
+        shifted = await chart(48);
+    const mismatched = await open({ ...screen, frames: [frame(initialChart)] });
+    let samples = 0,
+        release;
+    const unrelated = await fixture(source.run, 240, 240, 'g.fillStyle="black";g.fillRect(0,0,240,240);');
+    mismatched.item.sample = async () => {
+        samples++;
+        if (samples === 1) return frame(initialChart);
+        if (samples === 2) return frame(unrelated);
+        await new Promise((resolve) => {
+            release = resolve;
+        });
+        return frame(shifted);
+    };
+    await key(mismatched, "a", true);
+    await until(() => mismatched.run("!!document.querySelector('.shot-selection')"), "等待长图选区");
+    await key(mismatched, "l");
+    await until(() => samples > 0, "未开始采集");
+    const complete = ".shot-long>div:last-child button:last-child";
+    await mismatched.run(`document.querySelector("${complete}").click()`);
+    await until(
+        () => mismatched.run(`/预览|preview/i.test(document.querySelector("${complete}").textContent)`),
+        "末帧未对齐时没有明确提示",
+    );
+    assert.equal(actions.length, 0);
+    await until(() => release, "未开始下一帧采集");
+    await mismatched.run(`document.querySelector("${complete}").click()`);
+    release();
+    const partial = await until(() => actions.shift(), "未导出已匹配的部分");
+    assert.deepEqual(
+        nativeImage.createFromBuffer(Buffer.from(partial.png)).toBitmap(),
+        nativeImage.createFromBuffer(initialChart).toBitmap(),
+    );
+    mismatched.win.destroy();
+    console.log("通过：末帧无法对齐时先提示，仅完成预览忽略途中的新帧");
     const alpha = await fixture(
         source.run,
         320,
@@ -249,9 +527,31 @@ async function check() {
     assert.equal(Math.round((660 * enlarged.factor) / ratio), Math.round(logicalWidth * 1.12));
     pin.win.webContents.send("mp:shot-menu", "reset");
     assert.equal((await until(() => actions.shift(), "贴图不能恢复原始大小")).factor, 1);
+    pin.win.webContents.send("mp:shot-menu", "save");
+    assert.deepEqual(
+        await until(() => actions.shift(), "贴图另存没有响应"),
+        { op: "pinOutput", action: "save" },
+        "贴图另存无需再次传回 PNG",
+    );
+    pin.win.webContents.send("mp:shot-menu", "pass");
+    await until(() => pin.run("!!document.querySelector('.exit-pass')"), "无法开启穿透");
+    pin.win.webContents.send("mp:shot-menu", "restore");
+    await until(() => pin.run("!document.querySelector('.exit-pass')"), "未解除穿透");
     pin.win.destroy();
     console.log("通过：切换模拟屏幕比例后贴图放大 12%，恢复后按原图像素计算");
+    const tall = await open({ mode: "pin", png: await fixture(source.run, 64, 20000, "") });
+    tall.win.webContents.send("mp:shot-menu", "reset");
+    assert.equal((await until(() => actions.shift(), "超长贴图未响应恢复")).factor, 0.8);
+    await until(
+        () => tall.run("document.querySelector('.shot-pin small')?.textContent.includes('80%')"),
+        "未提示恢复上限",
+    );
+    tall.win.destroy();
+    console.log("通过：超长贴图提示实际恢复倍率");
+
     const quick = await open({ ...screen, mode: "quick", frames: [frame(line)] });
+    await until(() => quick.run("!!document.querySelector('.shot-lens')"), "快速识字无放大镜");
+    assert.equal(await quick.run("!!document.querySelector('.shot-lens kbd')"), false);
     await key(quick, "a", true);
     const copied = await until(() => actions.shift(), "快捷识字没有复制");
     assert.equal(copied.text, text);

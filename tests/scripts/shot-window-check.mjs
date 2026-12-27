@@ -1,0 +1,131 @@
+// pnpm exec electron tests/scripts/shot-window-check.mjs，短暂显示测试窗口。只使用独立数据目录和合成图。
+import { app, BrowserWindow, clipboard, globalShortcut, nativeImage, screen, Tray, Menu } from "electron";
+import { strict as assert } from "node:assert";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import Database from "better-sqlite3";
+
+const root = resolve(import.meta.dirname, "../..");
+const base = join(root, "test-output", "shot-windows");
+const out = resolve(root, process.argv[2] || "out");
+process.env.APPDATA = process.env.XDG_CONFIG_HOME = process.env.HOME = base;
+const folder =
+    process.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Knock") : join(base, "Knock");
+assert.ok(folder.startsWith(base));
+mkdirSync(folder, { recursive: true });
+app.setPath("userData", folder);
+writeFileSync(join(folder, "data-location.json"), JSON.stringify({ dir: folder }));
+const db = new Database(join(folder, "mypage.db"));
+db.exec(
+    "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT OR REPLACE INTO settings VALUES('hotkey','alt-space'),('pinned','0')",
+);
+db.close();
+
+// 不接入系统快捷键和剪贴板。检查的是主进程接到贴图指令后的真实窗口行为。
+globalShortcut.register = () => true;
+globalShortcut.unregister = () => {};
+clipboard.readText = () => "";
+let copied;
+clipboard.writeImage = (image) => {
+    copied = image.getSize();
+};
+clipboard.readImage = () => nativeImage.createFromBitmap(Buffer.alloc(640 * 360 * 4, 240), { width: 640, height: 360 });
+let menu;
+const setMenu = Tray.prototype.setContextMenu;
+Tray.prototype.setContextMenu = function (value) {
+    menu = value;
+    return setMenu.call(this, value);
+};
+
+/** @param read 只查询本次启动创建的窗口。 @param label 失败时显示的条件。 @returns 观察到的第一个有效结果。 */
+async function until(read, label) {
+    for (let i = 0; i < 200; i++) {
+        const result = await read();
+        if (result) return result;
+        await delay(50);
+    }
+    throw new Error(label);
+}
+
+/** @returns 所有隔离窗口检查完成后结束，断言失败时抛出错误。 */
+async function check() {
+    await import(pathToFileURL(join(out, "main", "index.js")).href);
+    const main = await until(
+        () => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("index.html")),
+        "主窗口未加载",
+    );
+    const invoke = (name, arg) =>
+        main.webContents.executeJavaScript(`window.knock.invoke(${JSON.stringify(name)},${JSON.stringify(arg)})`);
+    assert.equal((await invoke("getDataDir")).data.dir, folder);
+    assert.equal((await invoke("setShotSettings", {})).error.kind, "bad-request");
+    assert.equal((await invoke("shotPermission", "other")).error.kind, "bad-request");
+    assert.equal((await invoke("startShot", "paste")).ok, true);
+    const pin = BrowserWindow.getAllWindows().find((w) => w !== main);
+    assert.ok(pin.isVisible() && pin.isAlwaysOnTop());
+    const act = (action) =>
+        pin.webContents.executeJavaScript(`window.shot.invoke({op:"pinOutput",action:"${action}"})`);
+    await act("copy");
+    assert.deepEqual(copied, { width: 640, height: 360 });
+    console.log("通过 贴图复制由主进程复用原图，设置入口拒绝无效值");
+    for (const action of ["edit", "image"]) {
+        const results = await Promise.all([act(action), act(action)]);
+        assert.equal(results.filter((result) => result.cancelled).length, 1);
+        assert.ok(results.every((result) => !result.error));
+        assert.equal(BrowserWindow.getAllWindows().length, 3, "连续操作只打开一个目标窗口");
+        const child = BrowserWindow.getAllWindows().find((w) => w !== main && w !== pin);
+        assert.ok(child.isVisible() && !pin.isVisible());
+        if (action === "edit") {
+            const invalid = await child.webContents.executeJavaScript(
+                `window.shot.invoke({op:"output",action:"replace",png:new Uint8Array([137,80,78,71,...Array(30).fill(0)])})`,
+            );
+            assert.equal(invalid.error, "failed");
+            assert.ok(!pin.isDestroyed() && child.isVisible(), "无效图片不能替换原贴图");
+        }
+        child.destroy();
+        await until(() => pin.isVisible(), "子窗关闭后来源贴图未恢复");
+    }
+    console.log("通过 重新标注和识字暂时隐藏置顶来源，取消后恢复");
+    pin.webContents.send("mp:shot-menu", "pass");
+    const pass = () => pin.webContents.executeJavaScript("!!document.querySelector('.exit-pass')");
+    await until(pass, "无法开启贴图穿透");
+    screen.emit("display-metrics-changed", {}, screen.getPrimaryDisplay(), ["bounds"]);
+    await until(async () => !(await pass()), "显示器边界变化后未恢复鼠标操作");
+    console.log("通过 模拟显示器变化后解除穿透");
+    main.showInactive();
+    pin.show();
+    pin.focus();
+    await until(() => !main.isFocused(), "主窗没有失焦");
+    menu.emit("menu-will-show");
+    main.emit("blur");
+    await delay(300);
+    assert.ok(main.isVisible());
+    menu.emit("menu-will-close");
+    await until(() => !main.isVisible(), "托盘结束后未补做失焦隐藏");
+    console.log("通过 托盘占用期间保留主窗，菜单关闭后补做失焦检查");
+    pin.destroy();
+    clipboard.readImage = () =>
+        nativeImage.createFromBitmap(Buffer.alloc(64 * 20000 * 4, 240), { width: 64, height: 20000 });
+    assert.ok((await invoke("startShot", "paste")).ok);
+    const tall = BrowserWindow.getAllWindows().find((w) => w !== main);
+    let labels;
+    // 检查真实菜单内容，不在系统指针下弹出菜单。
+    Menu.prototype.popup = function () {
+        labels = this.items.map((item) => item.label);
+    };
+    await tall.webContents.executeJavaScript('window.shot.invoke({op:"menu"})');
+    assert.ok(
+        labels.some((text) => text.includes("80%")),
+        "应在菜单中提前显示可恢复的最大比例",
+    );
+    console.log("通过 长贴图恢复倍率在右键菜单内可见");
+}
+
+check()
+    .then(() => app.exit(0))
+    .catch((error) => {
+        console.error(error);
+        app.exit(1);
+    });

@@ -47,6 +47,7 @@ type Candidate =
           name: string;
           desc: MessageKey;
           carry?: boolean;
+          /** 指定识字或贴图时直接触发该操作。 */
           shot?: (typeof SHOT_ACTIONS)[number]["action"];
       }
     /** 勾了「推荐到搜索栏」的 AI 专家：进推荐区一行 */

@@ -13,7 +13,7 @@ import { useI18n } from "@/i18n/useI18n";
 import { AuthForm } from "./AuthForm";
 import { FieldTable } from "./FieldTable";
 import { RequestBody } from "./RequestBody";
-import { defaultContentType, paramsFromUrl, urlWithParams } from "./model";
+import { defaultContentType, isQueryParam, paramsFromUrl, urlWithParams } from "./model";
 
 const methods = (["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const).map((value) => ({
     value,
@@ -42,7 +42,7 @@ export function RequestEditor({ request, sending, onChange, onSend, onCancel }: 
     const [tab, setTab] = useState<(typeof tabs)[number]>(request.bodyType === "none" ? "params" : "body");
     const id = useId();
     const counts = {
-        params: request.params.filter((row) => row.enabled && row.key).length,
+        params: request.params.filter(isQueryParam).length,
         headers: request.headers.filter((row) => row.enabled && row.key).length,
     };
     return (

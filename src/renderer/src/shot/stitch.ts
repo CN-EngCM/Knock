@@ -21,18 +21,14 @@ export function displacement(previous: Uint8Array, next: Uint8Array): number {
     if (previous.length !== next.length) return -1;
     const height = previous.length / samples;
     const border = Math.floor(height * 0.05);
-    let best = -1,
-        lowest = Infinity,
-        contrast = 0;
-    const errors: number[] = [];
-    // 跳过边缘的滚动条和固定标题。每个候选都在整个重叠区内取样，避免只对齐一条空白行。
-    for (let shift = 0; shift <= Math.floor(height * 0.78); shift++) {
+    /** @param shift 待验证的滚动像素。 @param step 取样行距，1 表示逐行核对。 @returns 平均误差与画面细节。 */
+    function measure(shift: number, step: number) {
         const end = height - border - shift;
-        const step = Math.max(1, Math.floor((end - border) / 54));
         let diff = 0,
             detail = 0,
             count = 0;
-        for (let y = border; y < end; y += step) {
+        // 每隔几行错开取样，减少整段只落在列表空白处的情况。
+        for (let y = border, i = 0; y < end; y += step + (step > 1 ? i++ % 4 : 0)) {
             const row = y * samples,
                 ref = row + shift * samples;
             for (let x = 2; x < samples - 2; x++) {
@@ -41,13 +37,26 @@ export function displacement(previous: Uint8Array, next: Uint8Array): number {
                 count++;
             }
         }
-        const error = diff / count;
+        return { error: diff / count, contrast: detail / count };
+    }
+    // 静止判定和看似完全相同的候选必须逐行核对，否则容易漏掉间隔行或差一个像素。
+    const still = measure(0, 1);
+    if (still.error < 0.24) return 0;
+    let best = 0,
+        lowest = still.error,
+        contrast = still.contrast;
+    const errors = [lowest];
+    for (let shift = 1; shift <= Math.floor(height * 0.78); shift++) {
+        const step = Math.max(1, Math.floor((height - 2 * border - shift) / 54));
+        let score = measure(shift, step);
+        if (step > 1 && score.error === 0) score = measure(shift, 1);
+        const { error } = score;
+        if (lowest === 0 && error === 0 && shift - best > 2) return -1;
         errors.push(error);
-        if (shift === 0 && error < 0.24) return 0;
         if (error < lowest) {
             lowest = error;
             best = shift;
-            contrast = detail / count;
+            contrast = score.contrast;
         }
     }
     if (lowest > Math.min(3, contrast * 0.5 + 0.4) || best === 0) return -1;
