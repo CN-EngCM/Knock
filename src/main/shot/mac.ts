@@ -1,7 +1,7 @@
 import koffi from "koffi";
 import type { Point, Rect, Target } from "./protocol";
 
-// CoreGraphics 的坐标原点同 Electron，都在主屏左上方。这里只读窗口和控件的几何信息。
+// CoreGraphics 的坐标原点同 Electron，都在主屏左上方。
 const cf = koffi.load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
 const cg = koffi.load("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics");
 const ax = koffi.load("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices");
@@ -14,9 +14,32 @@ const number = cf.func("bool CFNumberGetValue(void *,int,void *)");
 const windowInfo = cg.func("void *CGWindowListCopyWindowInfo(uint32,uint32)");
 const readRect = cg.func("bool CGRectMakeWithDictionaryRepresentation(void *,void *)");
 const keyState = cg.func("bool CGEventSourceKeyState(int,uint16)");
+const cgPoint = koffi.struct({ x: "double", y: "double" });
+const createEvent = cg.func("void *CGEventCreate(void *)");
+const location = cg.func("CGEventGetLocation", cgPoint, ["void *"]);
+const warp = cg.func("CGWarpMouseCursorPosition", "int", [cgPoint]);
 /** @returns 当前登录会话中空格键的状态。 */
 export function holdingSpace(): boolean {
     return keyState(0, 49);
+}
+
+/** @returns 保留 Retina 屏幕小数坐标的鼠标位置。 */
+function cursorPosition(): Point {
+    const event = createEvent(null);
+    if (!event) throw new Error("CGEventCreate");
+    try {
+        return location(event);
+    } finally {
+        release(event);
+    }
+}
+
+/** @param axis 移动的坐标轴。 @param step 一个物理像素对应的逻辑位移。 @returns 系统限制到屏幕内的实际位置。 */
+export function moveCursor(axis: "x" | "y", step: number): Point {
+    const point = cursorPosition();
+    point[axis] += step;
+    if (warp(point) !== 0) throw new Error("CGWarpMouseCursorPosition");
+    return cursorPosition();
 }
 
 // 字段名在本进程生命周期内复用。

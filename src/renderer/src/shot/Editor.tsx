@@ -3,39 +3,85 @@ import { contains, intersection } from "../../../shotGeometry";
 import type { Point, Rect, ShotStart } from "../../../main/shot/protocol";
 import { useI18n } from "@/i18n/useI18n";
 import { encode, send } from "./bridge";
-import { clamp, compose, readBitmap, outputScale, region, union, visibleRect, type Mark, type Photo } from "./drawing";
-import { Lens, edges, inspectPixel, move, resize, useTarget, type Edge, type Overlay } from "./selection";
+import {
+    clamp,
+    compose,
+    readBitmap,
+    outputScale,
+    region,
+    textStroke,
+    union,
+    visibleRect,
+    type Mark,
+    type Photo,
+} from "./drawing";
+import {
+    Guides,
+    Lens,
+    adjust,
+    arrowStep,
+    edges,
+    useTarget,
+    type Edge,
+    type LensHandle,
+    type Overlay,
+} from "./selection";
+import { hitMark, insideShape, MarkHandles, transformMark, type Grip } from "./markEditing";
+import { record, restore, type MarkHistory } from "./markHistory";
 import { Toolbar, initialBrush, type Action, type Brush } from "./Toolbar";
 import { LongShot } from "./LongShot";
 import { readableText, recognize } from "./ocr";
 import "./editor.css";
 
-interface Scene {
+interface Scene extends MarkHistory {
     /** 不同显示器交替标注时使用同一支画笔。 */
     brush: Brush;
     /** 桌面逻辑选区。 */
     box: Rect | null;
-    /** 已经确认的标注。 */
-    marks: Mark[];
-    /** 撤销后可以恢复的标注。 */
-    undone: Mark[];
-    /** 当前笔划的预览。 */
+    /** 当前画笔选中的标注下标，-1 时键盘调整截图选区。 */
+    selected: number;
+    /** 拖动时只替换预览，松手后再记入历史。 */
     draft: Mark | null;
     /** 工具栏只在一个屏幕上出现。 */
     owner: number;
 }
-interface Drag {
-    /** 本次拖动的模式。 */
-    kind: "select" | "move" | "draw" | Edge;
+type Drag = {
     /** 按下时的桌面位置。 */
     start: Point;
-    /** 移动、缩放前的选区。 */
-    before: Rect | null;
-    /** 单击时选中此控件。 */
-    target: Rect | null;
-    /** 正在绘制的笔划。 */
-    mark?: Mark;
-}
+} & (
+    | {
+          /** 从空白处开始框选。 */
+          kind: "select";
+          /** 单击时命中的窗口或控件。 */
+          target: Rect | null;
+      }
+    | {
+          /** 调整截图范围。 */
+          kind: "box";
+          /** 选区手柄。 */
+          handle: Edge | "move";
+          /** 按下时的选区。 */
+          before: Rect;
+      }
+    | {
+          /** 添加新标注。 */
+          kind: "draw";
+          /** 当前笔迹。 */
+          mark: Mark;
+      }
+    | {
+          /** 在原位置修改已有标注。 */
+          kind: "edit";
+          /** 拖动的手柄或标注主体。 */
+          handle: Grip;
+          /** 被修改的标注下标。 */
+          index: number;
+          /** 开始拖动前的标注。 */
+          before: Mark;
+          /** 单击内部空白处取消选中，拖动则移动图形。 */
+          interior?: boolean;
+      }
+);
 
 /** @param start 主进程的定格图或要编辑的长图、贴图。 @returns 解码完成后才显示可交互的内容。 */
 export function Editor({ start }: { start: ShotStart }) {
@@ -65,7 +111,14 @@ export function Editor({ start }: { start: ShotStart }) {
     }, [view]);
     if (failed)
         return (
-            <button className="shot-message" onClick={() => void send({ op: "close" })}>
+            <button
+                className="shot-message"
+                autoFocus
+                onKeyDown={(e) => {
+                    if (e.key === "Escape") void send({ op: "close" });
+                }}
+                onClick={() => void send({ op: "close" })}
+            >
                 {t("shot.fileError")}
             </button>
         );
@@ -131,14 +184,28 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
     const [scene, setScene] = useState<Scene>(() => ({
         brush: initialBrush(),
         box: overlay ? null : desktop,
+        selected: -1,
         marks: [],
+        edits: [],
         undone: [],
         draft: null,
         owner: index,
     }));
-    const { box, marks, undone, draft, owner, brush } = scene;
-    const [point, setPoint] = useState<Point | null>(null);
-    const [typing, setTyping] = useState<Point | null>(null);
+    const { box, marks, edits, undone, draft, owner, brush, selected } = scene;
+    const chosen = marks[selected];
+    const [point, setPoint] = useState<Point | null>(() =>
+        overlay && contains(current.bounds, overlay.pointer) ? overlay.pointer : null,
+    );
+    const [guides, setGuides] = useState(false);
+    const [copyRgb, setCopyRgb] = useState(false);
+    const shiftOnly = useRef(false);
+    // 输入框保留正在输入的文字和光标，样式跟随这次编辑，确认后只记一次撤销。
+    const [typing, setTyping] = useState<Mark | null>(null);
+    const painting = useMemo(() => {
+        if (typing && chosen) return marks.filter((_, i) => i !== selected);
+        if (!draft) return marks;
+        return chosen ? marks.map((mark, i) => (i === selected ? draft : mark)) : [...marks, draft];
+    }, [marks, chosen, draft, selected, typing]);
     const [dragging, setDragging] = useState(false);
     const [message, setMessage] = useState("");
     const [busy, setBusy] = useState(false);
@@ -150,10 +217,13 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
     } | null>(null);
     const [code, setCode] = useState("");
     const area = useRef<HTMLDivElement>(null);
+    const textInput = useRef<HTMLTextAreaElement>(null);
     const background = useRef<HTMLCanvasElement>(null);
     const preview = useRef<HTMLDivElement>(null);
+    const lens = useRef<LensHandle>(null);
     const channel = useRef<BroadcastChannel | null>(null);
     const drag = useRef<Drag | null>(null);
+    const heldArrow = useRef<Mark | null>(null);
     const tap = useRef<{
         /** 首次按下的时间。 */
         at: number;
@@ -175,6 +245,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
 
     useLayoutEffect(() => {
         if (long) return;
+        let frame = 0;
         if (overlay) {
             const canvas = background.current!;
             canvas.width = current.image.width;
@@ -184,16 +255,22 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                 const peer = new BroadcastChannel(overlay.group);
                 peer.onmessage = (event) => {
                     if (event.data === "reading") setBusy(true);
-                    else setScene(event.data);
+                    else if ("copyRgb" in event.data) setCopyRgb(event.data.copyRgb);
+                    else if ("guides" in event.data) setGuides(event.data.guides);
+                    else if ("pointer" in event.data) {
+                        const { pointer } = event.data;
+                        setPoint(pointer && contains(current.bounds, pointer) ? pointer : null);
+                    } else setScene(event.data);
                 };
                 channel.current = peer;
             }
-            void send({ op: "cursor" }).then(({ point }) => {
-                if (point && contains(current.bounds, point)) setPoint(point);
+            // 布局阶段的画布尚未绘制，跨过一次绘制再通知主进程，避免露出页面底色。
+            frame = requestAnimationFrame(() => {
+                frame = requestAnimationFrame(() => void send({ op: "ready" }));
             });
-        }
-        void send({ op: "ready" });
+        } else void send({ op: "ready" });
         return () => {
+            cancelAnimationFrame(frame);
             channel.current?.close();
             pending.current?.abort();
         };
@@ -206,22 +283,67 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         channel.current?.postMessage(next);
     }
 
+    /** @param at 新增或修改的位置。 @param mark 松手或确认后的标注，删除时为空。 @param repeat 是否合并同一次长按。 */
+    function commit(at: number, mark: Mark | null, repeat = false) {
+        update({ ...record(scene, at, mark, repeat), selected: mark ? at : -1, draft: null });
+    }
+
+    /** @param next 工具栏选项。 @param merge 是否合并连续输入的字号。切换工具时立即释放旧标注。 */
+    function changeBrush(next: Brush, merge = false) {
+        tap.current = null;
+        const style =
+            next.tool === "text"
+                ? { color: next.color, size: next.fontSize, textOutline: next.textOutline }
+                : { color: next.color, size: next.size };
+        if (next.tool !== brush.tool) {
+            update({ brush: next, selected: -1 });
+        } else if (typing) {
+            setTyping({ ...typing, ...style });
+            update({ brush: next });
+        } else if (
+            chosen &&
+            (chosen.color !== style.color || chosen.size !== style.size || chosen.textOutline !== style.textOutline)
+        ) {
+            update({ ...record(scene, selected, { ...chosen, ...style }, merge), brush: next });
+        } else update({ brush: next });
+    }
+
+    /** 文字和工具栏字号框共用一次编辑，焦点离开两者时才按实际换行提交。 */
+    function finishText() {
+        const form = textInput.current?.form;
+        if (!typing || !form) return;
+        const label = new FormData(form).get("label") as string;
+        const changed =
+            !chosen ||
+            label !== chosen.label ||
+            typing.color !== chosen.color ||
+            typing.size !== chosen.size ||
+            typing.textOutline !== chosen.textOutline;
+        if (label.trim() && changed) commit(chosen ? selected : marks.length, { ...typing, label });
+        setTyping(null);
+    }
+
     useLayoutEffect(() => {
         const holder = preview.current;
         if (!holder || !box) return;
-        if (overlay && !marks.length && !draft) {
+        if (overlay && !painting.length) {
             holder.replaceChildren();
             return;
         }
         try {
             const previous = holder.querySelector("canvas");
             // 遮罩只绘制本屏可见的部分，跨屏的完整图像在需要输出时合成。
-            const canvas = compose(photos, box, draft ? [...marks, draft] : marks, previous);
+            const canvas = compose(photos, box, painting, previous);
             if (canvas !== previous) holder.replaceChildren(canvas);
         } catch {
             setMessage(t("shot.limit"));
         }
-    }, [box, photos, marks, draft, overlay, t, long]);
+    }, [box, photos, painting, overlay, t, long]);
+
+    // 在本次标注绘制完成后取色，鼠标不动时改颜色、撤销也会刷新放大镜。
+    useLayoutEffect(() => {
+        lens.current?.refresh(preview.current?.querySelector("canvas"));
+    }, [current, point, box, painting, busy, long]);
 
     // 拖动过程中不反复解码。扫码与 OCR 都只读取合成后的可见图像。
     useEffect(() => {
@@ -296,12 +418,12 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         }
         if (!box || busy || long) return;
         setMessage("");
-        if (action === "undo") {
-            if (marks.length) update({ marks: marks.slice(0, -1), undone: [...undone, marks.at(-1)!] });
-            return;
-        }
-        if (action === "redo") {
-            if (undone.length) update({ marks: [...marks, undone.at(-1)!], undone: undone.slice(0, -1) });
+        if (action === "undo" || action === "redo") {
+            const next = restore(scene, action === "redo");
+            if (next) {
+                if (next.marks[next.selected]?.tool !== brush.tool) next.selected = -1;
+                update(next);
+            }
             return;
         }
         setBusy(true);
@@ -324,16 +446,32 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
     function back() {
         if (busy) return;
         if (typing) setTyping(null);
-        else if (brush.tool) update({ brush: { ...brush, tool: null } });
-        else if (marks.length) void run("undo");
-        else if (overlay && box) update({ box: null, undone: [] });
+        else if (brush.tool) changeBrush({ ...brush, tool: null });
+        else if (edits.length) void run("undo");
+        else if (overlay && box) update({ box: null });
         else void run("close");
     }
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const keydown = async (e: KeyboardEvent) => {
-            if (long || busy || dragging || typing || e.isComposing || e.target instanceof HTMLTextAreaElement) return;
-            if (e.key === "Escape") return;
+            // 等 Shift 松开再切换格式，期间按过其他键就按组合键处理。
+            if (e.key === "Shift" && e.repeat) return;
+            shiftOnly.current = false;
+            if (
+                typing ||
+                e.isComposing ||
+                e.target instanceof HTMLTextAreaElement ||
+                e.target instanceof HTMLInputElement
+            )
+                return;
+            if (e.key === "Escape") {
+                e.preventDefault();
+                if (e.repeat) return;
+                if (chosen && !long && !busy && !dragging) update({ selected: -1 });
+                else void run("close");
+                return;
+            }
+            if (long || busy || dragging) return;
             const mod = e.ctrlKey || e.metaKey;
             const key = e.key.toLowerCase();
             if (mod && key === "a" && overlay) {
@@ -345,38 +483,69 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                     box.y === screenRect.y &&
                     box.width === screenRect.width &&
                     box.height === screenRect.height;
-                const selected = same ? desktop : screenRect;
-                update({ box: selected });
-                if (quick) void quickRead(selected);
+                const next = same ? desktop : screenRect;
+                update({ box: next, selected: -1 });
+                if (quick) void quickRead(next);
                 return;
             }
             if (quick) return;
-            if (key === "c" && !mod && point && overlay) {
-                if (contains(current.bounds, point)) {
-                    // 标注后的取色只看预览，避免直接读取马赛克下的颜色。
-                    const painted = preview.current?.querySelector("canvas");
-                    const color =
-                        painted && box && contains(box, point)
-                            ? inspectPixel({ bounds: box, image: painted }, point)
-                            : inspectPixel(current, point);
-                    const result = await send({ op: "text", text: color });
-                    if (!result.error) void send({ op: "close", completed: true });
-                }
+            if (key === "shift") {
+                shiftOnly.current = !mod && !e.altKey && !!lens.current;
+                return;
+            }
+            if (key === "c" && !mod && !e.altKey && !e.shiftKey && lens.current?.color) {
+                e.preventDefault();
+                if (e.repeat) return;
+                const result = await send({ op: "text", text: lens.current.color });
+                if (!result.error) void send({ op: "close", completed: true });
                 return;
             }
             if (!box) return;
-            if (overlay && !marks.length && key.startsWith("arrow")) {
+            if (overlay && !mod && !e.altKey && !e.shiftKey && ["w", "a", "s", "d"].includes(key)) {
                 e.preventDefault();
-                const next = move(
-                    box,
-                    {
-                        x: Number(key === "arrowright") - Number(key === "arrowleft"),
-                        y: Number(key === "arrowdown") - Number(key === "arrowup"),
-                    },
-                    desktop,
-                );
-                const clipped = visibleRect(next, bounds);
-                if (clipped?.width === box.width && clipped.height === box.height) update({ box: next });
+                const result = await send({
+                    op: "moveCursor",
+                    axis: key === "a" || key === "d" ? "x" : "y",
+                    step: key === "w" || key === "a" ? -1 : 1,
+                });
+                if (result.error) setMessage(t("shot.failed"));
+                if (result.point) {
+                    const here = contains(current.bounds, result.point);
+                    setPoint(here ? result.point : null);
+                    channel.current?.postMessage({ pointer: here ? null : result.point });
+                }
+                return;
+            }
+            if (key === "alt" && overlay && !mod && !e.shiftKey) {
+                e.preventDefault();
+                if (e.repeat) return;
+                // 只同步显示状态，避免切换辅助线时把工具栏移到另一块屏幕。
+                setGuides(!guides);
+                channel.current?.postMessage({ guides: !guides });
+                return;
+            }
+            if (chosen && key === "delete") {
+                e.preventDefault();
+                commit(selected, null);
+                return;
+            }
+            if ((overlay || chosen) && key.startsWith("arrow")) {
+                e.preventDefault();
+                e.stopPropagation();
+                const step = arrowStep(e.key, mod, e.shiftKey);
+                if (!step || e.altKey) return;
+                if (chosen) {
+                    const changed = transformMark(chosen, step.handle, step.delta, desktop);
+                    if (!e.repeat) heldArrow.current = null;
+                    if (changed !== chosen) {
+                        commit(selected, changed, e.repeat && heldArrow.current === chosen);
+                        heldArrow.current = changed;
+                    }
+                } else {
+                    const next = adjust(box, step.handle, step.delta, desktop);
+                    const clipped = visibleRect(next, bounds);
+                    if (clipped?.width === next.width && clipped.height === next.height) update({ box: next });
+                }
                 return;
             }
             if (window.getSelection()?.toString()) return;
@@ -389,13 +558,35 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                 void run(action);
             }
         };
-        window.addEventListener("keydown", keydown);
-        return () => window.removeEventListener("keydown", keydown);
+        const keyup = (e: KeyboardEvent) => {
+            if (e.key !== "Shift" || !shiftOnly.current) return;
+            shiftOnly.current = false;
+            if (!lens.current || typing || e.isComposing) return;
+            setCopyRgb(!copyRgb);
+            channel.current?.postMessage({ copyRgb: !copyRgb });
+        };
+        const cancelShift = () => {
+            shiftOnly.current = false;
+        };
+        window.addEventListener("keydown", keydown, true);
+        window.addEventListener("keyup", keyup, true);
+        window.addEventListener("blur", cancelShift);
+        window.addEventListener("pointerdown", cancelShift, true);
+        return () => {
+            window.removeEventListener("keydown", keydown, true);
+            window.removeEventListener("keyup", keyup, true);
+            window.removeEventListener("blur", cancelShift);
+            window.removeEventListener("pointerdown", cancelShift, true);
+        };
     });
 
     /** @param e 画笔和文字工具会改变点击目标，在第二次按下前结束双击，避免额外序号或笔划。 */
     function doubleTap(e: PointerEvent) {
         if (!box || !brush.tool || e.button !== 0 || busy || quick) return;
+        if ((e.target as HTMLElement).matches("[data-edge],[data-grip]")) {
+            tap.current = null;
+            return;
+        }
         if (e.target instanceof HTMLTextAreaElement && e.target.value) return;
         const p = locate(e);
         const last = tap.current;
@@ -404,8 +595,16 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         if (last && e.timeStamp - last.at < 400 && Math.hypot(last.point.x - p.x, last.point.y - p.y) <= 4) {
             e.preventDefault();
             e.stopPropagation();
+            const hit = hitMark(marks, brush.tool, p);
+            if (hit >= 0 && marks[hit] !== last.mark) {
+                if (brush.tool === "text") {
+                    update({ selected: hit });
+                    setTyping(marks[hit]);
+                }
+                return;
+            }
             const confirmed = last.mark && marks.at(-1) === last.mark ? marks.slice(0, -1) : marks;
-            update({ marks: confirmed, draft: null });
+            if (confirmed !== marks) update({ marks: confirmed, edits: edits.slice(0, -1), selected: -1 });
             void run("copy", confirmed);
         } else tap.current = { at: e.timeStamp, point: p };
     }
@@ -415,75 +614,115 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         if (e.button !== 0 || busy || typing || drag.current) return;
         setMessage("");
         const p = locate(e);
-        const edge = (e.target as HTMLElement).dataset.edge as Edge | undefined;
+        const { edge, grip } = (e.target as HTMLElement).dataset as { edge?: Edge; grip?: Grip };
         const inside = !!box && contains(box, p);
-        if (inside && brush.tool && !edge) {
-            // 抑制舞台的默认聚焦，避免刚挂载的文本框在同一次点击里失焦。
-            if (brush.tool === "text") {
+        if (grip && chosen) {
+            drag.current = { kind: "edit", start: p, handle: grip, index: selected, before: chosen };
+        } else if (inside && brush.tool && !edge) {
+            const hit = hitMark(marks, brush.tool, p);
+            const interior = hit < 0 && chosen && insideShape(chosen, p);
+            if (hit >= 0 || interior) {
+                const at = interior ? selected : hit;
+                update({ selected: at });
+                drag.current = { kind: "edit", start: p, handle: "move", index: at, before: marks[at], interior };
+            } else if (brush.tool === "text") {
                 e.preventDefault();
-                setTyping(p);
+                update({ selected: -1 });
+                setTyping({
+                    tool: "text",
+                    points: [p],
+                    color: brush.color,
+                    size: brush.fontSize,
+                    textOutline: brush.textOutline,
+                });
                 return;
+            } else {
+                const mark: Mark = { color: brush.color, size: brush.size, tool: brush.tool, points: [p] };
+                if (brush.tool === "number") {
+                    const last = marks.reduce((n, m) => (m.tool === "number" ? Math.max(n, Number(m.label)) : n), 0);
+                    mark.label = String(last + 1);
+                    if (tap.current) tap.current.mark = mark;
+                    commit(marks.length, mark);
+                    return;
+                }
+                update({ selected: -1 });
+                drag.current = { kind: "draw", start: p, mark };
             }
-            const mark: Mark = { ...brush, tool: brush.tool, points: [p] };
-            if (brush.tool === "number") {
-                mark.label = String(marks.filter((m) => m.tool === "number").length + 1);
-                if (tap.current) tap.current.mark = mark;
-                update({ marks: [...marks, mark], undone: [] });
-                return;
-            }
-            drag.current = { kind: "draw", start: p, before: box, mark, target: null };
         } else {
-            if (!overlay || marks.length) return;
-            drag.current = { kind: edge ?? (inside ? "move" : "select"), start: p, before: box, target };
+            if (!overlay) return;
+            update({ selected: -1 });
+            drag.current =
+                box && (edge || inside)
+                    ? { kind: "box", start: p, before: box, handle: edge ?? "move" }
+                    : { kind: "select", start: p, target };
         }
         area.current!.setPointerCapture(e.pointerId);
         setDragging(true);
     }
 
-    /** @param event 拖动起点。 @param p 当前位置。 @returns 按当前操作计算的新选区。 */
-    function nextBox(event: Drag, p: Point): Rect {
-        if (event.kind === "move" && event.before)
-            return move(event.before, { x: p.x - event.start.x, y: p.y - event.start.y }, desktop);
-        if (event.before && event.kind !== "select" && event.kind !== "draw" && event.kind !== "move")
-            return resize(event.before, p, event.kind);
-        return region(event.start, p);
+    /** @param e 整个截图窗口内的指针事件，包括工具栏和文字框。 */
+    function followPointer(e: PointerEvent) {
+        if (!overlay) return;
+        // 指针事件保留亚像素位置，高缩放屏的相邻物理像素不能在这里舍入到同一个逻辑点。
+        const p = { x: current.bounds.x + e.clientX, y: current.bounds.y + e.clientY };
+        const here = contains(current.bounds, p);
+        setPoint(here ? p : null);
+        // 拖动时指针由起始窗口捕获，其他屏幕收不到移动事件。
+        if (drag.current && channel.current) {
+            channel.current.postMessage({ pointer: here ? null : { x: e.screenX, y: e.screenY } });
+        }
     }
 
     /** @param e 当前指针。 @param complete 抬起时才将草稿写入撤销栈。 */
-    function track(e: PointerEvent, complete = false) {
+    function track(e: PointerEvent<HTMLDivElement>, complete = false) {
         const p = locate(e);
-        // 指针事件保留亚像素位置，高缩放屏的相邻物理像素不能在这里舍入到同一个逻辑点。
-        setPoint(
-            overlay && contains(current.bounds, p)
-                ? { x: current.bounds.x + e.clientX, y: current.bounds.y + e.clientY }
-                : p,
-        );
         const event = drag.current;
-        if (!event) return;
+        if (!event) {
+            const hit =
+                box &&
+                brush.tool &&
+                contains(box, p) &&
+                (hitMark(marks, brush.tool, p) >= 0 || (chosen && insideShape(chosen, p)));
+            e.currentTarget.style.cursor = hit ? "move" : "";
+            return;
+        }
         if (Math.hypot(event.start.x - p.x, event.start.y - p.y) > 4) tap.current = null;
         if (complete) {
             drag.current = null;
             setDragging(false);
         }
-        if (event.mark) {
+        const delta = { x: p.x - event.start.x, y: p.y - event.start.y };
+        if (event.kind === "edit") {
+            const changed =
+                delta.x || delta.y ? transformMark(event.before, event.handle, delta, desktop) : event.before;
+            if (!complete) update({ draft: changed });
+            else if (changed === event.before) update({ draft: null, selected: event.interior ? -1 : event.index });
+            else commit(event.index, changed);
+            return;
+        }
+        if (event.kind === "draw") {
             const mark = event.mark;
-            if (complete && mark.points.length === 1 && p.x === event.start.x && p.y === event.start.y) {
+            const free = mark.tool === "pen" || mark.tool === "highlight";
+            if (complete && !delta.x && !delta.y && (!free || mark.points.length === 1)) {
                 update({ draft: null });
                 return;
             }
-            const free = mark.tool === "pen" || mark.tool === "highlight";
             const path = free ? [...mark.points, p] : [event.start, p];
             event.mark = { ...mark, points: path };
             if (complete) {
                 if (tap.current) tap.current.mark = event.mark;
-                update({ marks: [...marks, event.mark], undone: [], draft: null });
+                commit(marks.length, event.mark);
             } else update({ draft: event.mark });
             return;
         }
-        const click = event.kind === "select" && Math.hypot(event.start.x - p.x, event.start.y - p.y) < 3;
-        const selected = click ? event.target : nextBox(event, p);
-        update({ box: selected, undone: [] });
-        if (complete && selected && quick) void quickRead(selected);
+        const next =
+            event.kind === "box"
+                ? adjust(event.before, event.handle, delta, desktop)
+                : Math.hypot(delta.x, delta.y) < 3
+                  ? event.target
+                  : region(event.start, p);
+        update({ box: next, selected: -1 });
+        if (complete && next && quick) void quickRead(next);
     }
 
     if (long)
@@ -503,9 +742,35 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         visible && pos ? { left: pos.x, top: pos.y, width: visible.width, height: visible.height } : undefined;
     const scale = visible ? outputScale(visible, screens) : 1;
     const onScreen = visible && intersection(visible, current.bounds);
+    const textPoint = typing?.points[0];
+    const showToolbar = active && !!box && !quick && !dragging && !busy;
+    const styled = typing ?? chosen;
+    const toolbarBrush: Brush = { ...brush };
+    if (styled) {
+        toolbarBrush.color = styled.color;
+        if (styled.tool === "text") {
+            toolbarBrush.fontSize = styled.size;
+            toolbarBrush.textOutline = !!styled.textOutline;
+        } else toolbarBrush.size = styled.size;
+    }
     return (
         <main
             className={overlay ? "shot-screen" : "shot-editor"}
+            onPointerEnter={(e) => {
+                followPointer(e);
+                if (overlay && screens.length > 1 && !drag.current) void send({ op: "focus" });
+            }}
+            onPointerMoveCapture={followPointer}
+            onPointerDownCapture={followPointer}
+            onPointerUpCapture={followPointer}
+            onPointerLeave={() => {
+                if (!drag.current) setPoint(null);
+            }}
+            onBlur={(e) => {
+                if (!typing || e.relatedTarget === textInput.current || e.relatedTarget instanceof HTMLInputElement)
+                    return;
+                finishText();
+            }}
             onContextMenu={(e) => {
                 e.preventDefault();
                 back();
@@ -518,18 +783,12 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                 data-draw={!!brush.tool}
                 onPointerDownCapture={doubleTap}
                 onPointerDown={down}
-                onPointerEnter={() => {
-                    if (overlay && screens.length > 1 && !drag.current) void send({ op: "focus" });
-                }}
                 onPointerMove={(e) => track(e)}
                 onPointerUp={(e) => track(e, true)}
                 onPointerCancel={() => {
                     drag.current = null;
                     setDragging(false);
                     update({ draft: null });
-                }}
-                onPointerLeave={() => {
-                    if (!drag.current) setPoint(null);
                 }}
                 onWheel={(e) => {
                     if (overlay && !box) cycle(e.deltaY);
@@ -543,11 +802,9 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                 {visible && onScreen && (
                     <div className="shot-selection" data-chosen={!!box} style={style}>
                         <div className="shot-preview" ref={preview} />
-                        {overlay &&
-                            box &&
-                            !marks.length &&
-                            !brush.tool &&
-                            edges.map((edge) => <span key={edge} data-edge={edge} />)}
+                        {guides && anchor && !busy && !typing && <Guides box={anchor} point={point && local(point)} />}
+                        {box && chosen && !typing && <MarkHandles mark={draft ?? chosen} box={box} />}
+                        {overlay && box && !quick && edges.map((edge) => <span key={edge} data-edge={edge} />)}
                         {overlay && (
                             <span className="shot-size" style={{ top: (pos?.y ?? 0) < 24 ? 6 : -27 }}>
                                 {Math.round(visible.width * scale)} × {Math.round(visible.height * scale)}
@@ -555,21 +812,24 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                         )}
                     </div>
                 )}
-                {typing && box && (
+                {typing && textPoint && box && (
                     <form className="contents" onSubmit={(event) => event.preventDefault()}>
                         <textarea
+                            ref={textInput}
                             className="shot-text"
                             name="label"
                             wrap="hard"
                             autoFocus
+                            defaultValue={typing.label}
                             placeholder={t("shot.input")}
                             style={{
-                                left: local(typing).x,
-                                top: local(typing).y,
-                                minWidth: Math.min(120, box.x + box.width - typing.x),
-                                maxWidth: `min(70vw, 780px, ${box.x + box.width - typing.x}px)`,
-                                color: brush.color,
-                                fontSize: 12 + brush.size * 3,
+                                left: local(textPoint).x,
+                                top: local(textPoint).y,
+                                minWidth: Math.min(120, box.x + box.width - textPoint.x),
+                                maxWidth: `min(70vw, 780px, ${box.x + box.width - textPoint.x}px)`,
+                                color: typing.color,
+                                fontSize: typing.size,
+                                WebkitTextStroke: `${textStroke(typing)}px white`,
                             }}
                             onPointerDown={(e) => e.stopPropagation()}
                             onKeyDown={(e) => {
@@ -583,34 +843,34 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                                     e.currentTarget.blur();
                                 }
                             }}
-                            onBlur={(e) => {
-                                // hard 换行由浏览器按文字框的实际排版生成，同时保留手动换行。
-                                const label = new FormData(e.currentTarget.form!).get("label") as string;
-                                if (label.trim())
-                                    update({
-                                        marks: [...marks, { ...brush, tool: "text", label, points: [typing] }],
-                                        undone: [],
-                                    });
-                                setTyping(null);
-                            }}
                         />
                     </form>
                 )}
-                {point && overlay && !busy && (!box || (dragging && !draft)) && contains(current.bounds, point) && (
-                    <Lens photo={current} point={point} quick={quick} smart={start.config.detect !== "off"} />
-                )}
             </div>
-            {active && box && !quick && !dragging && !busy && !typing && (
+            {showToolbar && (
                 <Toolbar
                     anchor={anchor}
-                    brush={brush}
-                    change={(brush) => update({ brush })}
-                    undo={!!marks.length}
+                    brush={toolbarBrush}
+                    textInput={typing ? textInput : undefined}
+                    change={changeBrush}
+                    undo={!!edits.length}
                     redo={!!undone.length}
                     replace={start.canReplace}
                     code={code}
                     mac={start.mac}
                     run={run}
+                />
+            )}
+            {point && overlay && !busy && (
+                <Lens
+                    ref={lens}
+                    photo={current}
+                    point={point}
+                    box={box}
+                    copyRgb={copyRgb}
+                    typing={!!typing}
+                    quick={quick}
+                    smart={start.config.detect !== "off"}
                 />
             )}
             {message && (

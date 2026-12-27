@@ -28,15 +28,18 @@ function Shot({ start }: { start: ShotStart }) {
     return <Editor start={start} />;
 }
 
-window.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) void send({ op: "close" });
-});
 void send({ op: "init" }).then(({ start }) => {
     if (!start) {
         window.close();
         return;
     }
     document.body.dataset.mode = start.view.mode;
+    // 编辑器还需要用 Esc 结束输入或取消选中的标注，由编辑器自己处理。
+    if (start.view.mode === "pin" || start.view.mode === "image") {
+        window.addEventListener("keydown", (event) => {
+            if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) void send({ op: "close" });
+        });
+    }
     createRoot(document.getElementById("root")!).render(
         <I18nProvider>
             <TooltipProvider>

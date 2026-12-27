@@ -20,7 +20,9 @@ export function label(name: keyof typeof shotZh): string {
 export interface Popup {
     /** 只向该窗口的主框架交付图片。 */
     win: BrowserWindow;
-    /** 首帧已经显示才允许调用方丢弃原图。 */
+    /** 窗口内容就绪后展示，选区的焦点由截图会话统一分配。 */
+    show: () => void;
+    /** 首帧就绪后才允许调用方丢弃原图。 */
     shown: Promise<boolean>;
     /** 初始化时传给窗口的画面。 */
     view: ShotInit;
@@ -37,12 +39,13 @@ export interface Popup {
 }
 export const popups = new Map<number, Popup>();
 
-/** @param view 截图窗口用途。 @param position 遮罩的精确边界或贴图的目标位置。 @param original 重新标注的贴图。 @returns 未显示的窗口，渲染首帧后再置前。 */
+/** @param view 截图窗口用途。 @param position 遮罩的精确边界或贴图的目标位置。 @param original 重新标注的贴图。 @returns 首帧就绪后才展示的窗口。 */
 export function createPopup(view: ShotInit, position?: Rect, original?: BrowserWindow): Popup {
     const pointer = screen.getCursorScreenPoint();
     const on = screen.getDisplayNearestPoint(position ?? pointer);
     const area = on.workArea;
     const overlay = view.mode === "capture" || view.mode === "quick";
+    const windowsOverlay = overlay && process.platform === "win32";
     const pin = view.mode === "pin";
     let width = Math.min(area.width, view.mode === "image" ? 920 : 1100),
         height = Math.min(area.height, view.mode === "image" ? 590 : 730);
@@ -75,6 +78,8 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
         show: false,
         autoHideMenuBar: true,
         frame: !overlay && !pin,
+        // Windows 在透明状态下打开遮罩，等各屏首帧就绪后直接显示，跳过窗口动画。
+        opacity: windowsOverlay ? 0 : 1,
         skipTaskbar: overlay || pin,
         hasShadow: !overlay,
         transparent: pin,
@@ -99,6 +104,7 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
             if (process.platform === "darwin")
                 win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
             win.setBounds(bounds);
+            if (windowsOverlay) win.showInactive();
             if (overlay && process.platform === "darwin") win.setWindowButtonVisibility(false);
         } catch (error) {
             // 此时尚未登记窗口，调用方无法代为清理。
@@ -106,20 +112,28 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
             throw error;
         }
     }
+    let show = () => (overlay || pin ? win.showInactive() : win.show());
     const shown = new Promise<boolean>((resolve) => {
         const timeout = setTimeout(() => {
             if (!win.isDestroyed()) win.destroy();
         }, 15000).unref();
-        win.once("show", () => {
+        const onShown = () => {
             clearTimeout(timeout);
             resolve(true);
-        });
+        };
+        if (windowsOverlay) {
+            // 透明窗口已触发系统的 show 事件，恢复不透明时才算首帧可见。
+            show = () => {
+                win.setOpacity(1);
+                onShown();
+            };
+        } else win.once("show", onShown);
         win.once("closed", () => {
             clearTimeout(timeout);
             resolve(false);
         });
     });
-    const popup: Popup = { win, view, original, size: bounds, pixels, shown };
+    const popup: Popup = { win, view, original, size: bounds, pixels, show, shown };
     const id = win.webContents.id;
     popups.set(id, popup);
     win.on("closed", () => {

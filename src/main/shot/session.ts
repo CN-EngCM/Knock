@@ -130,11 +130,15 @@ async function freeze(current: Capture, action: "capture" | "quick"): Promise<vo
     clearTimeout(current.startup);
     if (active !== current) throw new Error("cancelled");
     const group = randomUUID();
+    const pointer = screen.getCursorScreenPoint();
     current.frames = frames;
     const screens = frames.map(({ bounds, scale }) => ({ bounds, scale }));
     frames.forEach((frame, index) => {
         const pixels = frame.bitmap ? { bitmap: frame.bitmap } : { png: frame.png };
-        const popup = createPopup({ mode: action, group, index, frames: screens, ...pixels, targets }, frame.bounds);
+        const popup = createPopup(
+            { mode: action, group, index, frames: screens, ...pixels, targets, pointer },
+            frame.bounds,
+        );
         current.layers.add(popup);
         popup.win.once("closed", () => {
             if (active === current) end(true);
@@ -146,21 +150,16 @@ async function freeze(current: Capture, action: "capture" | "quick"): Promise<vo
 
 /** @param popup 已经绘制首帧的窗口。 */
 function reveal(popup: Popup): void {
-    const { win, view } = popup;
-    if (view.mode === "pin") {
-        win.showInactive();
-        return;
-    }
     if (!active?.layers.has(popup)) {
-        win.show();
+        popup.show();
         return;
     }
     active.ready.add(popup);
     if (active.ready.size !== active.layers.size) return;
     const cursor = screen.getCursorScreenPoint();
-    let front = win;
+    let front = popup.win;
     for (const layer of active.layers) {
-        layer.win.showInactive();
+        layer.show();
         if (contains(layer.win.getBounds(), cursor)) front = layer.win;
     }
     front.show();
@@ -251,6 +250,11 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
                 },
             };
         case "ready":
+            if (process.platform === "win32" && active?.layers.has(popup)) {
+                // 只回读一个像素，等合成器提交定格图，避免首次显示时露出底色。回读失败不影响原图。
+                await win.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 }).catch(() => {});
+                if (!active?.layers.has(popup)) return { cancelled: true };
+            }
             reveal(popup);
             break;
         case "close":
@@ -265,8 +269,6 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
         }
         case "pinOutput":
             return view.mode === "pin" ? outputImage(popup, command) : { error: "failed" };
-        case "cursor":
-            return { point: screen.getCursorScreenPoint() };
         case "pinDrag":
             if (view.mode !== "pin") return { error: "failed" };
             if (process.platform === "win32") return { space: (await import("./windows")).holdingSpace() };
@@ -276,6 +278,20 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
             if (active?.layers.has(popup) && !active.long && contains(popup.size, screen.getCursorScreenPoint()))
                 win.focus();
             break;
+        case "moveCursor": {
+            if (view.mode !== "capture" || (process.platform !== "win32" && process.platform !== "darwin"))
+                return { error: "failed" };
+            const mac = process.platform === "darwin";
+            const { moveCursor } = mac ? await import("./mac") : await import("./windows");
+            if (!active?.layers.has(popup) || active.long || !win.isFocused()) return { cancelled: true };
+            const scale = mac ? view.frames[view.index].scale : 1;
+            const point = moveCursor(command.axis, command.step / scale);
+            // 相邻物理像素可能没有独立的移动事件，放大镜和跨屏焦点以系统回读的位置为准。
+            if (!contains(popup.size, point)) {
+                for (const layer of active.layers) if (contains(layer.size, point)) layer.win.focus();
+            }
+            return { point };
+        }
         case "controls":
             if (
                 (view.mode === "capture" || view.mode === "quick") &&

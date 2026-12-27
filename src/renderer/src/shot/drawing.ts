@@ -14,10 +14,14 @@ export type Mark = {
     points: Point[];
     /** 绘制时确定的颜色。 */
     color: string;
-    /** 逻辑像素线宽。 */
+    /** 文字记录实际字号，其他工具记录笔宽，单位为逻辑像素。 */
     size: number;
     /** 文字或自动序号。 */
     label?: string;
+    /** 文字沿字形显示白色描边。 */
+    textOutline?: boolean;
+    /** 序号的等比缩放倍率。 */
+    scale?: number;
 };
 
 /**
@@ -107,12 +111,51 @@ export function canvasOf(w: number, h: number): HTMLCanvasElement {
     return canvas;
 }
 
-/** @param ctx 画布。 @param points 连续描画的轨迹。 */
-function stroke(ctx: CanvasRenderingContext2D, points: Point[]): void {
-    ctx.beginPath();
-    ctx.moveTo(points[0].x, points[0].y);
-    for (const p of points) ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+/** @param mark 文字标注。 @returns 输入预览和成图共用的描边宽度，填色覆盖描边的内半圈。 */
+export function textStroke(mark: Mark): number {
+    return mark.textOutline ? Math.max(1, mark.size / 9) : 0;
+}
+
+/** @param mark 序号标注。 @returns 序号外圆半径。 */
+export function numberRadius(mark: Mark): number {
+    return (9 + mark.size * 1.5) * (mark.scale ?? 1);
+}
+
+/** @param mark 箭头标注。 @returns 箭杆末端和用于填充、点选的三角形。 */
+export function arrowHead(mark: Mark) {
+    const [a, b] = mark.points;
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+    const length = Math.min(Math.hypot(b.x - a.x, b.y - a.y), mark.size * 3 + 8);
+    const end = { x: b.x - Math.cos(angle) * length * 0.7, y: b.y - Math.sin(angle) * length * 0.7 };
+    const tip = new Path2D();
+    tip.moveTo(b.x, b.y);
+    for (const offset of [0.42, -0.42])
+        tip.lineTo(b.x - Math.cos(angle + offset) * length, b.y - Math.sin(angle + offset) * length);
+    tip.lineTo(end.x, end.y);
+    return { end, tip };
+}
+
+/** @param mark 线条或几何图形。 @returns 绘制与鼠标命中共用的轮廓，空心图形内部仍可起笔。 */
+export function outline(mark: Mark): Path2D {
+    const path = new Path2D();
+    const a = mark.points[0],
+        b = mark.points.at(-1)!;
+    if (mark.tool === "rect") path.rect(a.x, a.y, b.x - a.x, b.y - a.y);
+    else if (mark.tool === "ellipse") {
+        path.ellipse(
+            (a.x + b.x) / 2,
+            (a.y + b.y) / 2,
+            Math.abs(b.x - a.x) / 2,
+            Math.abs(b.y - a.y) / 2,
+            0,
+            0,
+            2 * Math.PI,
+        );
+    } else {
+        path.moveTo(a.x, a.y);
+        for (const point of mark.points) path.lineTo(point.x, point.y);
+    }
+    return path;
 }
 
 /** @param ctx 已包含之前标注的画布。 @param mark 本次矩形马赛克。 */
@@ -139,54 +182,47 @@ function pixelate(ctx: CanvasRenderingContext2D, mark: Mark): void {
 /** @param ctx 已转换到桌面坐标的画布。 @param mark 标注图元。 */
 function draw(ctx: CanvasRenderingContext2D, mark: Mark): void {
     const { points, tool, size, color } = mark;
-    const a = points[0],
-        b = points.at(-1)!;
-    const dx = b.x - a.x,
-        dy = b.y - a.y;
+    const a = points[0];
     ctx.save();
     ctx.strokeStyle = ctx.fillStyle = color;
     ctx.lineWidth = size;
     ctx.lineJoin = ctx.lineCap = "round";
     switch (tool) {
         case "rect":
-            ctx.strokeRect(a.x, a.y, dx, dy);
-            break;
         case "ellipse":
-            ctx.beginPath();
-            ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(dx / 2), Math.abs(dy / 2), 0, 0, 2 * Math.PI);
-            ctx.stroke();
-            break;
         case "line":
         case "pen":
-            stroke(ctx, points);
+            ctx.stroke(outline(mark));
             break;
         case "highlight":
             ctx.globalAlpha = 0.36;
             ctx.lineWidth = 10 + size * 3;
-            stroke(ctx, points);
+            ctx.stroke(outline(mark));
             break;
         case "arrow": {
-            const angle = Math.atan2(dy, dx);
-            const length = Math.min(Math.hypot(dx, dy), size * 3 + 8);
-            const head = { x: b.x - Math.cos(angle) * length * 0.7, y: b.y - Math.sin(angle) * length * 0.7 };
-            stroke(ctx, [a, head]);
+            const { end, tip } = arrowHead(mark);
             ctx.beginPath();
-            ctx.moveTo(b.x, b.y);
-            for (const offset of [0.42, -0.42])
-                ctx.lineTo(b.x - Math.cos(angle + offset) * length, b.y - Math.sin(angle + offset) * length);
-            ctx.lineTo(head.x, head.y);
-            ctx.fill();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(end.x, end.y);
+            ctx.stroke();
+            ctx.fill(tip);
             break;
         }
         case "text": {
-            const font = 12 + size * 3;
-            ctx.font = `600 ${font}px Outfit,system-ui,sans-serif`;
+            ctx.font = `600 ${size}px Outfit,system-ui,sans-serif`;
             ctx.textBaseline = "top";
-            mark.label?.split("\n").forEach((line, index) => ctx.fillText(line, a.x, a.y + index * font * 1.3));
+            const stroke = textStroke(mark);
+            ctx.strokeStyle = "#fff";
+            if (stroke) ctx.lineWidth = stroke;
+            mark.label?.split("\n").forEach((line, index) => {
+                const y = a.y + index * size * 1.3;
+                if (stroke) ctx.strokeText(line, a.x, y);
+                ctx.fillText(line, a.x, y);
+            });
             break;
         }
         case "number": {
-            const radius = 9 + size * 1.5;
+            const radius = numberRadius(mark);
             ctx.beginPath();
             ctx.arc(a.x, a.y, radius, 0, Math.PI * 2);
             ctx.fill();

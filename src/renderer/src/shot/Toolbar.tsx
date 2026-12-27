@@ -1,17 +1,18 @@
 import { Toolbar as ToolStrip, ToolbarSeparator } from "@/components/ui/toolbar";
 import { TipButton } from "@/tools/TipButton";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
     ArrowUpRight,
     Check,
     Circle,
-    CircleDot,
     Copy,
+    createLucideIcon,
     ExternalLink,
     Highlighter,
     Minus,
     Pencil,
     Pin,
+    Plus,
     Redo2,
     Save,
     ScanBarcode,
@@ -20,6 +21,7 @@ import {
     Square,
     SquaresIntersect,
     Type,
+    TypeOutline,
     Undo2,
     X,
     type LucideIcon,
@@ -27,8 +29,14 @@ import {
 import { useI18n } from "@/i18n/useI18n";
 import type { MessageKey } from "@/i18n";
 import type { Rect } from "../../../main/shot/protocol";
+import { intersection } from "../../../shotGeometry";
 import { send } from "./bridge";
-import { clamp, type Pen } from "./drawing";
+import { clamp, MAX_CANVAS_EDGE, type Pen } from "./drawing";
+
+const CircleOne = createLucideIcon("CircleOne", [
+    ["circle", { cx: "12", cy: "12", r: "10", key: "circle" }],
+    ["path", { d: "M9.5 9 12.5 7v10M9.5 17h6", key: "one" }],
+]);
 
 const tools: [Pen, LucideIcon][] = [
     ["rect", Square],
@@ -38,7 +46,7 @@ const tools: [Pen, LucideIcon][] = [
     ["pen", Pencil],
     ["highlight", Highlighter],
     ["text", Type],
-    ["number", CircleDot],
+    ["number", CircleOne],
     ["mosaic", SquaresIntersect],
 ];
 const colors = ["#ff4a48", "#fb8935", "#fed742", "#48deb5", "#339cff", "#a07aff", "#ffffff", "#192630"];
@@ -50,19 +58,29 @@ export type Brush = {
     tool: Pen | null;
     /** 当前颜色。 */
     color: string;
-    /** 笔宽，同时影响文字字号和马赛克块大小。 */
+    /** 笔宽，同时影响马赛克块大小。 */
     size: number;
+    /** 文字单独记忆字号，避免把大字号用作其他画笔的线宽。 */
+    fontSize: number;
+    /** 是否在文字外侧描白边。 */
+    textOutline: boolean;
 };
 
-/** @returns 上次使用的颜色和笔宽，截图内容不会保存在偏好里。 */
+/** @returns 上次使用的画笔和文字样式，截图内容不会保存在偏好里。 */
 export function initialBrush(): Brush {
-    const brush: Brush = { tool: null, color: colors[0], size: sizes[0] };
+    const brush: Brush = { tool: null, color: colors[0], size: sizes[0], fontSize: 18, textOutline: true };
     try {
         const saved = JSON.parse(
             localStorage.getItem("mypage-screenshot-brush") ?? localStorage.getItem("knock-brush") ?? "{}",
         );
         if (colors.includes(saved.color)) brush.color = saved.color;
-        if (sizes.includes(saved.size)) brush.size = saved.size;
+        if (sizes.includes(saved.size)) {
+            brush.size = saved.size;
+            // 仅保存笔宽的偏好按对应字号初始化。
+            brush.fontSize = 12 + brush.size * 3;
+        }
+        if (Number.isFinite(saved.fontSize)) brush.fontSize = clamp(saved.fontSize, 1, MAX_CANVAS_EDGE);
+        if (typeof saved.textOutline === "boolean") brush.textOutline = saved.textOutline;
     } catch {
         /* 存储不可用时使用默认画笔。 */
     }
@@ -74,8 +92,10 @@ interface Props {
     anchor?: Rect;
     /** 当前标注样式。 */
     brush: Brush;
-    /** 更新画笔。 */
-    change: (value: Brush) => void;
+    /** 输入框可能随换行和字号变化而增高，工具栏需要避开它。 */
+    textInput?: RefObject<HTMLTextAreaElement | null>;
+    /** 输入多位字号时，连续变更合并成一次撤销。 */
+    change: (value: Brush, merge?: boolean) => void;
     /** 可回退的标注。 */
     undo: boolean;
     /** 可重新应用的标注。 */
@@ -91,11 +111,13 @@ interface Props {
 }
 
 /** @param props 选区和工具状态。 @returns 靠近选区并避开屏幕边界的工具栏。 */
-export function Toolbar({ anchor, brush, change, undo, redo, replace, code, mac, run }: Props) {
+export function Toolbar({ anchor, brush, textInput, change, undo, redo, replace, code, mac, run }: Props) {
     const { t } = useI18n();
     const ref = useRef<HTMLDivElement>(null);
     const [details, setDetails] = useState(false);
     const [copied, setCopied] = useState(false);
+    const [sizeDraft, setSizeDraft] = useState<string | null>(null);
+    const sizeStart = useRef<number | null>(null);
     const mod = mac ? "⌘" : "Ctrl+";
     useLayoutEffect(() => {
         const bar = ref.current;
@@ -113,14 +135,41 @@ export function Toolbar({ anchor, brush, change, undo, redo, replace, code, mac,
         observer.observe(bar);
         return () => observer.disconnect();
     }, [anchor]);
-    /** @param next 新的画笔选择，只记住颜色和粗细。 */
-    function apply(next: Brush) {
-        change(next);
+    useLayoutEffect(() => {
+        const bar = ref.current;
+        const field = textInput?.current;
+        if (!bar || !field) return;
+        // 只在遮挡文字时挪动，失焦时保持按钮位置，避免按下和松开落在不同位置。
+        const observer = new ResizeObserver(() => {
+            const text = field.getBoundingClientRect();
+            const rect = bar.getBoundingClientRect();
+            if (!intersection(rect, text)) return;
+            const above = text.top - rect.height - 10;
+            const below = text.bottom + 10;
+            if (above >= 6) bar.style.top = above + "px";
+            else if (below + rect.height <= innerHeight - 6) bar.style.top = below + "px";
+        });
+        observer.observe(field);
+        return () => observer.disconnect();
+    }, [textInput]);
+    /** @param next 新的画笔选择。 @param merge 是否仍在键入同一个字号。 */
+    function apply(next: Brush, merge = false) {
+        change(next, merge);
         try {
-            localStorage.setItem("mypage-screenshot-brush", JSON.stringify({ color: next.color, size: next.size }));
+            const { color, size, fontSize, textOutline } = next;
+            localStorage.setItem("mypage-screenshot-brush", JSON.stringify({ color, size, fontSize, textOutline }));
         } catch {
             /* 仍允许本次绘制。 */
         }
+    }
+    /** @param value 输入或微调后的实际字号。 @param typing 是否正在键入数字。 */
+    function setFontSize(value: number, typing = false) {
+        if (!Number.isFinite(value)) return;
+        const fontSize = clamp(value, 1, MAX_CANVAS_EDGE);
+        if (fontSize === brush.fontSize) return;
+        const merge = typing && sizeStart.current !== null;
+        if (typing) sizeStart.current ??= brush.fontSize;
+        apply({ ...brush, fontSize }, merge);
     }
     /** @param name 动作。 @param key 文案键。 @param Icon 图标。 @param hotkey 按键提示。 @param disabled 是否禁用。 @returns 工具栏按钮。 */
     function action(name: Action, key: MessageKey, Icon: LucideIcon, hotkey = "", disabled = false) {
@@ -198,7 +247,16 @@ export function Toolbar({ anchor, brush, change, undo, redo, replace, code, mac,
                 {action("copy", "shot.copyExit", replace ? Copy : Check, "Enter")}
             </ToolStrip>
             {brush.tool && (
-                <div className="shot-palette">
+                <div
+                    className="shot-palette"
+                    onPointerDown={(e) => {
+                        // 让文字框保留焦点和选区，点颜色或字号不会触发失焦提交。
+                        if (textInput && !(e.target instanceof HTMLInputElement)) {
+                            e.preventDefault();
+                            textInput.current?.focus({ preventScroll: true });
+                        }
+                    }}
+                >
                     {brush.tool !== "mosaic" &&
                         colors.map((color) => (
                             <TipButton
@@ -214,19 +272,85 @@ export function Toolbar({ anchor, brush, change, undo, redo, replace, code, mac,
                             </TipButton>
                         ))}
                     {brush.tool !== "mosaic" && <ToolbarSeparator className="mx-1" />}
-                    {sizes.map((size) => (
-                        <TipButton
-                            variant="ghost"
-                            size="icon"
-                            key={size}
-                            aria-label={t("shot.thickness") + " " + size}
-                            active={brush.size === size}
-                            label={String(size)}
-                            onClick={() => apply({ ...brush, size })}
-                        >
-                            <span style={{ width: size + 3, height: size + 3 }} />
-                        </TipButton>
-                    ))}
+                    {brush.tool === "text" ? (
+                        <>
+                            <div className="shot-font-size">
+                                <TipButton
+                                    variant="ghost"
+                                    size="icon"
+                                    label={t("shot.smaller")}
+                                    aria-label={t("shot.smaller")}
+                                    disabled={brush.fontSize <= 1}
+                                    onClick={() => setFontSize(brush.fontSize - 1)}
+                                >
+                                    <Minus />
+                                </TipButton>
+                                <input
+                                    type="number"
+                                    aria-label={t("shot.fontSize")}
+                                    min={1}
+                                    max={MAX_CANVAS_EDGE}
+                                    value={sizeDraft ?? Number(brush.fontSize.toFixed(2))}
+                                    onFocus={(e) => e.currentTarget.select()}
+                                    onChange={(e) => {
+                                        setSizeDraft(e.currentTarget.value);
+                                        setFontSize(e.currentTarget.valueAsNumber, true);
+                                    }}
+                                    onKeyDown={(e) => {
+                                        if (e.key !== "Enter" && e.key !== "Escape") return;
+                                        e.preventDefault();
+                                        if (e.key === "Escape" && sizeStart.current !== null)
+                                            setFontSize(sizeStart.current, true);
+                                        if (textInput?.current) textInput.current.focus({ preventScroll: true });
+                                        else e.currentTarget.blur();
+                                    }}
+                                    onBlur={() => {
+                                        setSizeDraft(null);
+                                        sizeStart.current = null;
+                                    }}
+                                />
+                                <TipButton
+                                    variant="ghost"
+                                    size="icon"
+                                    label={t("shot.larger")}
+                                    aria-label={t("shot.larger")}
+                                    disabled={brush.fontSize >= MAX_CANVAS_EDGE}
+                                    onClick={() => setFontSize(brush.fontSize + 1)}
+                                >
+                                    <Plus />
+                                </TipButton>
+                            </div>
+                            <TipButton
+                                className="shot-outline-toggle"
+                                variant="ghost"
+                                size="icon"
+                                aria-label={t("shot.textOutline")}
+                                label={t("shot.textOutline")}
+                                active={brush.textOutline}
+                                onClick={() => apply({ ...brush, textOutline: !brush.textOutline })}
+                            >
+                                <TypeOutline />
+                                {t("shot.textOutline")}
+                            </TipButton>
+                        </>
+                    ) : (
+                        sizes.map((size) => {
+                            const label = t("shot.thickness") + " " + size;
+                            return (
+                                <TipButton
+                                    variant="ghost"
+                                    size="icon"
+                                    key={size}
+                                    aria-label={label}
+                                    active={brush.size === size}
+                                    label={label}
+                                    onClick={() => apply({ ...brush, size })}
+                                >
+                                    <span style={{ width: size + 3, height: size + 3 }} />
+                                </TipButton>
+                            );
+                        })
+                    )}
                 </div>
             )}
             {code && details && (

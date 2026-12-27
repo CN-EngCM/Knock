@@ -14,10 +14,27 @@ const attribute = koffi
     .load("dwmapi.dll")
     .func("int __stdcall DwmGetWindowAttribute(uintptr_t, uint32, void *, uint32)");
 const mouseEvent = user.func("void __stdcall mouse_event(uint32, int, int, int, uintptr_t)");
+const getCursor = user.func("int __stdcall GetPhysicalCursorPos(void *)");
+const setCursor = user.func("int __stdcall SetPhysicalCursorPos(int, int)");
 const keyState = user.func("int16 __stdcall GetAsyncKeyState(int)");
 /** @returns 贴图获得焦点前已经按下的空格也参与拖动。 */
 export function holdingSpace(): boolean {
     return (keyState(0x20) & 0x8000) !== 0;
+}
+
+/** @param axis 移动的坐标轴。 @param step 带方向的一个物理像素。 @returns 保留像素精度的桌面逻辑位置。 */
+export function moveCursor(axis: "x" | "y", step: number): Point {
+    // 直接读写物理坐标，避免高缩放时相邻像素被舍入到同一个逻辑位置。
+    const point = new Int32Array(2);
+    if (!getCursor(point)) throw new Error("GetPhysicalCursorPos");
+    point[axis === "x" ? 0 : 1] += step;
+    if (!setCursor(point[0], point[1])) throw new Error("SetPhysicalCursorPos");
+    // 到屏幕边缘时实际位置可能被系统限制。整数逻辑坐标只用于确定所在屏幕。
+    if (!getCursor(point)) throw new Error("GetPhysicalCursorPos");
+    const [x, y] = point;
+    const { bounds, scaleFactor } = screen.getDisplayNearestPoint(screen.screenToDipPoint({ x, y }));
+    const origin = screen.dipToScreenPoint(bounds);
+    return { x: bounds.x + (x - origin.x) / scaleFactor, y: bounds.y + (y - origin.y) / scaleFactor };
 }
 
 /** @returns 按叠放顺序排列的可见窗口。DWM 的边框比 GetWindowRect 少一圈透明的缩放手柄。 */

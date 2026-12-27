@@ -38,6 +38,8 @@ export type ShotInit =
           index: number;
           /** 本次选区同步频道，各次截图互相隔离。 */
           group: string;
+          /** 各屏用同一份鼠标位置绘制首帧的智能选区和放大镜。 */
+          pointer: Point;
           /** 由前至后的可见窗口。 */
           targets: Target[];
           /** 各屏的位置与比例，跨屏时才按索引取其他屏的像素。 */
@@ -77,11 +79,11 @@ export const shotOp = z.discriminatedUnion("op", [
     z.object({ op: z.literal("ready") }),
     z.object({ op: z.literal("quickRead") }),
     z.object({ op: z.literal("close"), completed: z.boolean().optional() }),
-    z.object({ op: z.literal("cursor") }),
     z.object({ op: z.literal("screen"), index: z.number().int().nonnegative() }),
     z.object({ op: z.literal("pinOutput"), action: z.enum(["copy", "save", "image", "edit"]) }),
     z.object({ op: z.literal("pinDrag") }),
     z.object({ op: z.literal("focus") }),
+    z.object({ op: z.literal("moveCursor"), axis: z.enum(["x", "y"]), step: z.literal([-1, 1]) }),
     z.object({ op: z.literal("controls"), point, index: z.number().int().nonnegative() }),
     z.object({
         op: z.literal("output"),

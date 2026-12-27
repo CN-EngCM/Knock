@@ -25,6 +25,7 @@ ipcMain.handle("mp:shot", async (event, command) => {
         const view = source.frames
             ? {
                   ...source,
+                  pointer: item.cursor,
                   png: source.frames[source.index].png,
                   bitmap: source.frames[source.index].bitmap,
                   frames: source.frames.map(({ bounds, scale }) => ({ bounds, scale })),
@@ -37,11 +38,16 @@ ipcMain.handle("mp:shot", async (event, command) => {
         const { png, bitmap } = item.view.frames[command.index];
         return { png, bitmap };
     }
+    if (command.op === "moveCursor") {
+        // 只移动模拟指针，不改系统鼠标位置。
+        item.cursor[command.axis] += command.step / item.view.frames[item.view.index].scale;
+        return { point: item.cursor };
+    }
     if (command.op === "frame") return { frames: [await item.sample(command.scroll)] };
     if (command.op === "pass") return command.value ? { point: { x: 300, y: 4 } } : {};
     if (command.op === "finish" || command.op === "pinOutput") actions.push(command);
     if (command.op === "ready") item.ready = true;
-    if (command.op === "cursor") return { point: { x: 3, y: 4 } };
+    if (command.op === "close") item.closed = true;
     if (["output", "text", "url", "zoom"].includes(command.op)) actions.push(command);
     return {};
 });
@@ -73,7 +79,7 @@ async function open(view) {
         },
     });
     const wc = win.webContents;
-    const item = { view, ready: false, requests: [] };
+    const item = { view, ready: false, requests: [], cursor: { x: 3, y: 4 } };
     const id = wc.id;
     windows.set(id, item);
     win.once("closed", () => windows.delete(id));
@@ -124,10 +130,60 @@ function mouse(page) {
                 timestamp,
                 button: "left",
                 buttons: type === "mousePressed" ? 1 : 0,
+                clickCount: type === "mouseMoved" ? 0 : 1,
             });
             await delay(22);
         }
     };
+}
+
+/** @param run 生成样图的窗口。 @returns 验证单按 Shift 和组合键分别处理，复制内容与标记一致。 */
+async function checkColorCopy(run) {
+    const png = await fixture(run, 800, 560, 'g.fillStyle="#228844";g.fillRect(80,60,320,180)');
+    const page = await open({
+        mode: "capture",
+        index: 0,
+        group: "color-copy",
+        frames: [frame(png)],
+        targets: [{ x: 80, y: 60, width: 320, height: 180, handle: 1 }],
+    });
+    const click = mouse(page);
+    const key = (type, key, modifiers = 0, autoRepeat = false) =>
+        page.win.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { type, key, modifiers, autoRepeat });
+    const shift = async () => {
+        await key("rawKeyDown", "Shift", 8);
+        await key("keyUp", "Shift");
+    };
+    const rgb = () => page.run("!!document.querySelector('.shot-lens-rgb kbd')");
+    assert.ok(await page.run("!!document.querySelector('.shot-lens p kbd')"), "默认复制 HEX");
+    await key("rawKeyDown", "Shift", 8);
+    await key("rawKeyDown", "Shift", 8, true);
+    await key("keyUp", "Shift");
+    assert.ok(await rgb(), "框选前按 Shift 应切到 RGB，长按只切换一次");
+    assert.ok(
+        await page.run(`(()=>{
+        const row=document.querySelector(".shot-lens-rgb");
+        return row.textContent.includes("RGB(255, 255, 255)") && row.scrollWidth <= row.clientWidth;
+    })()`),
+        "最长的 RGB 值与复制标记应完整显示",
+    );
+    await click(110, 90);
+    assert.ok(await rgb(), "框选后沿用本次截图的取色格式");
+    await key("rawKeyDown", "Shift", 8);
+    await key("rawKeyDown", "ArrowLeft", 8);
+    await key("keyUp", "ArrowLeft", 8);
+    await key("keyUp", "Shift");
+    assert.equal(await page.run("document.querySelector('.shot-selection').style.width"), "319px");
+    assert.ok(await rgb(), "Shift 加方向键只收缩选区");
+    await shift();
+    assert.ok(await page.run("!!document.querySelector('.shot-lens p kbd')"), "单按 Shift 切回 HEX");
+    await shift();
+    await key("rawKeyDown", "c");
+    const copy = await until(() => actions.shift(), "C 未复制色值");
+    assert.equal(copy.text, "RGB(34, 136, 68)");
+    await until(() => page.item.closed, "取色后应完成截图");
+    page.win.destroy();
+    console.log("通过：Shift 切换 HEX 和 RGB，组合键保留格式，C 复制当前颜色");
 }
 
 /** @param run 生成样图的窗口。 @param key 模拟键盘事件。 @returns 核对模拟窗口和物理像素边界。 */
@@ -141,9 +197,28 @@ async function checkBounds(run, key) {
         targets: [{ x: -100, y: 0, width: 740, height: 330, handle: 1 }],
     };
     const page = await open(screen);
+    assert.ok(
+        await page.run("!!document.querySelector('.shot-selection') && !!document.querySelector('.shot-lens')"),
+        "首帧应同时显示智能选区和放大镜",
+    );
+    assert.equal(await page.run("document.querySelector('.shot-lens-rgb')?.textContent"), "RGB(34, 136, 68)");
     const click = mouse(page);
-    await until(() => page.run("!!document.querySelector('.shot-selection')"), "未命中窗口");
     await click(110, 90);
+    const lens = () =>
+        page.run(`(()=>{
+        const el=document.querySelector('.shot-lens');
+        if(!el) return null;
+        const r=el.getBoundingClientRect();
+        return [r.x,r.y,r.right,r.bottom,el.querySelector("p").textContent.slice(0,7),el.querySelector(".shot-lens-rgb").textContent];
+    })()`);
+    const selected = await lens();
+    assert.ok(selected && selected[0] > 110 && selected[1] > 90, "选中窗口后放大镜应保留在鼠标右下方");
+    assert.deepEqual(selected.slice(4), ["#228844", "RGB(34, 136, 68)"]);
+    await page.win.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 790, y: 550 });
+    await until(async () => (await lens())?.[0] > 500, "选区外仍应跟随鼠标");
+    const edge = await lens();
+    assert.ok(edge[2] < 790 && edge[3] < 550, "靠近屏幕右下角时应向左上避让");
+    assert.deepEqual(edge.slice(4), ["#228844", "RGB(34, 136, 68)"], "选区外取原图颜色，不取遮罩颜色");
     await key(page, "ArrowLeft");
     await key(page, "Enter");
     const result = await until(() => actions.shift(), "没有导出裁剪画面");
@@ -190,9 +265,439 @@ async function checkBounds(run, key) {
     console.log("通过：125% 缩放时首帧起点与滚动采样一致");
 }
 
+/** @param run 合成底图的窗口。 @returns 用真实鼠标事件检查选区和各类标注的编辑、撤销与导出。 */
+async function checkEditing(run) {
+    // 分数缩放下无边框窗口的实际内容区可能向外取整，用它生成一比一的底图。
+    const [width, height] = await run("[innerWidth,innerHeight]");
+    const png = await fixture(run, width, height, 'g.fillStyle="#000";g.fillRect(480,200,1,1)');
+    const page = await open({ mode: "capture", index: 0, group: "editing", frames: [frame(png)], targets: [] });
+    const click = mouse(page);
+    const send = page.win.webContents.debugger;
+    const tool = (name) => page.run("document.querySelector('[data-pen=" + name + "]').click()");
+    const key = (key, options = {}) =>
+        page.run(
+            "window.dispatchEvent(new KeyboardEvent('keydown'," +
+                JSON.stringify({ key, bubbles: true, cancelable: true, ...options }) +
+                "))",
+        );
+    const ctrl = { ctrlKey: true },
+        shift = { shiftKey: true };
+    const undo = () => key("z", ctrl);
+    const redo = () => key("y", ctrl);
+    const rect = (selector) =>
+        page.run(
+            "(()=>{const r=document.querySelector('" +
+                selector +
+                "')?.getBoundingClientRect();return r?[r.x,r.y,r.width,r.height].map(Math.round):null})()",
+        );
+    const mark = () => rect(".shot-mark");
+    const box = () => rect(".shot-selection");
+    const drag = async (x, y, toX, toY) => {
+        for (const [type, px, py] of [
+            ["mousePressed", x, y],
+            ["mouseMoved", (x + toX) / 2, (y + toY) / 2],
+            ["mouseMoved", toX, toY],
+            ["mouseReleased", toX, toY],
+        ]) {
+            await send.sendCommand("Input.dispatchMouseEvent", {
+                type,
+                x: px,
+                y: py,
+                button: "left",
+                buttons: type === "mouseReleased" ? 0 : 1,
+                clickCount: 1,
+            });
+        }
+        await delay(30);
+    };
+    const original = [80, 60, 600, 380];
+    const alt = async () => {
+        await key("Alt", { altKey: true });
+        await page.run("window.dispatchEvent(new KeyboardEvent('keyup',{key:'Alt'}))");
+    };
+    const guides = () =>
+        page.run(`(() => {
+            const lines = Array.from(document.querySelectorAll('.shot-guides line'), line => line.getBoundingClientRect());
+            const xs = lines.filter(r => r.height).map(r => r.x);
+            const ys = lines.filter(r => r.width).map(r => r.y);
+            return [[...new Set(xs)].sort((a,b) => a-b), [...new Set(ys)].sort((a,b) => a-b)];
+        })()`);
+    await alt();
+    await key("w");
+    assert.deepEqual(page.item.cursor, { x: 3, y: 4 }, "框选前 WASD 不移动鼠标");
+    await drag(80, 60, 680, 440);
+    assert.deepEqual(await box(), original);
+    assert.equal(await rect(".shot-guides"), null, "框选前按 Alt 不应提前打开辅助线");
+    await alt();
+    assert.deepEqual(await rect(".shot-guides"), [0, 0, width, height], "松开 Alt 后辅助线仍覆盖整屏");
+    await key("Alt", { altKey: true, repeat: true });
+    assert.deepEqual(
+        await guides(),
+        [
+            [80, 380, 680],
+            [60, 250, 440],
+        ],
+        "长按不重复切换",
+    );
+    const crossAt = (x, y) =>
+        page.run(`(() => {
+            const cross = document.querySelector('.shot-guides path');
+            return cross?.getPointAtLength(0).x === ${x} && cross.getPointAtLength(cross.getTotalLength()).y === ${y};
+        })()`);
+    await send.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 480, y: 200 });
+    await until(() => crossAt(480, 200), "十字线应跟随鼠标");
+    assert.equal(await page.run("document.querySelector('.shot-lens p').textContent.slice(0,7)"), "#000000");
+    page.item.cursor = { x: 480, y: 200 };
+    for (const [letter, x, y] of [
+        ["w", 480, 199],
+        ["a", 479, 199],
+        ["s", 479, 200],
+        ["d", 480, 200],
+    ]) {
+        await key(letter);
+        await until(() => crossAt(x, y), letter + " 未同步十字线");
+        assert.deepEqual(page.item.cursor, { x, y });
+    }
+    await key("d", { repeat: true });
+    await until(() => crossAt(481, 200), "长按 D 应连续微移");
+    await key("a", shift);
+    await key("w", { altKey: true });
+    assert.deepEqual(page.item.cursor, { x: 481, y: 200 }, "长按可连续移动，组合键不移动");
+    assert.deepEqual(await box(), original, "WASD 不改变选区");
+    await drag(680, 440, 660, 420);
+    assert.deepEqual(
+        await guides(),
+        [
+            [80, 370, 660],
+            [60, 240, 420],
+        ],
+        "辅助线不挡手柄，并随选区调整",
+    );
+    await drag(660, 420, 680, 440);
+    await alt();
+    assert.equal(await rect(".shot-guides"), null, "再次按 Alt 关闭辅助线");
+    console.log("通过：Alt 单按切换、选区边线与中线、WASD 微移鼠标、十字线及取色");
+    for (const [arrow, shrunk] of [
+        ["ArrowLeft", [81, 60, 599, 380]],
+        ["ArrowRight", [80, 60, 599, 380]],
+        ["ArrowUp", [80, 61, 600, 379]],
+        ["ArrowDown", [80, 60, 600, 379]],
+    ]) {
+        await key(arrow, shift);
+        assert.deepEqual(await box(), shrunk, arrow);
+        await key(arrow, ctrl);
+        assert.deepEqual(await box(), original);
+    }
+    await key("ArrowLeft", { ...ctrl, ...shift });
+    assert.deepEqual(await box(), original);
+    await tool("rect");
+    // 工具偏好会在不同运行间保留，明确第一笔的样式以验证后续的两次修改。
+    await page.run("document.querySelector('.shot-palette button').click()");
+    await page.run("document.querySelectorAll('.shot-palette button')[8].click()");
+    await drag(180, 140, 380, 260);
+    const color = () => page.run("document.querySelector('.shot-lens p')?.textContent.slice(0,7)");
+    await send.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 180, y: 200 });
+    await until(async () => (await color()) === "#FF4A48", "光标处应显示矩形边框的红色");
+    assert.equal(await page.run("document.querySelector('.shot-lens-rgb').textContent"), "RGB(255, 74, 72)");
+    assert.deepEqual(await mark(), [180, 140, 200, 120]);
+    assert.equal(await page.run("document.querySelectorAll('.shot-selection > [data-edge]').length"), 8);
+    assert.equal(await page.run("document.querySelectorAll('[data-grip]').length"), 8);
+    await key("ArrowLeft", ctrl);
+    await key("ArrowLeft", { ...ctrl, repeat: true });
+    await key("ArrowLeft", { ...ctrl, repeat: true });
+    assert.deepEqual(await mark(), [177, 140, 203, 120]);
+    assert.equal(await color(), "#FFFFFF", "光标未移动时也应更新标注下的颜色");
+    assert.ok(
+        await page.run(`(()=>{
+            const rgb=document.querySelector(".shot-lens-rgb");
+            return rgb.textContent==="RGB(255, 255, 255)" && rgb.scrollWidth <= rgb.clientWidth;
+        })()`),
+        "三个通道都是三位数时，RGB 应完整显示在一行内",
+    );
+    assert.deepEqual(await box(), original);
+    await undo();
+    assert.equal(await color(), "#FF4A48", "撤销后放大镜也应恢复边框颜色");
+    assert.deepEqual(await mark(), [180, 140, 200, 120], "长按只撤销一次");
+    await redo();
+    await drag(380, 260, 405, 275);
+    assert.deepEqual(await mark(), [177, 140, 228, 135]);
+    await undo();
+    assert.deepEqual(await mark(), [177, 140, 203, 120], "拖动只撤销一次");
+    await key("Escape");
+    assert.equal(await mark(), null);
+    assert.ok(!page.item.closed);
+    await drag(80, 250, 120, 250);
+    assert.deepEqual(await box(), [120, 60, 560, 380]);
+    await key("ArrowRight");
+    await redo();
+    assert.deepEqual(await mark(), [177, 140, 228, 135], "移动选区不移动标注也不清空重做");
+    await tool("ellipse");
+    await click(177, 186);
+    assert.equal(await mark(), null, "椭圆工具不能选中矩形");
+    await tool("rect");
+    await click(177, 186);
+    await drag(245, 185, 250, 195);
+    assert.deepEqual(await mark(), [182, 150, 228, 135]);
+    await key("Escape");
+    await drag(210, 180, 310, 220);
+    assert.deepEqual(await mark(), [210, 180, 100, 40], "大框内部可绘制小框");
+    await page.run("document.querySelectorAll('.shot-palette button')[4].click()");
+    await page.run("document.querySelector('.shot-palette button:last-child').click()");
+    await key("Enter");
+    const copied = await until(() => actions.shift(), "编辑后复制");
+    const image = nativeImage.createFromBuffer(Buffer.from(copied.png));
+    const pixel = (x, y) => Array.from(image.crop({ x: x - 121, y: y - 60, width: 1, height: 1 }).toBitmap());
+    assert.deepEqual(pixel(210, 180), [255, 156, 51, 255], "控制点不能进入截图");
+    assert.deepEqual(pixel(248, 183), [255, 156, 51, 255], "选中后可改色和线宽");
+    await key("Delete");
+    assert.equal(await mark(), null);
+    await undo();
+    assert.deepEqual(await mark(), [210, 180, 100, 40]);
+    await undo();
+    await undo();
+    await key("Escape");
+    await drag(121, 250, 450, 250);
+    assert.deepEqual(await box(), [450, 60, 231, 380]);
+    await drag(450, 250, 121, 250);
+    await click(210, 198);
+    assert.deepEqual(await mark(), [210, 180, 100, 40], "扩大选区恢复框外标注");
+    await drag(280, 122, 388, 247);
+    await key("Escape");
+    await click(280, 180);
+    assert.deepEqual(await mark(), [280, 122, 108, 125], "在相交边上优先选中后画的矩形");
+    console.log("通过：四边微调、标注优先、鼠标手柄、同类重选、样式、导出和撤销重做");
+
+    for (const name of ["ellipse", "line", "arrow", "pen", "highlight", "mosaic"]) {
+        await tool(name);
+        await drag(400, 160, 540, 240);
+        if (name === "mosaic") {
+            await send.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 480, y: 200 });
+            await until(async () => {
+                const lens = await rect(".shot-lens");
+                return lens && lens[0] > 480 && lens[0] < 540;
+            }, "马赛克上未跟随鼠标");
+            const pixel = await page.run(`(()=>{
+                const ctx=document.querySelector('.shot-preview canvas').getContext('2d');
+                const box=document.querySelector('.shot-selection').getBoundingClientRect();
+                return '#'+Array.from(ctx.getImageData(480-box.x,200-box.y,1,1).data.slice(0,3),
+                    v=>v.toString(16).padStart(2,'0')).join('').toUpperCase();
+            })()`);
+            assert.notEqual(pixel, "#000000");
+            assert.equal(await color(), pixel, "放大镜不得显示马赛克下的原始像素");
+        }
+        const line = name === "line" || name === "arrow";
+        assert.equal(await page.run("document.querySelectorAll('[data-grip]').length"), line ? 2 : 8, name);
+        await drag(540, 240, 570, 255);
+        assert.deepEqual(await mark(), [400, 160, 170, 95], name);
+        await key("ArrowUp", shift);
+        await key("ArrowRight");
+        assert.deepEqual(await mark(), [401, 161, 170, 94], name);
+        await key("Delete");
+    }
+    await tool("highlight");
+    await drag(410, 320, 570, 320);
+    const north = await rect('[data-grip="n"]');
+    const south = await rect('[data-grip="s"]');
+    assert.ok(south[1] - north[1] >= 10, "水平笔迹的上下手柄应能分别点到");
+    await key("ArrowUp", shift);
+    assert.deepEqual(await mark(), [410, 320, 160, 0], "水平笔迹向内收缩时不反向展开");
+    await key("ArrowUp", ctrl);
+    assert.deepEqual(await mark(), [410, 319, 160, 1]);
+    await tool("number");
+    await click(500, 190);
+    const size = (await mark())[2];
+    await key("ArrowRight", ctrl);
+    assert.deepEqual((await mark()).slice(2), [size + 1, size + 1]);
+    await tool("text");
+    await click(345, 310);
+    const input = "document.querySelector('.shot-text')";
+    const beforeTyping = { ...page.item.cursor };
+    await key("s");
+    assert.deepEqual(page.item.cursor, beforeTyping, "文字输入时 WASD 不移动鼠标");
+    await page.run(input + ".value='Hello';" + input + ".blur()");
+    await until(mark, "文字输入后自动选中");
+    const now = Date.now() / 1000 + 1;
+    await click(355, 320, now);
+    await click(355, 320, now + 0.15);
+    assert.equal(await page.run(input + "?.value"), "Hello");
+    await page.run(input + ".value='Hello world';" + input + ".blur()");
+    const wide = await mark();
+    await undo();
+    assert.ok((await mark())[2] < wide[2], "双击修改文字可以撤销");
+    const textRect = await mark();
+    await key("ArrowDown", ctrl);
+    assert.equal((await mark())[3], textRect[3] + 1, "文字按选定边等比缩放");
+    await key("Escape");
+    await drag(121, 60, 695, 468);
+    assert.deepEqual(await box(), [680, 439, 1, 1]);
+    await key("ArrowUp", shift);
+    assert.deepEqual(await box(), [680, 439, 1, 1], "收缩不翻转");
+    await key("ArrowUp", { metaKey: true });
+    assert.deepEqual(await box(), [680, 438, 1, 2], "兼容 macOS Command");
+    await key("a", ctrl);
+    await key("ArrowLeft", ctrl);
+    assert.deepEqual(await box(), [0, 0, width, height], "桌面边界不外扩");
+    await key("Escape");
+    await until(() => page.item.closed, "再次 Esc 应退出截图");
+    page.win.destroy();
+    console.log("通过：椭圆、直线、箭头、自由笔迹、荧光笔、马赛克、序号和文字编辑");
+}
+
+/** @param run 生成样图的窗口。 @param key 模拟窗口内按键。 @returns 实际点击工具栏后仍能从原光标位置继续输入。 */
+async function checkTextPalette(run, key) {
+    const png = await fixture(run, 800, 560, 'g.fillStyle="#223447";g.fillRect(0,0,800,560)');
+    await run("localStorage.setItem('mypage-screenshot-brush', '{}')");
+    const page = await open({ mode: "capture", index: 0, group: "text-palette", frames: [frame(png)], targets: [] });
+    const click = mouse(page);
+    const input = page.win.webContents.debugger;
+    const field = "document.querySelector('.shot-text')";
+    const sizeInput = "document.querySelector('.shot-font-size input')";
+    const palette = async (control) => {
+        const target =
+            typeof control === "number" ? `document.querySelectorAll('.shot-palette button')[${control}]` : control;
+        const point = await page.run(`(()=>{
+            const b=${target};
+            if(!b) return null;
+            const r=b.getBoundingClientRect();
+            return [r.left+r.width/2,r.top+r.height/2];
+        })()`);
+        assert.ok(point, "输入时工具栏应始终可见");
+        await click(...point);
+    };
+    /** @param size 要输入的字号。 @returns 确认字号并返回文字框。 */
+    const setFontSize = async (size) => {
+        await palette(sizeInput);
+        await input.sendCommand("Input.insertText", { text: String(size) });
+        await page.run(`${sizeInput}.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))`);
+    };
+    const style = () =>
+        page.run(`(()=>{
+        const el=${field};
+        if (!el) return null;
+        const css=getComputedStyle(el);
+        return [el===document.activeElement,el.value,el.selectionStart,el.selectionEnd,css.color,css.fontSize];
+    })()`);
+    const enter = () => page.run(`${field}.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))`);
+    const outline = "document.querySelector('.shot-outline-toggle')";
+    const stroke = () => page.run(`parseFloat(getComputedStyle(${field}).webkitTextStrokeWidth)`);
+    const hasWhite = () =>
+        page.run(`(()=>{
+        const ctx=document.querySelector('.shot-preview canvas').getContext('2d');
+        const pixels=ctx.getImageData(90,100,300,90).data;
+        return pixels.some((v,i)=>i%4===0 && v===255 && pixels[i+1]===255 && pixels[i+2]===255);
+    })()`);
+    await key(page, "a", true);
+    await palette("document.querySelector('[data-pen=text]')");
+    await until(
+        () =>
+            page.run(`(()=>{
+            const lens=document.querySelector('.shot-lens')?.getBoundingClientRect();
+            const bar=document.querySelector('.shot-bar')?.getBoundingClientRect();
+            if (!lens || !bar || bar.bottom > innerHeight || lens.bottom <= bar.top) return false;
+            const hit = document.elementFromPoint(lens.left + lens.width / 2, (bar.top + lens.bottom) / 2);
+            return !!hit?.closest(".shot-bar");
+        })()`),
+        "展开画笔选项后放大镜可覆盖工具栏，重叠处仍能点击工具栏",
+    );
+    assert.ok(
+        await page.run(
+            "Array.from(document.querySelectorAll('.shot-palette button')).every(b=>!/^\\d+$/.test(b.textContent.trim()))",
+        ),
+        "文字工具栏不显示预设字号按钮",
+    );
+    await click(100, 110);
+    await input.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Shift", modifiers: 8 });
+    await input.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Shift" });
+    await input.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "c" });
+    assert.ok(!page.item.closed && !actions.length, "输入文字时应保留 Shift 和 C 给输入框");
+    await input.sendCommand("Input.insertText", { text: "A中文B" });
+    await page.run(field + ".setSelectionRange(1,3)");
+    await palette(4);
+    assert.ok(
+        await page.run("document.querySelector('.shot-lens p')?.textContent.includes('#223447')"),
+        "输入文字时移到工具栏仍应显示放大镜和底图颜色",
+    );
+    assert.deepEqual(await style(), [true, "A中文B", 1, 3, "rgb(51, 156, 255)", "18px"]);
+    assert.ok((await stroke()) > 0, "文字应默认显示描边");
+    await setFontSize(43);
+    assert.deepEqual(await style(), [true, "A中文B", 1, 3, "rgb(51, 156, 255)", "43px"]);
+    await palette("document.querySelector('.shot-font-size button:last-child')");
+    assert.equal((await style())[5], "44px");
+    await palette("document.querySelector('.shot-font-size button:first-child')");
+    await palette(outline);
+    assert.equal(await stroke(), 0, "可在输入中关闭描边");
+    await palette(outline);
+    assert.deepEqual(await style(), [true, "A中文B", 1, 3, "rgb(51, 156, 255)", "43px"]);
+    await input.sendCommand("Input.insertText", { text: "文字" });
+    await enter();
+    assert.ok(await page.run("!!document.querySelector('.shot-lens p kbd')"), "输入文字时不能切换取色格式");
+    const prior = await page.run("document.querySelector('.shot-preview canvas').toDataURL()");
+    assert.ok(await hasWhite(), "确认文字后应保留白色描边");
+    await palette(outline);
+    assert.ok(!(await hasWhite()), "可关闭选中文字的白色描边");
+    await key(page, "z", true);
+    assert.ok(await hasWhite(), "撤销应恢复白色描边");
+    const edit = async () => {
+        const at = Date.now() / 1000 + 1;
+        await click(120, 120, at);
+        await click(120, 120, at + 0.12);
+        await until(() => page.run("!!" + field), "双击文字后没有进入编辑");
+    };
+    await edit();
+    await page.run(field + ".setSelectionRange(2,2)");
+    await palette(0);
+    await setFontSize(23);
+    assert.deepEqual(await style(), [true, "A文字B", 2, 2, "rgb(255, 74, 72)", "23px"]);
+    await enter();
+    const canvas = () => page.run("document.querySelector('.shot-preview canvas')?.toDataURL()");
+    assert.notEqual(await canvas(), prior, "只改样式也应提交");
+    await key(page, "z", true);
+    assert.equal(await canvas(), prior, "一次撤销恢复本次编辑前的样式");
+    await edit();
+    await palette(2);
+    await setFontSize(37);
+    await page.run(`${field}.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`);
+    assert.equal(await canvas(), prior, "取消编辑保留原标注");
+    assert.ok(!page.item.closed);
+    await click(330, 422);
+    await input.sendCommand("Input.insertText", { text: "继续输入" });
+    await until(
+        () =>
+            page.run(`(()=>{
+        const field=${field}?.getBoundingClientRect();
+        const bar=document.querySelector(".shot-bar")?.getBoundingClientRect();
+        return field && bar && bar.bottom <= field.top;
+    })()`),
+        "工具栏应避开屏幕底部的文字框",
+    );
+    await palette(4);
+    const [x, y] = await page.run(`(()=>{
+        const r=document.querySelector('[data-action=copy]').getBoundingClientRect();
+        return [r.x+r.width/2,r.y+r.height/2];
+    })()`);
+    await click(x, y);
+    const copy = await until(() => actions.shift(), "输入中直接点击复制未响应");
+    const pixels = nativeImage
+        .createFromBuffer(Buffer.from(copy.png))
+        .crop({ x: 330, y: 422, width: 165, height: 60 })
+        .toBitmap();
+    assert.ok(
+        pixels.some((value, i) => i % 4 === 2 && value === 51 && pixels[i - 2] === 255),
+        "直接复制应包含刚输入的蓝色文字",
+    );
+    assert.ok(
+        pixels.some((value, i) => i % 4 === 2 && value === 255 && pixels[i - 1] === 255 && pixels[i - 2] === 255),
+        "复制的图片应包含文字白色描边",
+    );
+    page.win.destroy();
+    console.log("通过：文字输入中改颜色、自定义字号和白色描边保留选区，支持继续输入、确认、撤销、取消和复制");
+}
+
 /** @param run 生成样图的窗口。 @param key 模拟窗口内按键。 @returns 双击交付的图片必须包含刚才输入的每一行。 */
 async function checkText(run, key) {
     const png = await fixture(run, 800, 560, "");
+    // 双击位置和换行范围按默认字号计算。
+    await run("localStorage.setItem('mypage-screenshot-brush', '{}')");
     const page = await open({ mode: "capture", index: 0, group: "type", frames: [frame(png)], targets: [] });
     const click = mouse(page);
     await key(page, "a", true);
@@ -327,6 +832,21 @@ async function check() {
     await until(() => first.run("!!document.querySelector('.shot-selection')"), "选中当前屏幕");
     await key(first, "a", true);
     await until(() => second.run("document.querySelector('.shot-selection')?.style.width==='640px'"), "跨屏选区未同步");
+    await first.run('window.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",shiftKey:true}))');
+    await until(() => second.run("document.querySelector('.shot-selection')?.style.width==='639px'"), "跨屏缩小未同步");
+    await key(first, "ArrowLeft", true);
+    await until(() => second.run("document.querySelector('.shot-selection')?.style.width==='640px'"), "跨屏扩大未同步");
+    await key(second, "Alt");
+    await until(() => first.run("!!document.querySelector('.shot-guides')"), "另一块屏幕没有同步显示辅助线");
+    assert.equal(await second.run("document.querySelector('.shot-guides > g > line').x1.baseVal.value"), 80);
+    assert.ok(await first.run("!!document.querySelector('.shot-bar')"), "切换辅助线不能移走工具栏");
+    first.item.cursor = { x: -1, y: 100 };
+    await key(first, "d");
+    await until(
+        () => second.run("document.querySelector('.shot-guides path')?.getPointAtLength(0).x === 0"),
+        "WASD 跨屏未同步十字线",
+    );
+    assert.equal(await first.run("!!document.querySelector('.shot-lens')"), false, "跨屏后只保留一个放大镜");
     await key(first, "Enter");
     const result = await until(() => actions.shift(), "没有复制跨屏图片");
     const image = nativeImage.createFromBuffer(Buffer.from(result.png));
@@ -336,6 +856,7 @@ async function check() {
     const pixel = (x) => Array.from(image.crop({ x, y: 100, width: 1, height: 1 }).toBitmap());
     assert.deepEqual(pixel(359), [0, 0, 255, 255]);
     assert.deepEqual(pixel(360), [255, 0, 0, 255]);
+    assert.deepEqual(pixel(480), [255, 0, 0, 255], "辅助线不能进入截图");
     first.win.destroy();
     second.win.destroy();
     console.log("通过：负坐标、100% 与 150% 混合缩放、跨窗同步、相邻像素无缝");
@@ -347,12 +868,35 @@ async function check() {
         () => precise.run("document.querySelector('.shot-lens')?.textContent.includes('#007663')"),
         "放大镜丢失了奇数位置像素",
     );
+    precise.item.cursor = { x: 100.5, y: 100.5 };
+    await key(precise, "a", true);
+    assert.deepEqual(precise.item.cursor, { x: 100.5, y: 100.5 }, "Ctrl+A 不移动鼠标");
+    await key(precise, "a");
+    await until(
+        () => precise.run("document.querySelector('.shot-lens')?.textContent.includes('#FFFFFF')"),
+        "A 未移到左侧像素",
+    );
+    await key(precise, "d");
+    await until(
+        () => precise.run("document.querySelector('.shot-lens')?.textContent.includes('#007663')"),
+        "D 未移回原像素",
+    );
+    await key(precise, "s", true);
+    assert.equal((await until(() => actions.shift(), "Ctrl+S 未另存图片")).action, "save");
+    assert.deepEqual(precise.item.cursor, { x: 100.5, y: 100.5 }, "Ctrl+S 不移动鼠标");
+    await until(() => precise.run("!!document.querySelector('.shot-lens')"), "保存后应恢复放大镜");
+    assert.ok(await precise.run("document.querySelector('.shot-lens')?.textContent.includes('#007663')"));
+    assert.equal(await precise.run("document.querySelector('.shot-lens-rgb')?.textContent"), "RGB(0, 118, 99)");
     await key(precise, "c");
     assert.equal((await until(() => actions.shift(), "没有复制颜色")).text, "#007663");
+    await until(() => precise.item.closed, "复制颜色后应结束截图");
     precise.win.destroy();
     console.log("通过：200% 缩放时放大镜与取色能命中第 201 个物理坐标");
 
+    await checkColorCopy(source.run);
     await checkBounds(source.run, key);
+    await checkEditing(source.run);
+    await checkTextPalette(source.run, key);
     await checkText(source.run, key);
     await checkLong(source.run, key, false);
     await checkLong(source.run, key, true);
