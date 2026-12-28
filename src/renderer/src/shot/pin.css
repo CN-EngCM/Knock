@@ -2,9 +2,12 @@ body[data-mode="pin"] {
     background: transparent;
 }
 .shot-pin {
-    width: 100%;
-    height: 100%;
-    position: relative;
+    position: absolute;
+    box-shadow:
+        0 0 4px rgb(156 255 243 / 76%),
+        0 0 8px rgb(30 229 202 / 60%),
+        0 1px 3px rgb(5 17 27 / 35%),
+        0 3px 10px rgb(5 17 27 / 48%);
     cursor: move;
     user-select: none;
     touch-action: none;

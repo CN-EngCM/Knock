@@ -1170,11 +1170,22 @@ async function check() {
     await pin.run("window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyC',ctrlKey:true}))");
     assert.equal((await until(() => actions.shift(), "贴图未复制")).text, "123");
     console.log("通过：贴图从 AB12345 中只划选并复制 123");
+    const edges = await pin.run(`(() => {
+        const pin = document.querySelector(".shot-pin");
+        const box = pin.querySelector("img").getBoundingClientRect();
+        return {
+            margins: [box.left, box.top, innerWidth - box.right, innerHeight - box.bottom],
+            shadow: getComputedStyle(pin).boxShadow
+        };
+    })()`);
+    assert.ok(Math.min(...edges.margins) > 0, "贴图四边需要留出透明区域");
+    assert.ok(Math.max(...edges.margins) - Math.min(...edges.margins) < 1, "贴图四边留白应相等");
+    assert.notEqual(edges.shadow, "none", "贴图应显示阴影和外发光");
     const ratio = (await pin.run("devicePixelRatio")) === 1.5 ? 2 : 1.5;
     // 隐藏窗口不切换真实屏幕，只替换本页读到的屏幕比例。
     const logicalWidth = await pin.run(`(()=>{
         Object.defineProperty(window,"devicePixelRatio",{value:${ratio},configurable:true});
-        return innerWidth;
+        return document.querySelector(".shot-pin img").clientWidth;
     })()`);
     await pin.run(
         `document.querySelector(".shot-pin").dispatchEvent(new WheelEvent("wheel",{bubbles:true,deltaY:-120}))`,

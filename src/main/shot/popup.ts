@@ -1,7 +1,7 @@
 import { app, BrowserWindow, screen, Menu, dialog, nativeImage, clipboard } from "electron";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { intersection, maxPinZoom } from "../../shotGeometry";
+import { intersection, maxPinZoom, PIN_MARGIN } from "../../shotGeometry";
 import { shotEn, shotZh } from "../../renderer/src/i18n/shot";
 import { shotSettings } from "./preferences";
 import { withNativeDialog } from "../server/util/nativeDialog";
@@ -30,7 +30,7 @@ export interface Popup {
     original?: BrowserWindow;
     /** 贴图正在打开的标注或识字窗口，按键连发时只交接一次。 */
     opening?: boolean;
-    /** 遮罩原始边界或贴图上次请求的大小。 */
+    /** 遮罩原始边界或贴图上次请求的图片大小，不含阴影。 */
     size: Rect;
     /** 贴图以原始像素计算倍率，首次适应屏幕不影响恢复原始大小。 */
     pixels?: Electron.Size;
@@ -38,6 +38,16 @@ export interface Popup {
     passTimer?: ReturnType<typeof setInterval>;
 }
 export const popups = new Map<number, Popup>();
+
+/** @param box 窗口或图片的边界。 @param inset 正值向内取图片，负值向外扩窗口。 @returns 中心不变的边界。 */
+function insetPin(box: Rect, inset: number): Rect {
+    return {
+        x: box.x + inset,
+        y: box.y + inset,
+        width: box.width - 2 * inset,
+        height: box.height - 2 * inset,
+    };
+}
 
 /** @param view 截图窗口用途。 @param position 遮罩的精确边界或贴图的目标位置。 @param original 重新标注的贴图。 @returns 首帧就绪后才展示的窗口。 */
 export function createPopup(view: ShotInit, position?: Rect, original?: BrowserWindow): Popup {
@@ -73,15 +83,16 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
                   x: pin && position ? Math.max(area.x, Math.min(area.x + area.width - width, position.x)) : center.x,
                   y: pin && position ? Math.max(area.y, Math.min(area.y + area.height - height, position.y)) : center.y,
               };
+    const windowBounds = pin ? insetPin(bounds, -PIN_MARGIN) : bounds;
     const win = new BrowserWindow({
-        ...bounds,
+        ...windowBounds,
         show: false,
         autoHideMenuBar: true,
         frame: !overlay && !pin,
         // Windows 在透明状态下打开遮罩，等各屏首帧就绪后直接显示，跳过窗口动画。
         opacity: windowsOverlay ? 0 : 1,
         skipTaskbar: overlay || pin,
-        hasShadow: !overlay,
+        hasShadow: !overlay && !pin,
         transparent: pin,
         // 遮罩需覆盖菜单栏，放大的长贴图要能越过工作区顶边。
         enableLargerThanScreen: pin || (process.platform === "darwin" && overlay),
@@ -103,7 +114,7 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
             win.setAlwaysOnTop(true, overlay ? "screen-saver" : "floating");
             if (process.platform === "darwin")
                 win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-            win.setBounds(bounds);
+            win.setBounds(windowBounds);
             if (windowsOverlay) win.showInactive();
             if (overlay && process.platform === "darwin") win.setWindowButtonVisibility(false);
         } catch (error) {
@@ -165,7 +176,7 @@ function placePin(win: BrowserWindow, bounds: Rect): void {
     const x = Math.min(area.x + area.width - visible, Math.max(area.x - bounds.width + visible, bounds.x));
     const top = area.y + Math.min(0, area.height - bounds.height);
     const y = Math.min(area.y + area.height - visible, Math.max(top, bounds.y));
-    win.setBounds({ ...bounds, x, y });
+    win.setBounds(insetPin({ ...bounds, x, y }, -PIN_MARGIN));
 }
 
 /** @param popup 一张贴图。 @param pass 是否穿透。 @returns 可见区域顶部中央的恢复按钮位置，相对贴图左上角。 */
@@ -175,7 +186,7 @@ function setPass(popup: Popup, pass: boolean): Point | undefined {
     popup.passTimer = undefined;
     win.setIgnoreMouseEvents(pass, { forward: pass });
     if (!pass) return;
-    const bounds = win.getBounds();
+    const bounds = insetPin(win.getBounds(), PIN_MARGIN);
     const visible = intersection(bounds, screen.getDisplayMatching(bounds).workArea) ?? bounds;
     const x = visible.x + Math.floor(visible.width / 2);
     const y = visible.y;
@@ -213,15 +224,16 @@ export function pinOperation(popup: Popup, command: ShotOp): ShotResult {
             break;
         case "zoom": {
             if (!pixels) return { error: "failed" };
-            const box = win.getBounds();
+            const box = insetPin(win.getBounds(), PIN_MARGIN);
             const factor = Math.min(command.factor, maxPinZoom(pixels)) / screen.getDisplayMatching(box).scaleFactor;
             const width = Math.max(1, Math.round(pixels.width * factor));
             const height = Math.max(1, Math.round(pixels.height * factor));
             const requested = {
                 width,
                 height,
-                x: box.x + Math.round((box.width - width) / 2),
-                y: box.y + Math.round((box.height - height) / 2),
+                // 用上次请求的宽高确定图片中心，避免系统向外取整让中心在反复缩放时漂移。
+                x: box.x + Math.floor(popup.size.width / 2) - Math.floor(width / 2),
+                y: box.y + Math.floor(popup.size.height / 2) - Math.floor(height / 2),
             };
             placePin(win, requested);
             popup.size = requested;
@@ -323,7 +335,7 @@ export async function outputImage(
         }
         case "replace": {
             if (!popup.original || popup.original.isDestroyed()) return { error: "failed" };
-            const next = createPopup({ mode: "pin", png }, popup.original.getBounds());
+            const next = createPopup({ mode: "pin", png }, insetPin(popup.original.getBounds(), PIN_MARGIN));
             if (!(await handoff(popup, next))) return { error: "failed" };
             if (!popup.original.isDestroyed()) popup.original.destroy();
             break;

@@ -41,6 +41,9 @@ export function pixelRect(
     };
 }
 
+/** 贴图窗口四周留给阴影和外发光的逻辑像素，不计入图片尺寸。 */
+export const PIN_MARGIN = 16;
+
 /** @param pixels 贴图的原始像素。 @returns 允许的最大倍率，同时限制透明窗口的长边和像素开销。 */
 export function maxPinZoom(pixels: Pick<Rect, "width" | "height">): number {
     return Math.min(

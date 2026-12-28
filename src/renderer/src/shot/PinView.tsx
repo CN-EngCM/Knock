@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent
 import { MousePointer2 } from "lucide-react";
 import { TipButton } from "@/tools/TipButton";
 import { useI18n } from "@/i18n/useI18n";
-import { maxPinZoom } from "../../../shotGeometry";
+import { maxPinZoom, PIN_MARGIN } from "../../../shotGeometry";
 import { send, pngBlob } from "./bridge";
 import { clamp } from "./drawing";
 import { recognize, type TextLine } from "./ocr";
@@ -18,6 +18,11 @@ function glyphs(lines: TextLine[]) {
             return { x: left, y: line.y, width: right - left, height: line.height, row, text };
         }),
     );
+}
+
+/** @param view 图片显示区域。 @param width 原图宽度。 @param height 原图高度。 @returns 不含外发光的实际显示倍率。 */
+function displayedZoom(view: HTMLElement, width: number, height: number): number {
+    return (Math.max(view.clientWidth, view.clientHeight) * devicePixelRatio) / Math.max(width, height);
 }
 
 /** @param png 合成标注后的原始像素。 @returns 可移动、缩放并逐字复制的置顶贴图。 */
@@ -154,10 +159,10 @@ export function PinView({ png }: { png: Uint8Array }) {
         if (e.button !== 0 || pass) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         const start = space ? null : hit(e);
+        const offset = { x: e.clientX - PIN_MARGIN, y: e.clientY - PIN_MARGIN };
         if (start !== null) {
             anchor.current = start;
             setSelection([start, start]);
-            const offset = { x: e.clientX, y: e.clientY };
             // 空格可能在别的应用仍有焦点时按下。抬起后不再接受迟到的查询结果。
             void send({ op: "pinDrag" }).then((result) => {
                 if (!result.space || anchor.current !== start) return;
@@ -167,7 +172,7 @@ export function PinView({ png }: { png: Uint8Array }) {
             });
         } else {
             setSelection(null);
-            moving.current = { x: e.clientX, y: e.clientY };
+            moving.current = offset;
         }
     }
     /** @param e 贴图移动使用桌面坐标，选字使用窗口内坐标。 */
@@ -190,6 +195,7 @@ export function PinView({ png }: { png: Uint8Array }) {
     return (
         <main
             className="shot-pin"
+            style={{ inset: PIN_MARGIN }}
             data-space={space}
             data-pass={!!pass}
             onPointerDown={down}
@@ -217,8 +223,7 @@ export function PinView({ png }: { png: Uint8Array }) {
                     // 拖到另一缩放比例的屏幕后，按照当前实际像素换算一次，保持滚轮方向一致。
                     if (scale.current !== devicePixelRatio) {
                         scale.current = devicePixelRatio;
-                        zoom.current =
-                            (Math.max(innerWidth, innerHeight) * devicePixelRatio) / Math.max(size.width, size.height);
+                        zoom.current = displayedZoom(e.currentTarget, size.width, size.height);
                     }
                     zoom.current = clamp(zoom.current * Math.pow(1.12, -step), 0.01, maxPinZoom(size));
                     void send({ op: "zoom", factor: zoom.current });
@@ -236,10 +241,7 @@ export function PinView({ png }: { png: Uint8Array }) {
                         const { naturalWidth: width, naturalHeight: height } = e.currentTarget;
                         setSize({ width, height });
                         // 长图初次显示时已适应屏幕，第一次滚轮从当前实际比例继续缩放。
-                        zoom.current = Math.min(
-                            1,
-                            (Math.max(innerWidth, innerHeight) * devicePixelRatio) / Math.max(width, height),
-                        );
+                        zoom.current = Math.min(1, displayedZoom(e.currentTarget, width, height));
                         void send({ op: "ready" });
                     }}
                 />
