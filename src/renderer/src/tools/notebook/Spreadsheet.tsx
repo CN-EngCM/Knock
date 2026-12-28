@@ -1,4 +1,4 @@
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import { createUniver, LocaleType, mergeLocales, defaultTheme, CommandType } from "@univerjs/presets";
 import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
 import zhCore from "@univerjs/preset-sheets-core/locales/zh-CN";
@@ -33,10 +33,39 @@ import type { IWorkbookData } from "@univerjs/presets";
 import { useI18n } from "@/i18n/useI18n";
 import { assetPrefix, type EditorProps, type Files } from "./editor";
 
+// 每个实例只向 Univer 注册当前语言，用户切换语言时再补另一份。
+const packs = {
+    zh: {
+        locale: LocaleType.ZH_CN,
+        messages: mergeLocales(
+            zhCore,
+            zhFilter,
+            zhSort,
+            zhDataValidation,
+            zhConditionalFormatting,
+            zhFindReplace,
+            zhDrawing,
+        ),
+    },
+    en: {
+        locale: LocaleType.EN_US,
+        messages: mergeLocales(
+            enCore,
+            enFilter,
+            enSort,
+            enDataValidation,
+            enConditionalFormatting,
+            enFindReplace,
+            enDrawing,
+        ),
+    },
+};
+
 type Drawing = { /** 工作簿内部的图片来源。 */ imageSourceType: string; /** 图片内容或持久标识。 */ source: string };
 /** @param input 原生工作簿，保留公式、样式、筛选与各插件资源。@param files 当前稿附件。@param load 读取时还原内嵌图片，保存时只留引用。@returns 可交给组件或数据库的副本和搜索文本。 */
 async function snapshot(input: IWorkbookData, files: Files, load: boolean) {
-    const book = structuredClone(input);
+    // 加载时保留原稿供再次打开。保存时 book.save() 已返回独立快照，无需再复制整本表。
+    const book = load ? structuredClone(input) : input;
     const text: string[] = [];
     async function pictures(images: Record<string, Drawing>) {
         for (const image of Object.values(images)) {
@@ -47,7 +76,7 @@ async function snapshot(input: IWorkbookData, files: Files, load: boolean) {
     }
     for (const sheet of Object.values(book.sheets)) {
         if (!sheet) continue;
-        if (sheet.name) text.push(sheet.name);
+        if (!load && sheet.name) text.push(sheet.name);
         if (!sheet.cellData) continue;
         for (const r of Object.keys(sheet.cellData)) {
             const row = sheet.cellData[Number(r)];
@@ -55,6 +84,7 @@ async function snapshot(input: IWorkbookData, files: Files, load: boolean) {
             for (const c of Object.keys(row)) {
                 const cell = row[Number(c)];
                 if (cell?.p?.drawings) await pictures(cell.p.drawings as unknown as Record<string, Drawing>);
+                if (load) continue;
                 if (cell?.p?.body?.dataStream) text.push(cell.p.body.dataStream);
                 if (cell?.v != null) text.push(String(cell.v));
                 if (cell?.f) text.push(cell.f);
@@ -69,41 +99,49 @@ async function snapshot(input: IWorkbookData, files: Files, load: boolean) {
     }
     return { data: book, text: text.join("\n") };
 }
-/** @param props 每篇笔记创建一个独立的表格实例。@returns 容器隐藏时保留当前工作表和选区。 */
+/** @param props 每篇笔记的快照与保存通道。@returns 保留用户编辑、选区和撤销栈的独立工作簿。 */
 export default function Spreadsheet({ data, title, dark, readOnly, files, connect, change, error }: EditorProps) {
     const { lang } = useI18n();
     const preferences = useRef({ lang, dark, title });
     preferences.current = { lang, dark, title };
     const box = useRef<HTMLDivElement>(null);
     const facade = useRef<ReturnType<typeof createUniver>["univerAPI"] | null>(null);
+    const [asleep, setAsleep] = useState(false);
+    const retain = useRef(false);
+    const keep = () => {
+        retain.current = true;
+    };
     useEffect(() => {
+        const host = box.current!;
+        let timer = 0;
+        // 仅浏览过且未交互的表可以从原稿无损重建。左右分栏的两张表都可见，均保持运行。
+        const observer = new ResizeObserver(() => {
+            clearTimeout(timer);
+            if (host.getClientRects().length) setAsleep(false);
+            else if (!retain.current) {
+                timer = window.setTimeout(() => {
+                    if (retain.current || host.getClientRects().length || files.busy()) return;
+                    if (!facade.current?.getActiveWorkbook()?.isCellEditing()) setAsleep(true);
+                }, 15000);
+            }
+        });
+        observer.observe(host);
+        return () => {
+            observer.disconnect();
+            clearTimeout(timer);
+        };
+    }, [files]);
+    useEffect(() => {
+        if (asleep) return;
         let cancel = false,
             dispose: (() => void) | undefined;
         async function start() {
             const initial = data ? (await snapshot(data as IWorkbookData, files, true)).data : null;
             if (cancel) return;
+            const { locale, messages } = packs[preferences.current.lang];
             const { univer, univerAPI: api } = createUniver({
-                locale: preferences.current.lang === "zh" ? LocaleType.ZH_CN : LocaleType.EN_US,
-                locales: {
-                    [LocaleType.ZH_CN]: mergeLocales(
-                        zhCore,
-                        zhFilter,
-                        zhSort,
-                        zhDataValidation,
-                        zhConditionalFormatting,
-                        zhFindReplace,
-                        zhDrawing,
-                    ),
-                    [LocaleType.EN_US]: mergeLocales(
-                        enCore,
-                        enFilter,
-                        enSort,
-                        enDataValidation,
-                        enConditionalFormatting,
-                        enFindReplace,
-                        enDrawing,
-                    ),
-                },
+                locale,
+                locales: { [locale]: messages },
                 theme: defaultTheme,
                 darkMode: preferences.current.dark,
                 presets: [
@@ -132,6 +170,7 @@ export default function Spreadsheet({ data, title, dark, readOnly, files, connec
                 )
                     return;
                 edited = true;
+                retain.current = true;
                 change();
             });
             connect({
@@ -159,12 +198,24 @@ export default function Spreadsheet({ data, title, dark, readOnly, files, connec
             // 等宿主完成提交再卸载 Univer 自己的 React 根。
             if (dispose) queueMicrotask(dispose);
         };
-    }, [data, files, connect, change, error, readOnly]);
+    }, [data, files, connect, change, error, readOnly, asleep]);
     useEffect(() => {
         facade.current?.toggleDarkMode(dark);
     }, [dark]);
     useEffect(() => {
-        facade.current?.setLocale(lang === "zh" ? LocaleType.ZH_CN : LocaleType.EN_US);
+        const { locale, messages } = packs[lang];
+        facade.current?.loadLocales(locale, messages);
+        facade.current?.setLocale(locale);
     }, [lang]);
-    return <div ref={box} className="nb-fit nb-sheet-editor" />;
+    return (
+        <div
+            ref={box}
+            className="nb-fit nb-sheet-editor"
+            onPointerDownCapture={keep}
+            onWheelCapture={keep}
+            onKeyDownCapture={keep}
+            onPasteCapture={keep}
+            onDropCapture={keep}
+        />
+    );
 }

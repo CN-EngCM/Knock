@@ -13,6 +13,7 @@ const missingImage =
 export function createFiles(ws: number, initial: BookFile[]) {
     const base64 = new Map<string, string>();
     const urls = new Map<string, string>();
+    const loading = new Map<string, Promise<boolean>>();
     const files = new Map(initial.map((file) => [assetPrefix + file.id, file]));
     let closed = false;
     let pending = 0;
@@ -27,9 +28,22 @@ export function createFiles(ws: number, initial: BookFile[]) {
     /** @param ref 块或节点携带的附件地址。@returns 能否在本区使用该文件。 */
     async function include(ref: string) {
         if (!ref.startsWith(assetPrefix)) return false;
-        const id = ref.slice(assetPrefix.length);
         const known = files.get(ref);
         if (known && (!known.mime.startsWith("image/") || urls.has(ref))) return true;
+        // 连续粘贴同一附件时共用一次读取，避免两个预览地址互相覆盖。
+        const existing = loading.get(ref);
+        if (existing) return existing;
+        const task = read(ref);
+        loading.set(ref, task);
+        try {
+            return await task;
+        } finally {
+            loading.delete(ref);
+        }
+    }
+    /** @param ref 本区附件地址。@returns 读取完成且页面仍然打开。 */
+    async function read(ref: string) {
+        const id = ref.slice(assetPrefix.length);
         pending++;
         try {
             const r = await api.notebookFile(ws, id).catch(() => null);

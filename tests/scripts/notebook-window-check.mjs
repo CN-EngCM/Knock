@@ -603,6 +603,28 @@ async function check() {
     await delay(500);
     console.log("通过 关闭后不自动打开、历史只读和内容重开");
 
+    // 缩短后台回收的等待时间，检查重建不会生成新版本、改动单元格或丢失用户选区。
+    const hiddenCanvas = '.nb-page[data-page-id="' + sheet + '"] canvas[id^="univer-sheet"]';
+    const savedSheet = await read(sheet);
+    await run(`window.originalTimer = window.setTimeout;
+        window.setTimeout = (fn,ms,...args) => window.originalTimer(fn,ms===15000?400:ms,...args); true`);
+    await open(mind);
+    await until(() => run("!" + find(hiddenCanvas)), "未操作的后台表格没有释放");
+    await open(sheet);
+    await until(() => run(find(canvas) + "?.clientWidth > 120"), "表格没有恢复");
+    await delay(500);
+    const cell = await run(find(canvas) + ".getBoundingClientRect().toJSON()");
+    await press(cell.x + 74, cell.y + 32);
+    await run(find(canvas) + ".dataset.checked = 'selected'");
+    await open(mind);
+    await delay(800);
+    await open(sheet);
+    assert.equal(await run(find(canvas) + "?.dataset.checked"), "selected");
+    await run("window.setTimeout = window.originalTimer; delete window.originalTimer");
+    assert.equal((await read(sheet)).revision, savedSheet.revision);
+    assert.equal((await read(sheet)).body, savedSheet.body);
+    console.log("通过 空闲表格重建、已操作的表格保留实例");
+
     const switchWorkspace = async (name) => {
         await run(
             'Array.from(document.querySelectorAll("aside button")).find(b=>b.innerText.startsWith(' +

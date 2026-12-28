@@ -24,6 +24,15 @@ async function run() {
         external: ["react", "react-dom"],
     });
     verifyGrid(require(grid));
+    const editor = path.join(dir, "editor.cjs");
+    await require("esbuild").build({
+        entryPoints: [path.join(root, "src/renderer/src/tools/notebook/editor.ts")],
+        outfile: editor,
+        bundle: true,
+        platform: "node",
+        format: "cjs",
+    });
+    await verifyPreview(editor);
     const file = path.join(dir, "fixture.cjs");
     await require("esbuild").build({
         stdin: {
@@ -52,6 +61,33 @@ async function run() {
         stdio: "inherit",
     });
     process.exitCode = child.status ?? 1;
+}
+
+/** @param editor 使用内存中的附件响应，检查并发粘贴的地址在关页时全部失效。 */
+async function verifyPreview(editor) {
+    let reads = 0;
+    const file = { id: "photo", name: "图片.png", mime: "image/png" };
+    global.window = {
+        knock: {
+            async invoke(method) {
+                assert.equal(method, "notebookFile");
+                reads++;
+                return { ok: true, data: { file, bytes: new Uint8Array([1]) } };
+            },
+        },
+    };
+    const { createFiles, assetPrefix } = require(editor);
+    delete global.window;
+    const files = createFiles(1, []);
+    const ref = assetPrefix + file.id;
+    assert.deepEqual(await Promise.all([files.include(ref), files.include(ref)]), [true, true]);
+    assert.equal(reads, 1);
+    const url = files.resolve(ref);
+    const { resolveObjectURL } = require("node:buffer");
+    assert.ok(resolveObjectURL(url));
+    files.dispose();
+    assert.equal(resolveObjectURL(url), undefined);
+    console.log("通过 并发粘贴共用一次图片读取，关闭后释放预览");
 }
 
 /** @param grid 与编辑器相同的整列转换函数。 */
