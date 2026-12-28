@@ -93,13 +93,12 @@ export function WorkspaceToolbar({
         if (result?.ok) void catalogChanged(currentWorkspaceId);
         else toast({ title: t(message(result?.error)), variant: "error" });
     }
-    // 用组件库 Scopebar 变体承载内容条的面板材质与边框（它自带 gan-no-drag）；
-    // 只覆盖两处：42px 固定高度、根节点不滚动（条目在内部横滚，「＋」固定右端）
+    // 只让中间的条目横向滚动，文件树和添加按钮始终可见。
     return (
         <Scopebar
             role="toolbar"
             aria-label={t("ws.toolbar.title")}
-            className="h-[42px] flex-none gap-1 overflow-hidden bg-canvas px-3"
+            className="flex-none gap-1 overflow-hidden bg-canvas px-3"
         >
             {/* 文件树入口固定在最左，不随条目滚动；工作区没有文件夹时没东西可看，不显示 */}
             {folder && (
@@ -117,9 +116,8 @@ export function WorkspaceToolbar({
                     <FolderTree className="size-3.5" />
                 </Button>
             )}
-            {/* 按钮与横向滚动条共享工具条高度。
-                滑块保持可见，条目多了可以直接拖动滑块滚到末尾 */}
-            <div className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden">
+            {/* 横向滚动条和按钮共用一行，给按钮留足完整高度。 */}
+            <div className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden [--scrollbar-size:var(--space-sm)]">
                 {folder && (
                     <Tooltip>
                         <TooltipTrigger asChild>

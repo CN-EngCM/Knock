@@ -104,7 +104,7 @@ export function createFiles(ws: number, initial: BookFile[]) {
             base64.set(src, ref);
             return src;
         },
-        /** 让各标签独立释放自己的临时地址。 */
+        /** 各篇笔记单独释放自己的临时地址。 */
         dispose() {
             closed = true;
             for (const url of urls.values()) if (url.startsWith("blob:")) URL.revokeObjectURL(url);
@@ -145,9 +145,9 @@ export interface EditorProps {
     files: Files;
     /** 预览模式禁止编辑。 */
     readOnly: boolean;
-    /** 组件就绪时交给标签页读取快照。 */
+    /** 组件就绪后供笔记页读取快照。 */
     connect: (port: Port | null) => void;
-    /** 通知当前标签内容变动。 */
+    /** 通知当前笔记页内容变动。 */
     change: () => void;
     /** 编辑器自带保存按钮。 */
     manual: () => void;

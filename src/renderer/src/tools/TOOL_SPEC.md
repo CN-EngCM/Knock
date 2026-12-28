@@ -95,7 +95,7 @@
   - 打开文字工具时聚焦输入区。激活已打开的工具时由 `focusPanel` 处理，便签通过聚焦事件定位草稿。扫码工具聚焦选图按钮，AI 未配置模型时聚焦设置入口。
 - **控件与颜色**使用 GaN.UI 组件和 `src/renderer/src/index.css` 中的主题变量。深色沿用 GaN.UI 的石墨配色，使用冷灰底和蓝色强调色，浅色使用白底和松绿色。
   - 工具区是 GaN.UI DockLayout 停靠区（components/DockZone.tsx），面板内容铺满标签页：停靠区不提供外围留白，留白由各工具的根容器自己给（见下条），组边框与标签规格归 dock 皮肤；
-  - 根容器吃满 `h-full`；工具栏一律用 `@/components/ui/toolbar` 的 `Toolbar`（高度取 `--size-toolbar`，regular 43px）+ `ToolbarGroup` / `ToolbarSeparator`，搜索框用 `ToolbarSearch`；默认纵向流 `flex flex-col gap-2 p-3`，表单/画布类可 `p-4`（qr 先例）；
+  - 根容器吃满 `h-full`。工具栏使用 `@/components/ui/toolbar` 的 `Toolbar`（默认高度取 `--size-toolbar`，regular 43px）+ `ToolbarGroup` / `ToolbarSeparator`，搜索框用 `ToolbarSearch`。笔记目录和正文的标题栏与工作区快捷栏等高（`--size-scope-row`，36px），窄栏内正文标题和操作可换行。默认纵向流 `flex flex-col gap-2 p-3`，表单/画布类可 `p-4`（qr 先例）。
   - 结果区独立滚动，工具条使用 `flex-none`。双栏编辑器用 `border-line` 分隔，结果区底色用 `bg-well`。
   - 按钮用 `@/components/ui/button` 的 Button 组件：主操作 `appearance="standard" variant="primary"`（使用主题主色），次操作 `appearance="standard" variant="outline"`；工具内默认 **size sm**（h-22px，紧凑工具栏密度），弹窗底部主/次按钮用 **size default**（25px）。按钮文案直接写动词短语，不加方括号装饰；
   - 清空、复制、打开使用 `Button` 的 `ghost` 样式，保留可点击的内边距。危险动作用 `text-destructive`。
@@ -111,10 +111,10 @@
 ### 笔记的存储和关闭
 
 - 每个工作区最多一个 `notebook` 面板。面板通过 `ToolWorkspaceContext` 获取工作区，按稳定标识打开笔记。顶栏只传当前工作区的笔记标识，不接收剪贴板或搜索词作为正文。临时工作区可保存笔记，不提供固定入口。
-- `NotebookTool.tsx` 管理目录、标签和左右两栏。各编辑器按需加载。标签通过 `notebook/session.ts` 依次提交该页的变更，使用当前修订号防止旧稿覆盖恢复后的版本。切换停靠面板时保持画板 iframe。历史预览使用独立的只读实例。
+- `NotebookTool.tsx` 管理目录、已打开的笔记和左右两栏。点击目录项切换笔记，右键可在右侧打开或关闭笔记。目录项显示待保存状态。切换笔记保留编辑器实例，关闭时释放。每篇笔记通过 `notebook/session.ts` 依次提交变更，使用当前修订号防止旧稿覆盖恢复后的版本。切换停靠面板时保持画板 iframe。历史预览使用独立的只读实例。
 - 顶栏和面板按工作区共享目录，正文保存通过回执更新本条笔记及关联。目录读取失败时保留已挂载的页面并提供重试。关联候选和反向引用在打开关联面板时计算。
 - 主进程通过 `notebookSchemas.ts` 校验请求并提取快照中的附件标识，`notebook.ts` 管理目录、原生快照、搜索文本、关系和历史。`notebookFiles.ts` 按工作区核对附件，启动时清理无引用的文件。复制笔记和恢复版本共用相同附件。文档跨区粘贴时保留引用文本和附件名。图片读取失败的快照只读，可重新加载或恢复完整版本。
-- `Ctrl+S` 保存当前栏并按需留版。关页、关闭面板、临时区自动关闭、迁移和正常退出前提交编辑框中还未落库的内容。等待结束后复查涉及的工作区和当前标签，仍有新输入或未确认的节点属性时保留窗口。保存失败时保留相关标签，显示重试入口。确认永久删除整个工作区后直接执行删除，成功后才卸载面板。工具面板重新打开时从空标签开始。
+- `Ctrl+S` 保存当前栏并按需留版。关闭笔记、关闭面板、临时区自动关闭、迁移和正常退出前提交编辑框中还未落库的内容。等待结束后复查涉及的工作区和笔记，仍有新输入或未确认的节点属性时保留窗口。保存失败时保留相关笔记，显示重试入口。确认永久删除整个工作区后直接执行删除，成功后才卸载面板。工具面板重新打开时显示目录和新建入口。
 
 ### API 测试的存储和请求
 

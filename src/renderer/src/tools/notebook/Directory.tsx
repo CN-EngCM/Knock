@@ -12,6 +12,9 @@ import {
     Pin,
     PinOff,
     FolderInput,
+    ArrowRight,
+    PanelRightClose,
+    X,
 } from "lucide-react";
 import { useI18n } from "@/i18n/useI18n";
 import { api } from "@/api/client";
@@ -42,6 +45,16 @@ type Props = {
     canPin: boolean;
     /** 当前笔记，和树内的焦点分开。 */
     active: number | null;
+    /** 右侧对照的笔记。 */
+    right: number | null;
+    /** 已打开的笔记，切换时保留各自的编辑状态。 */
+    openIds: number[];
+    /** 有未保存内容的笔记。 */
+    dirty: number[];
+    /** 在右侧打开或切回单栏。 */
+    toggleSplit: (id: number) => void;
+    /** 保存并关闭指定笔记。 */
+    close: (ids: number[]) => void;
     /** 当前新建位置。 */
     selected: number | null;
     /** 改变树的焦点。 */
@@ -63,7 +76,7 @@ type Props = {
 };
 
 /** @param props 新建入口使用的目标目录。@returns 五种独立的编辑器。 */
-export function CreateMenu({ parent, create }: { parent: number | null; create: CreateNote }) {
+function CreateMenu({ parent, create }: { parent: number | null; create: CreateNote }) {
     const { t } = useI18n();
     return (
         <MenuTrigger align="end">
@@ -85,11 +98,22 @@ export function CreateMenu({ parent, create }: { parent: number | null; create: 
     );
 }
 
+/** @param target 树内的点击目标。@returns 所在行的笔记标识，空白处没有标识。 */
+function rowId(target: EventTarget) {
+    const row = (target as Element).closest('[role="treeitem"]');
+    return Number(row?.querySelector<HTMLElement>("[data-book-row]")?.dataset.bookRow) || undefined;
+}
+
 /** @param props 当前工作区的目录操作。@returns 只在本工作区查找和移动的笔记树。 */
 export function Directory({
     ws,
     entries,
     active,
+    right,
+    openIds,
+    dirty,
+    toggleSplit,
+    close,
     selected,
     select,
     naming,
@@ -284,17 +308,15 @@ export function Directory({
                         <div className="nb-favorites">{favoritesList.map(quickRow)}</div>
                     )}
                     <ContextMenu>
-                        <ContextMenuTrigger
-                            asChild
-                            onContextMenu={(e) => {
-                                const el = (e.target as Element).closest('[role="treeitem"]');
-                                setMenuId(
-                                    Number(el?.querySelector<HTMLElement>("[data-book-row]")?.dataset.bookRow) ||
-                                        undefined,
-                                );
-                            }}
-                        >
-                            <div className="nb-tree">
+                        <ContextMenuTrigger asChild onContextMenu={(e) => setMenuId(rowId(e.target))}>
+                            <div
+                                className="nb-tree"
+                                onAuxClick={(e) => {
+                                    if (e.button !== 1) return;
+                                    const id = rowId(e.target);
+                                    if (id && openIds.includes(id)) close([id]);
+                                }}
+                            >
                                 {!roots.length ? (
                                     <p>{t("book.none")}</p>
                                 ) : (
@@ -357,7 +379,11 @@ export function Directory({
                                                     <Icon className={"nb-symbol nb-" + n.kind} />
                                                     <Tooltip>
                                                         <TooltipTrigger asChild>
-                                                            <span className="flex-1 truncate" data-book-row={n.id}>
+                                                            <span
+                                                                className="flex-1 truncate aria-[current=page]:font-medium"
+                                                                data-book-row={n.id}
+                                                                aria-current={active === n.id ? "page" : undefined}
+                                                            >
                                                                 {n.title}
                                                             </span>
                                                         </TooltipTrigger>
@@ -367,6 +393,27 @@ export function Directory({
                                                     {n.favorite && (
                                                         <Star className="size-3 fill-current text-warning" />
                                                     )}
+                                                    {dirty.includes(n.id) && (
+                                                        <span
+                                                            className="size-1.5 shrink-0 rounded-full bg-primary"
+                                                            aria-label={t("book.dirty")}
+                                                        />
+                                                    )}
+                                                    {openIds.includes(n.id) && (
+                                                        <TipButton
+                                                            variant="ghost"
+                                                            size="icon-xs"
+                                                            className="hidden text-muted-foreground group-hover/tree-row:inline-flex"
+                                                            label={t("book.close")}
+                                                            aria-label={t("book.close") + " " + n.title}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                close([n.id]);
+                                                            }}
+                                                        >
+                                                            <X />
+                                                        </TipButton>
+                                                    )}
                                                 </>
                                             );
                                         }}
@@ -375,6 +422,15 @@ export function Directory({
                             </div>
                         </ContextMenuTrigger>
                         <ContextMenuContent>
+                            {menu && menu.kind !== "folder" && (
+                                <>
+                                    <ContextMenuItem onSelect={() => toggleSplit(menu.id)}>
+                                        {right === menu.id ? <PanelRightClose /> : <ArrowRight />}
+                                        {t(right === menu.id ? "book.merge" : "book.right")}
+                                    </ContextMenuItem>
+                                    <ContextMenuSeparator />
+                                </>
+                            )}
                             {noteKinds.map((kind) => {
                                 const Icon = noteIcons[kind];
                                 return (
@@ -439,6 +495,27 @@ export function Directory({
                                             <FolderInput />
                                             {t("book.root")}
                                         </ContextMenuItem>
+                                    )}
+                                    {openIds.includes(menu.id) && (
+                                        <>
+                                            <ContextMenuSeparator />
+                                            <ContextMenuItem onSelect={() => close([menu.id])}>
+                                                <X />
+                                                {t("book.close")}
+                                            </ContextMenuItem>
+                                            {openIds.length > 1 && (
+                                                <>
+                                                    <ContextMenuItem
+                                                        onSelect={() => close(openIds.filter((id) => id !== menu.id))}
+                                                    >
+                                                        {t("book.otherClose")}
+                                                    </ContextMenuItem>
+                                                    <ContextMenuItem onSelect={() => close(openIds)}>
+                                                        {t("book.closeAll")}
+                                                    </ContextMenuItem>
+                                                </>
+                                            )}
+                                        </>
                                     )}
                                     <ContextMenuSeparator />
                                     <ContextMenuItem variant="destructive" onSelect={() => trash(menu)}>

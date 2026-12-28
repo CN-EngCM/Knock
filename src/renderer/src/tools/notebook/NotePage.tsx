@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
     Star,
     History,
@@ -55,9 +55,11 @@ type Props = {
     active: boolean;
     /** 同时存在于同一个网格中，切栏不销毁组件。 */
     side: "left" | "right" | null;
+    /** 左栏控制目录，右栏可合并分栏。 */
+    navigation: ReactNode;
     /** 外层面板在关闭之前等待这里的每一页。 */
     controls: Map<number, PageControls>;
-    /** 未保存时显示标签提示。 */
+    /** 未保存时在目录项上显示提示。 */
     dirty: (id: number, value: boolean) => void;
     /** 跳转到笔记。 */
     open: (id: number) => void;
@@ -75,7 +77,20 @@ type Display = {
 };
 
 /** @param props 当前页的元数据和关闭保护。@returns 编辑器、状态与版本预览。 */
-export function NotePage({ ws, row, entries, controls, dirty, open, side, active, change, onRename, lang }: Props) {
+export function NotePage({
+    ws,
+    row,
+    entries,
+    controls,
+    dirty,
+    open,
+    side,
+    navigation,
+    active,
+    change,
+    onRename,
+    lang,
+}: Props) {
     const { t } = useI18n();
     const { toast, dismiss } = useToastManager();
     const { id, kind } = row;
@@ -307,6 +322,7 @@ export function NotePage({ ws, row, entries, controls, dirty, open, side, active
         >
             <Toolbar className="nb-bar nb-page-bar">
                 <div className="nb-page-title">
+                    {navigation}
                     {version && (
                         <TipButton
                             variant="ghost"

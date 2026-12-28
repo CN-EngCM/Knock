@@ -21,7 +21,7 @@ type Options = {
     /** 关联或附件列表变化。 */
     refresh: () => void;
 };
-/** @param options 当前标签的生命周期和界面回调。@returns 此标签专有的草稿、编辑器和串行保存队列。 */
+/** @param options 当前笔记的生命周期和界面回调。@returns 这篇笔记的草稿、编辑器和串行保存队列。 */
 export async function readSession({ ws, id, kind, versionId, status, error, refresh }: Options) {
     const result = await api.notebookRead(ws, id, versionId);
     if (!result.ok) throw Error("read");
@@ -129,7 +129,7 @@ export async function readSession({ ws, id, kind, versionId, status, error, refr
         incomplete,
         data: parsed?.data ?? null,
         save,
-        /** @returns 批量关页等待其他标签时，本页是否又收到输入。 */
+        /** @returns 等待其他笔记保存期间，本页是否又收到输入。 */
         pending: () => dirty !== stored || files.busy() || !!editor?.editing?.(),
         change,
         /** @param port 编辑器在挂载和卸载时通知宿主。 */

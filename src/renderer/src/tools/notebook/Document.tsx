@@ -117,7 +117,7 @@ export default function DocumentEditor({
     const { t, lang } = useI18n();
     const [toc, showToc] = useState(true);
     const input = useRef<HTMLInputElement>(null);
-    // 编辑器实例在标签页存活期间保持不变，粘贴需按最新目录判断归属。
+    // 切换笔记会保留编辑器实例，粘贴时需按最新目录判断归属。
     const directory = useRef(entries);
     directory.current = entries;
     const editor = useCreateBlockNote({

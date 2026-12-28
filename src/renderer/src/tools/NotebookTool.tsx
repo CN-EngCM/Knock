@@ -1,37 +1,15 @@
 import { useCallback, useContext, useEffect, useRef, useState, type PointerEvent } from "react";
-import {
-    Columns2,
-    PanelLeftOpen,
-    PanelLeftClose,
-    X,
-    PanelRightClose,
-    ArrowLeft,
-    ArrowRight,
-    Pin,
-    Star,
-    Copy,
-    Pencil,
-    Trash2,
-    RotateCw,
-} from "lucide-react";
+import { PanelLeftOpen, PanelLeftClose, PanelRightClose, RotateCw } from "lucide-react";
 import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
-import {
-    ContextMenu,
-    ContextMenuTrigger,
-    ContextMenuContent,
-    ContextMenuItem,
-    ContextMenuSeparator,
-} from "@/components/ui/context-menu";
-import { Toolbar, ToolbarGroup } from "@/components/ui/toolbar";
 import { ConfirmDialog } from "@/components/dialogs/ConfirmDialog";
 import { useToastManager } from "@/components/ui/toast";
 import { useI18n } from "@/i18n/useI18n";
 import { TipButton } from "./TipButton";
 import { ToolWorkspaceContext, useToolInput } from "./toolInput";
-import { Directory, CreateMenu } from "./notebook/Directory";
+import { Directory } from "./notebook/Directory";
 import { NotePage, type PageControls } from "./notebook/NotePage";
 import {
     noteIcons,
@@ -46,7 +24,7 @@ import {
 import { message, parentOf, type Mutate, type CreateNote } from "./notebook/actions";
 import "./notebook/notebook.css";
 
-type Tabs = {
+type OpenNotes = {
     /** 打开顺序，左右两侧共用。 */
     ids: number[];
     /** 左栏内容。 */
@@ -56,7 +34,7 @@ type Tabs = {
     /** 当前键盘操作的目标。 */
     active: number | null;
 };
-const initial: Tabs = { ids: [], left: null, right: null, active: null };
+const initial: OpenNotes = { ids: [], left: null, right: null, active: null };
 
 /** @param props 来自搜索或工作区快捷栏的稳定标识。@returns 当前工作区独立的笔记面板。 */
 export default function NotebookTool({ initialInput }: { initialInput?: string | null }) {
@@ -65,13 +43,13 @@ export default function NotebookTool({ initialInput }: { initialInput?: string |
     return ws === null ? null : <Notebook key={ws} ws={ws} request={Number(input.text)} seq={input.seq} />;
 }
 
-/** @param props 从工具或笔记入口打开的工作区。@returns 目录、标签与编辑器。 */
+/** @param props 从工具或笔记入口打开的工作区。@returns 目录与编辑器。 */
 function Notebook({ ws, request, seq }: { ws: number; request: number; seq: number }) {
     const { t, lang } = useI18n();
     const { toast } = useToastManager();
     const { rows, loaded, failed } = useNotebookIndex(ws);
     const [canPin, setCanPin] = useState(false);
-    const [tabs, setTabs] = useState<Tabs>(initial);
+    const [notes, setNotes] = useState<OpenNotes>(initial);
     const [selected, select] = useState<number | null>(null);
     const [naming, rename] = useState<number | null>(null);
     const [deleting, trash] = useState<BookEntry>();
@@ -82,9 +60,8 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
     const pages = useRef(new Map<number, PageControls>());
     const consumed = useRef(0);
     const root = useRef<HTMLDivElement>(null);
-    const readyRef = useRef<HTMLDivElement>(null);
     const byId = new Map(rows.map((n) => [n.id, n]));
-    const opened = tabs.ids.flatMap((id) => {
+    const opened = notes.ids.flatMap((id) => {
         const row = byId.get(id);
         return row && !row.trashId ? [row] : [];
     });
@@ -99,7 +76,7 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
     }, [ws]);
     const open = useCallback((id: number) => {
         select(id);
-        setTabs((state) => {
+        setNotes((state) => {
             if (state.active === id) return state;
             const ids = state.ids.includes(id) ? state.ids : [...state.ids, id];
             return { ids, left: state.right === id ? state.left : id, right: state.right, active: id };
@@ -112,23 +89,13 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
         if (target) open(target.id);
     }, [rows, loaded, request, seq, open]);
     useEffect(() => {
-        const strip = readyRef.current;
-        const current = strip?.querySelector('[data-current="true"]');
-        if (!strip || !current) return;
-        // 拖动目录或调整停靠区也会把当前标签挤出视口。
-        const observer = new ResizeObserver(() => current.scrollIntoView({ block: "nearest", inline: "nearest" }));
-        observer.observe(strip);
-        return () => observer.disconnect();
-    }, [tabs.active, opened.length]);
-
-    useEffect(() => {
         const panel = root.current;
         if (!panel) return;
         // 表格的输入框由独立的 React 根挂载，合成键盘事件不一定到达外层组件。
         function shortcut(event: KeyboardEvent) {
             if (event.isComposing || !(event.target instanceof Element)) return;
             const page = event.target.closest<HTMLElement>(".nb-page");
-            const id = page ? Number(page.dataset.pageId) : tabs.active;
+            const id = page ? Number(page.dataset.pageId) : notes.active;
             if (!id || page?.dataset.side === "hidden" || page?.dataset.preview === "true") return;
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
                 event.preventDefault();
@@ -158,7 +125,7 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
             panel.removeEventListener("pointerdown", activate, true);
             panel.removeEventListener("focusin", activate, true);
         };
-    }, [loaded, failed, tabs.active, open]);
+    }, [loaded, failed, notes.active, open]);
 
     /** @param ids 需要卸载的笔记。@returns 所有未完成的编辑均已提交。 */
     const safe = useCallback(
@@ -166,7 +133,7 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
             const saved = await Promise.all(
                 ids.map(async (id) => ({ id, ok: await pages.current.get(id)?.save(false) })),
             );
-            // 画板仍在响应时，用户可能已回到另一个完成保存的标签继续输入。
+            // 画板仍在响应时，用户可能已回到另一篇完成保存的笔记继续输入。
             const failure = saved.find((s) => s.ok === false || pages.current.get(s.id)?.pending());
             if (failure) open(failure.id);
             return !failure;
@@ -182,9 +149,9 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
         [ws, safe],
     );
 
-    /** @param ids 已经通过保存检查的标签。 */
+    /** @param ids 已经通过保存检查的笔记。 */
     function remove(ids: number[]) {
-        setTabs((state) => {
+        setNotes((state) => {
             const keep = state.ids.filter((id) => !ids.includes(id));
             let right = state.right && keep.includes(state.right) ? state.right : null;
             let left =
@@ -199,7 +166,7 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
         setDirty((old) => old.filter((k) => !ids.includes(k)));
         select((cur) => (cur && ids.includes(cur) ? null : cur));
     }
-    /** @param ids 用户要求关闭的标签。 */
+    /** @param ids 用户要求关闭的笔记。 */
     async function close(ids: number[]) {
         if (await safe(ids)) remove(ids);
     }
@@ -238,17 +205,16 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
             select(null);
         }
     }
-    function split(id: number) {
-        setTabs((state) => ({
-            ...state,
-            right: id,
-            left: state.left === id ? (state.ids.filter((i) => i !== id).at(-1) ?? null) : state.left,
-            active: id,
-        }));
+    /** @param id 从目录直接在右栏打开的笔记，已在右栏时将它切回单栏。 */
+    function toggleSplit(id: number) {
+        setNotes((state) => {
+            if (state.right === id) return { ...state, left: id, right: null, active: id };
+            const ids = state.ids.includes(id) ? state.ids : [...state.ids, id];
+            const left =
+                state.left === id ? (state.ids.filter((i) => i !== id).at(-1) ?? null) : (state.left ?? state.right);
+            return { ids, left, right: id, active: id };
+        });
         select(id);
-    }
-    function combine(id: number | null) {
-        setTabs((state) => ({ ...state, left: id ?? state.right, right: null, active: id ?? state.right }));
     }
     function resizing(e: PointerEvent<HTMLDivElement>, side: boolean) {
         if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
@@ -257,10 +223,23 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
         if (side) setSidebar(Math.max(156, Math.min(400, offset)));
         else setRatio(Math.max(24, Math.min(76, (offset * 100) / rect.width)));
     }
-    const current = byId.get(selected ?? 0);
+    const currentId = selected ?? notes.active;
+    const current = byId.get(currentId ?? 0);
     const parent = parentOf(!current?.trashId ? current : undefined);
+    const directoryToggle = (
+        <TipButton
+            variant="ghost"
+            size="icon"
+            label={t(collapsed ? "book.expand" : "book.collapse")}
+            aria-label={t(collapsed ? "book.expand" : "book.collapse")}
+            onClick={() => collapse(!collapsed)}
+        >
+            {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+        </TipButton>
+    );
     const empty = (
-        <Empty className="nb-empty">
+        <Empty className="nb-empty relative">
+            <div className="absolute start-2 top-1">{directoryToggle}</div>
             <EmptyHeader>
                 <EmptyTitle className="text-readout leading-tight">{t("book.empty")}</EmptyTitle>
                 {!collapsed && rows.some((row) => !row.trashId && row.kind !== "folder") && (
@@ -292,7 +271,7 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
         <div
             className="nb-root"
             data-notebook={ws}
-            data-split={!!tabs.right}
+            data-split={!!notes.right}
             style={{ "--nb-side": sidebar && sidebar + "px" } as React.CSSProperties}
             ref={root}
         >
@@ -302,9 +281,14 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
                         {...{
                             ws,
                             entries: rows,
-                            active: tabs.active,
+                            active: notes.active,
+                            right: notes.right,
+                            openIds: notes.ids,
+                            dirty,
+                            toggleSplit,
+                            close,
                             canPin,
-                            selected,
+                            selected: currentId,
                             select,
                             naming,
                             named,
@@ -334,146 +318,16 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
                         </Button>
                     </div>
                 )}
-                <Toolbar className="nb-bar">
-                    <ToolbarGroup>
-                        <TipButton
-                            variant="ghost"
-                            size="icon"
-                            label={t(collapsed ? "book.expand" : "book.collapse")}
-                            aria-label={t(collapsed ? "book.expand" : "book.collapse")}
-                            onClick={() => collapse(!collapsed)}
-                        >
-                            {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
-                        </TipButton>
-                    </ToolbarGroup>
-                    <div className="nb-tabs" ref={readyRef}>
-                        {opened.map((row) => {
-                            const id = row.id,
-                                Icon = noteIcons[row.kind];
-                            const right = tabs.right === id;
-                            return (
-                                <ContextMenu key={id}>
-                                    <ContextMenuTrigger asChild>
-                                        <div
-                                            className="nb-tab"
-                                            data-current={id === tabs.active}
-                                            data-visible={tabs.left === id || right}
-                                            data-tab={id}
-                                            onAuxClick={(e) => {
-                                                if (e.button === 1) void close([id]);
-                                            }}
-                                        >
-                                            <TipButton
-                                                variant="ghost"
-                                                label={row.title}
-                                                aria-current={id === tabs.active ? "page" : undefined}
-                                                className="nb-tab-title"
-                                                onClick={() => open(id)}
-                                                onDoubleClick={() => {
-                                                    collapse(false);
-                                                    rename(id);
-                                                }}
-                                            >
-                                                <Icon className={"nb-symbol nb-" + row.kind} />
-                                                <span className="truncate">{row.title}</span>
-                                                {dirty.includes(id) && <i aria-label={t("book.dirty")} />}
-                                            </TipButton>
-                                            <TipButton
-                                                variant="ghost"
-                                                size="icon-xs"
-                                                className="text-muted-foreground hover:text-foreground"
-                                                aria-label={t("common.close") + " " + row.title}
-                                                label={t("common.close")}
-                                                onClick={() => void close([id])}
-                                            >
-                                                <X />
-                                            </TipButton>
-                                        </div>
-                                    </ContextMenuTrigger>
-                                    <ContextMenuContent>
-                                        <ContextMenuItem onSelect={() => (right ? combine(id) : split(id))}>
-                                            {right ? <ArrowLeft /> : <ArrowRight />}
-                                            {t(right ? "book.left" : "book.right")}
-                                        </ContextMenuItem>
-                                        <ContextMenuItem
-                                            onSelect={() => {
-                                                collapse(false);
-                                                rename(id);
-                                            }}
-                                        >
-                                            <Pencil />
-                                            {t("book.rename")}
-                                        </ContextMenuItem>
-                                        <ContextMenuItem onSelect={() => void duplicate(row)}>
-                                            <Copy />
-                                            {t("book.copy")}
-                                        </ContextMenuItem>
-                                        <ContextMenuItem
-                                            onSelect={() =>
-                                                void change({ action: "favorite", id, value: !row.favorite })
-                                            }
-                                        >
-                                            <Star />
-                                            {t(row.favorite ? "book.unfavorite" : "book.favorite")}
-                                        </ContextMenuItem>
-                                        {canPin && (
-                                            <ContextMenuItem
-                                                onSelect={() => void change({ action: "pin", id, value: !row.pinned })}
-                                            >
-                                                <Pin />
-                                                {t(row.pinned ? "book.unpin" : "book.pin")}
-                                            </ContextMenuItem>
-                                        )}
-                                        <ContextMenuSeparator />
-                                        <ContextMenuItem onSelect={() => void close([id])}>
-                                            <X />
-                                            {t("common.close")}
-                                        </ContextMenuItem>
-                                        <ContextMenuItem
-                                            disabled={opened.length === 1}
-                                            onSelect={() => void close(tabs.ids.filter((k) => k !== id))}
-                                        >
-                                            {t("book.otherClose")}
-                                        </ContextMenuItem>
-                                        <ContextMenuItem onSelect={() => void close(tabs.ids)}>
-                                            {t("book.closeAll")}
-                                        </ContextMenuItem>
-                                        <ContextMenuSeparator />
-                                        <ContextMenuItem variant="destructive" onSelect={() => trash(row)}>
-                                            <Trash2 />
-                                            {t("book.toTrash")}
-                                        </ContextMenuItem>
-                                    </ContextMenuContent>
-                                </ContextMenu>
-                            );
-                        })}
-                    </div>
-                    <ToolbarGroup className="ms-auto">
-                        <CreateMenu create={create} parent={parent} />
-                        {tabs.active && (
-                            <TipButton
-                                size="icon"
-                                variant="ghost"
-                                active={!!tabs.right}
-                                label={t(tabs.right ? "book.merge" : "book.right")}
-                                aria-label={t(tabs.right ? "book.merge" : "book.right")}
-                                onClick={() => (tabs.right ? combine(tabs.active) : split(tabs.active!))}
-                            >
-                                {tabs.right ? <PanelRightClose /> : <Columns2 />}
-                            </TipButton>
-                        )}
-                    </ToolbarGroup>
-                </Toolbar>
                 <div
                     className="nb-pages"
                     style={{
-                        gridTemplateColumns: tabs.right
+                        gridTemplateColumns: notes.right
                             ? `minmax(var(--nb-page-min), ${ratio}fr) 5px minmax(var(--nb-page-min), ${100 - ratio}fr)`
                             : "minmax(0,1fr)",
                     }}
                 >
-                    {tabs.left === null && empty}
-                    {tabs.right !== null && (
+                    {notes.left === null && empty}
+                    {notes.right !== null && (
                         <div
                             className="nb-divider nb-middle"
                             role="separator"
@@ -489,8 +343,23 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
                             row={row}
                             entries={rows}
                             lang={lang}
-                            active={row.id === tabs.active}
-                            side={row.id === tabs.left ? "left" : row.id === tabs.right ? "right" : null}
+                            active={row.id === notes.active}
+                            side={row.id === notes.left ? "left" : row.id === notes.right ? "right" : null}
+                            navigation={
+                                row.id === notes.left ? (
+                                    directoryToggle
+                                ) : row.id === notes.right ? (
+                                    <TipButton
+                                        variant="ghost"
+                                        size="icon"
+                                        label={t("book.merge")}
+                                        aria-label={t("book.merge")}
+                                        onClick={() => toggleSplit(row.id)}
+                                    >
+                                        <PanelRightClose />
+                                    </TipButton>
+                                ) : null
+                            }
                             controls={pages.current}
                             dirty={changeDirty}
                             open={open}

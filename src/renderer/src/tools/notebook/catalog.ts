@@ -103,7 +103,7 @@ export function ancestors(entries: BookEntry[], entry: BookEntry) {
 type Panel = {
     /** 先提交所有输入框。 */
     save: () => Promise<boolean>;
-    /** 重查此刻仍在场的标签，包含等待其他工作区时打开的标签。 */
+    /** 复查所有已打开的笔记，包含等待其他工作区保存时新打开的笔记。 */
     pending: () => boolean;
 };
 const bookPanels = new Map<number, Panel>();

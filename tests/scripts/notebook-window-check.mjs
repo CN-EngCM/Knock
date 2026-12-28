@@ -61,7 +61,7 @@ app.on("web-contents-created", (_event, page) => {
     });
 });
 
-// 拒绝指定标签的写入，保留原处理器以便验证重试。
+// 拒绝指定笔记的写入，保留原处理器以便验证重试。
 const register = ipcMain.handle.bind(ipcMain);
 let rejectId = 0,
     denied = 0;
@@ -186,17 +186,32 @@ async function check() {
     const read = async (id) => (await api("notebookRead", ws, id)).data;
     const versions = async (id) => (await api("notebookVersions", ws, id)).data;
     const lookup = async (q) => (await api("notebookSearch", ws, q)).data;
-    const tab = (id) => '[data-tab="' + id + '"]';
+    const treeRow = (id) => '.nb-tree [id$="-' + id + '"][role=treeitem]';
     const open = async (id) => {
-        await click('.nb-tree [id$="-' + id + '"][role=treeitem]');
+        await click(treeRow(id));
         await see(current + '[data-page-id="' + id + '"]');
+        await see(treeRow(id) + ' [aria-current="page"]');
+    };
+    /** @param id 目录项标识。@param label 要执行的右键操作。 */
+    const treeAction = async (id, label) => {
+        await run(
+            find(treeRow(id)) +
+                '.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:380,clientY:220}))',
+        );
+        const item =
+            'Array.from(document.querySelectorAll("[role=menuitem]")).find(el=>el.innerText.trim()===' +
+            JSON.stringify(label) +
+            ")";
+        await until(() => run("!!" + item), label);
+        await run(item + ".click()");
+        await until(() => run("!" + find("[role=menuitem]")), "目录菜单未关闭");
     };
     const create = async (kind, title) =>
         (await api("notebookChange", { workspaceId: ws, action: "create", parentId: null, kind, title })).data;
-    /** @param id 标签标识。等待保存和卸载都完成。 */
+    /** @param id 笔记标识。等待保存和卸载都完成。 */
     const closePage = async (id) => {
-        await click(tab(id) + " button[aria-label]");
-        await until(() => run("!" + find(tab(id))), "标签未关闭");
+        await click(treeRow(id) + ' button[aria-label^="关闭笔记 "]');
+        await until(() => run("!" + find('.nb-page[data-page-id="' + id + '"]')), "笔记未关闭");
     };
     const sheet = await create("sheet", "原料清单"),
         grid = await create("grid", "任务跟踪"),
@@ -215,6 +230,16 @@ async function check() {
     assert.equal(listCalls, 2);
     await until(() => run('document.activeElement.matches(".ProseMirror")'), "新建文档未获得焦点");
     const doc = Number(await run(find(current) + ".dataset.pageId"));
+    assert.equal(await run('document.querySelector(".nb-work > [role=toolbar]") === null'), true);
+    assert.equal(
+        await run(
+            'document.querySelector(".nb-nav .nb-bar").getBoundingClientRect().bottom === document.querySelector(".nb-page-bar").getBoundingClientRect().bottom',
+        ),
+        true,
+    );
+    await click('button[aria-label="收起目录"]');
+    await click('button[aria-label="展开目录"]');
+    await see(treeRow(doc) + ' [aria-current="page"]');
     await click(save);
     await delay(100);
     assert.deepEqual(await versions(doc), []);
@@ -327,12 +352,13 @@ async function check() {
     assert.equal(tables[0].rows[0].title, "设备清单 203");
     assert.equal(tables[1].rows.length, 0);
     assert.equal(tables[1].name, "第二张表");
-    await click('button[aria-label="在右侧打开"]');
+    await treeAction(grid, "在右侧打开");
     await see('.nb-page[data-side="right"] .fg-toolbar');
     await open(doc);
     assert.equal(await run('document.querySelectorAll(".nb-page:not([data-side=hidden])").length'), 2);
     await screenshot("split");
     await click('button[aria-label="合并分栏"]');
+    await see('.nb-root[data-split="false"] .nb-page[data-side="left"][data-page-id="' + grid + '"]');
     console.log("通过 七种视图、两张数据表、左右分栏");
     await open(mind);
     await until(() => run(find(".nb-map") + '?.innerText.includes("生产节点")'), "导图没有初始化");
@@ -414,8 +440,7 @@ async function check() {
     assert.ok(saved.body.includes("mpimg://notebook/") && !saved.body.includes("data:image/"));
     assert.deepEqual(await lookup("JK550"), [drawing]);
     assert.deepEqual(await lookup("交流柜"), [drawing]);
-    await click(tab(drawing) + " button[aria-label]");
-    await until(() => run("!" + find(tab(drawing))), "画板标签未关闭");
+    await closePage(drawing);
     await open(drawing);
     await until(
         () => inside('document.querySelector(".geDiagramContainer")?.innerText.includes("车间交流柜")'),
@@ -443,7 +468,7 @@ async function check() {
         await input(value);
     };
     const rootSelector = '.nb-root[data-notebook="' + ws + '"]';
-    // 目录里先打开的文档完成保存后，另一个标签仍在等磁盘。此时新输入不能被批量关闭丢弃。
+    // 目录里先打开的文档完成保存后，另一篇笔记仍在等磁盘。此时新输入不能被批量关闭丢弃。
     await open(grid);
     delaySave(grid);
     await chooseView("列表");
@@ -475,11 +500,11 @@ async function check() {
     await typeDoc("关面板期间新开的文档");
     await see(current + " [data-save=dirty]");
     finishSave();
-    await until(async () => (await lookup("关面板期间新开的文档")).includes(late), "新标签输入丢失");
+    await until(async () => (await lookup("关面板期间新开的文档")).includes(late), "新笔记输入丢失");
     await see(rootSelector);
     await closePage(late);
     await open(doc);
-    console.log("通过 关闭时新开的标签保留草稿");
+    console.log("通过 关闭时新开的笔记保留草稿");
     const failing = async (action, label) => {
         const previous = denied;
         await action();
@@ -491,7 +516,8 @@ async function check() {
     };
     rejectId = doc;
     await typeDoc("保留草稿 ");
-    await failing(() => click(tab(doc) + " button[aria-label]"), "关闭标签未等待保存");
+    await see(treeRow(doc) + ' [aria-label="待保存"]');
+    await failing(() => treeAction(doc, "关闭笔记"), "关闭笔记未等待保存");
     await failing(() => click(".gan-tab-close"), "关闭笔记面板未等待保存");
     const destination = join(base, "blocked");
     await failing(async () => assert.equal((await api("changeDataDir", destination)).ok, false), "迁移未等待保存");
@@ -681,8 +707,9 @@ async function check() {
     await until(() => run("!" + find(temp)), "重试后临时区面板未自动关闭");
     assert.deepEqual(await lookup("仅在临时区中"), []);
     assert.equal(await run(find(rootSelector + " " + current) + ".dataset.pageId"), String(sheet));
-    assert.equal(await run(find(rootSelector + " .nb-tabs") + ".children.length"), 4);
-    console.log("通过 工作区切换保留标签、临时区自动关闭失败保护和重试");
+    assert.equal(await run("document.querySelectorAll(" + JSON.stringify(rootSelector + " .nb-page") + ").length"), 4);
+    await see(rootSelector + " " + treeRow(sheet) + ' [aria-current="page"]');
+    console.log("通过 工作区切换保留已打开的笔记、临时区自动关闭失败保护和重试");
     await open(doc);
     await typeDoc("退出保护 ");
     let quitting = false;

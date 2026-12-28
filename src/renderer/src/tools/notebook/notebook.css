@@ -5,8 +5,6 @@
 .nb-body,
 .nb-surface,
 .nb-fit,
-.nb-tabs,
-.nb-tab,
 .nb-result,
 .nb-link-row,
 .nb-loading {
@@ -61,6 +59,8 @@
 .nb-root .nb-bar {
     flex: none;
     min-width: 0;
+    height: auto;
+    min-height: var(--size-scope-row);
     padding-inline: var(--space-md);
     gap: var(--space-sm);
     border-bottom: 1px solid var(--line);
@@ -176,47 +176,6 @@ button.nb-result:enabled:hover {
 .nb-folder {
     color: var(--warning);
 }
-.nb-tabs {
-    flex: 1;
-    align-self: stretch;
-    align-items: center;
-    gap: var(--space-xs);
-    overflow-x: auto;
-    overscroll-behavior: contain;
-    --scrollbar-size: var(--space-md);
-}
-.nb-tab {
-    flex: 0 1 auto;
-    min-width: min(108px, 100%);
-    max-width: min(190px, 100%);
-    align-items: center;
-    border-radius: var(--radius);
-    padding: 2px var(--space-xs) 2px 2px;
-    color: var(--muted-foreground);
-}
-.nb-tab[data-visible="true"] {
-    background: var(--state-selected-inactive);
-    color: var(--foreground);
-}
-.nb-tab[data-current="true"] {
-    background: var(--state-selected);
-    color: var(--state-selected-foreground);
-    box-shadow: inset 0 -2px var(--state-selected-marker);
-}
-.nb-tab-title {
-    flex: 1;
-    min-width: 0;
-    justify-content: flex-start;
-    color: inherit;
-    padding-inline: var(--space-sm);
-}
-.nb-tab i {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--primary);
-    flex: none;
-}
 .nb-pages {
     /* 分栏给每侧的工具按钮留足一行，停靠区更窄时仍给分隔条留出拖动空间。 */
     --nb-page-min: min(160px, 44%);
@@ -236,13 +195,11 @@ button.nb-result:enabled:hover {
 .nb-page[data-side="right"] {
     grid-column: 3;
 }
-/* 分栏时用标记线区分键盘操作的目标，单栏由标签指示当前页。 */
+/* 分栏时用标记线区分键盘操作的目标。 */
 .nb-root[data-split="true"] .nb-page[data-active="true"] .nb-page-bar {
     box-shadow: inset 2px 0 var(--state-selected-marker);
 }
 .nb-root .nb-page-bar {
-    height: auto;
-    min-height: var(--size-toolbar);
     padding-block: var(--space-xs);
     flex-wrap: wrap;
     row-gap: var(--space-xs);
