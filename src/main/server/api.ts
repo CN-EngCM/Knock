@@ -17,6 +17,7 @@ import { killSession, readTermConfig, resizeSession, sessionGeneration, spawnSes
 import { scanShortcuts, type Shortcut } from "./shortcuts";
 import { getSetting, setSetting } from "./util/settings";
 import { dataDir } from "./util/dataDir";
+import { checkExistingDataDir } from "./util/existingDataDir";
 import { confirmApiDiscard, withNativeDialog } from "./util/nativeDialog";
 import { countRequests, finishCollectionSaves, loadCollection, saveCollection } from "./apiCollection";
 import { clearHttpRuns, releaseHttpRun, sendHttpRequest, type HttpErrorReason } from "./httpRequest";
@@ -76,7 +77,7 @@ import { wifiSaveSchema } from "./schemas";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { cp, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
     aiChatSchema,
     aiChatStopSchema,
@@ -174,7 +175,7 @@ export type ApiError =
     | { kind: "youdao"; code: string } // 有道接口错误：code 为官方 errorCode，或 network（连不上/超时/响应异常）
     | { kind: "ai"; status?: number } // LLM 上游错误：status=HTTP 状态码，缺省=网络层失败或首字节超时
     | { kind: "not-configured" } // 翻译密钥未配置（settings 表缺 youdaoAppKey/youdaoAppSecret）
-    | { kind: "data-dir"; reason: "same" | "occupied" | "failed" }; // 数据目录迁移：same=与当前相同；occupied=目标非空；failed=备份/校验失败（旧数据未动，可重试）
+    | { kind: "data-dir"; reason: "same" | "occupied" | "missing" | "unavailable" | "invalid" | "failed" };
 
 /** 统一返回形状：可预期错误走 error 分支（判别联合），不靠抛异常 */
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiError };
@@ -289,8 +290,11 @@ export interface MpApi {
     // ── 数据目录（设置页展示与迁移）：目录由默认根下的指针文件决定（dataLocation.ts）──
     /** dir = 当前生效数据目录；isDefault = 是否就在默认根（决定「恢复默认」按钮显隐） */
     getDataDir(): Promise<ApiResult<{ dir: string; isDefault: boolean }>>;
-    /** 迁移数据目录，null 恢复默认。迁移成功时重启，取消时返回 ok，失败返回 error。 */
-    changeDataDir(target: string | null): Promise<ApiResult<null>>;
+    /** @param target 目标目录，迁移时传 null 恢复默认。
+     * @param mode 迁移当前数据或直接使用已有库。
+     * @returns 成功时重启，取消时返回 ok，失败返回 error。
+     */
+    changeDataDir(target: string | null, mode?: "migrate" | "existing"): Promise<ApiResult<null>>;
     // ── 有道翻译（工具 translate）：请求在主进程发（渲染进程直连被 CORS 拦，密钥也不进渲染包）；
     //    密钥存 settings 表，每次翻译现读现签，设置页改完即生效 ──
     translate(input: TranslateInput): Promise<ApiResult<TranslateResult>>;
@@ -800,24 +804,34 @@ export const apiHandlers: ApiHandlers = {
         return { ok: true, data: { dir, isDefault: samePath(dir, defaultDataRoot()) } };
     },
 
-    // ── 数据目录迁移（null = 恢复默认）──
-    // 为什么不关库再复制：全仓只有一个 db 连接，关掉后所有 IPC 处理器都会打到死
-    // 连接上。改用 better-sqlite3 的在线备份 db.backup()——对 WAL 活跃写入也能
-    // 产出一致快照，且失败只影响目标副本，旧库毫发无损。
-    changeDataDir: async (target) => {
-        const v = guard(changeDataDirSchema, { target });
-        if (!v) return badRequest;
+    // ── 数据目录切换：两种操作都要在重启前收齐当前页面的保存结果 ──
+    changeDataDir: async (target, mode) => {
+        const v = guard(changeDataDirSchema, { target, mode });
+        if (!v || (v.mode === "existing" && (!v.target || !isAbsolute(v.target)))) return badRequest;
         const oldDir = dataDir();
         // 入口先 resolve 归一化：相同性判断、指针写入、清理都基于统一形式
         const dest = resolve(v.target ?? defaultDataRoot());
         if (samePath(dest, oldDir)) return { ok: false, error: { kind: "data-dir", reason: "same" } };
-        // 目标准入：自定义目录须「空或不存在」；默认根只要求没有旧 mypage.db
-        //（它常混有 Electron 历史杂项，严格空判会让「恢复默认」永远失败）
-        if (!canAcceptAsDataDir(dest)) return { ok: false, error: { kind: "data-dir", reason: "occupied" } };
+        if (v.mode === "migrate" && !canAcceptAsDataDir(dest))
+            return { ok: false, error: { kind: "data-dir", reason: "occupied" } };
         if (!(await flushBookWindow())) return { ok: false, error: { kind: "data-dir", reason: "failed" } };
         if (!confirmApiDiscard("migrate")) return { ok: true, data: null };
         if (!(await finishCollectionSaves())) return { ok: false, error: { kind: "data-dir", reason: "failed" } };
 
+        // 已有目录不能进入迁移的复制和失败清理流程。校验到写指针之间不再等待其他操作。
+        if (v.mode === "existing") {
+            const reason = checkExistingDataDir(dest);
+            if (reason) return { ok: false, error: { kind: "data-dir", reason } };
+            try {
+                writePointer(dest);
+            } catch (error) {
+                console.error("[changeDataDir] switch failed:", error);
+                return { ok: false, error: { kind: "data-dir", reason: "failed" } };
+            }
+            return restartAfterDataDirChange();
+        }
+
+        // 迁移使用在线备份，保持当前连接可用并取得包含 WAL 写入的一致快照。
         try {
             mkdirSync(dest, { recursive: true });
             const destDb = join(dest, DB_NAME);
@@ -862,21 +876,7 @@ export const apiHandlers: ApiHandlers = {
             return { ok: false, error: { kind: "data-dir", reason: "failed" } };
         }
 
-        // 切换完成：关掉旧连接（全仓首次 close，此后旧连接已死）→ 删旧目录数据。
-        // 只删具名文件，默认根处的指针文件天然不受影响。指针已写，清理失败忽略——
-        // 残留只是垃圾不是错误源，无论成败都必须重启到新目录
-        try {
-            db.close();
-            removeDataFiles(oldDir);
-        } catch (e) {
-            console.error("[changeDataDir] old db close/cleanup failed:", e);
-        }
-        // app.exit 不等待 Chromium 定时写盘，重启前主动保存会话。
-        await flushBrowserData();
-        clearHttpRuns();
-        app.relaunch();
-        app.exit(0);
-        return { ok: true, data: null }; // exit(0) 立即生效，实际到不了这里
+        return restartAfterDataDirChange(oldDir);
     },
 
     // ── 有道翻译：失败原因按 youdao(code)/not-configured 交给前端行内释义，不抛异常 ──
@@ -1073,6 +1073,25 @@ export const apiHandlers: ApiHandlers = {
         return noteOpenImage(v.id);
     },
 };
+
+/**
+ * @param migratedFrom 仅迁移完成后传入已备份的来源目录。直接切换时两边的文件都保留。
+ * @returns 指针已生效，即使清理失败也要重启到新目录。
+ */
+async function restartAfterDataDirChange(migratedFrom?: string): Promise<ApiResult<null>> {
+    try {
+        db.close();
+        if (migratedFrom) removeDataFiles(migratedFrom);
+    } catch (error) {
+        console.error("[changeDataDir] old db close/cleanup failed:", error);
+    }
+    // app.exit 不等待 Chromium 定时写盘，重启前主动保存会话。
+    await flushBrowserData();
+    clearHttpRuns();
+    app.relaunch();
+    app.exit(0);
+    return { ok: true, data: null };
+}
 
 // 别名读回：只返回有值的键（未设置/被清空的工具不出现）
 function readToolAliases(): ToolAliases {

@@ -341,10 +341,12 @@ export const pickFileSchema = z.object({
     defaultPath: z.string().max(1000).optional(),
 });
 
-// 数据目录迁移（设置页「数据目录」行）：target 为 null = 恢复默认位置。
-// 路径只限长不做字符白名单——存在性 / 是否为空由主进程按真实文件系统校验。
+// 路径是否可用由主进程按真实文件系统校验。
 export const changeDataDirSchema = z.object({
+    /** 迁移时传 null 表示恢复默认位置。 */
     target: z.string().trim().min(1).max(1000).nullable(),
+    /** 使用已有库只切换指针，不执行文件迁移。 */
+    mode: z.enum(["migrate", "existing"]).default("migrate"),
 });
 
 // ── 有道文本翻译（工具 translate）──

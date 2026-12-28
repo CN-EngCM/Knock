@@ -29,7 +29,10 @@
 
 启动时会恢复上次的窗口大小、位置和最大化状态。保存的位置让顶栏无法在当前屏幕上操作时，窗口会移到主屏中央，必要时缩小到主屏可用范围内。
 
-数据默认存放在 `%APPDATA%\Knock\`（macOS/Linux 对应 Application Support / .config 下的 `Knock`），内含 `mypage.db`。首次启动可选位置，之后可在设置页更改并自动迁移。迁移时，已有图库图片留在原目录的 `gallery/` 下，分组、标签和收藏记录随 `mypage.db` 迁移。
+数据默认存放在 `%APPDATA%\Knock\`（macOS/Linux 对应 Application Support / .config 下的 `Knock`）。首次启动可选位置，之后可在「设置 → 基础设置 → 数据目录」切换。
+
+- **使用已有数据目录**：首次启动和设置页都可以选择包含 `mypage.db` 的文件夹。敲敲检查数据库后直接在所选目录读写，不复制、合并或删除两边的数据。从设置页切换时会重启。换电脑时，先把完整备份复制到新电脑的常用位置，再选择这个副本，保留原始备份。
+- **迁移到新目录**：在设置页选择空文件夹，将当前数据库、图标、便签图片和笔记附件搬到新位置。已有图库图片留在原目录的 `gallery/` 下，分组、标签和收藏记录随 `mypage.db` 迁移。需要把当前数据搬回默认位置时，使用「恢复默认」。
 
 浏览器缓存、网页登录状态和本地存储固定在本机的 Electron 应用目录下（Windows 为 `%APPDATA%\Knock\browser-data\`），不随数据目录迁移。
 
@@ -103,6 +106,7 @@ pnpm install      # postinstall 会自动把 better-sqlite3 对齐到 Electron A
 pnpm dev          # 界面热更新；主进程改动自动重启；预加载脚本改动自动刷新页面
 pnpm typecheck    # TS 类型检查
 pnpm build        # 构建主程序、预加载和渲染进程
+pnpm exec electron tests/scripts/data-dir-window-check.mjs  # 在隔离目录检查首次打开和切换已有数据目录
 node tests/scripts/notebook-check.cjs                   # 校验目录、检索、版本、回收站、附件和迁移
 pnpm exec electron tests/scripts/notebook-window-check.mjs  # 在构建产物中检查五类笔记和失败时的草稿保护
 pnpm exec electron tests/scripts/screenshot-check.cjs  # 用合成图检查选区、长图、标注、贴图、离线识字和扫码

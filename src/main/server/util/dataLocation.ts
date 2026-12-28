@@ -1,4 +1,14 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+    cpSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -63,7 +73,16 @@ function legacyPointerPath(): string {
 /** @param dir 引导或迁移成功后生效的业务数据目录。 */
 export function writePointer(dir: string): void {
     mkdirSync(defaultDataRoot(), { recursive: true });
-    writeFileSync(pointerPath(), JSON.stringify({ dir }));
+    // 先写完再替换，磁盘空间不足时仍能按原指针打开当前数据库。
+    const file = pointerPath();
+    const temp = `${file}.${process.pid}.tmp`;
+    try {
+        writeFileSync(temp, JSON.stringify({ dir }));
+        renameSync(temp, file);
+    } catch (error) {
+        rmSync(temp, { force: true });
+        throw error;
+    }
 }
 
 /** 路径等同判断：resolve 归一化后比较；Windows 文件系统大小写不敏感，一并折掉 */

@@ -43,7 +43,7 @@ const THEME_OPTIONS: ReadonlyArray<{ id: ThemeId; labelKey: "theme.dark" | "them
 ];
 
 type Props = {
-    /** 数据目录迁移期间，设置弹窗保持打开。 */
+    /** 切换数据目录期间，设置弹窗保持打开。 */
     migrating: boolean;
     /** 通知弹窗暂时停止接收新的编辑和关闭动作。 */
     onMigrating: (pending: boolean) => void;
@@ -100,7 +100,7 @@ export function BasicSection({
     // clipSec 是已落库的值（null = 尚未读到），clipSecEdit 是输入框编辑态
     const [clipSec, setClipSec] = useState<number | null>(null);
     const [clipSecEdit, setClipSecEdit] = useState("5");
-    // 数据目录（null = 尚未拉取）；迁移是「搬库 → 重启」的长流程，pending 防重复触发
+    // 切换目录需要重启，等待期间禁止重复触发。
     const [dataDirInfo, setDataDirInfo] = useState<{ dir: string; isDefault: boolean } | null>(null);
 
     useEffect(() => {
@@ -237,42 +237,33 @@ export function BasicSection({
         }
     }
 
-    /** 数据目录迁移失败提示：data-dir 按原因给文案，其余通用 */
+    /** @param e 数据目录错误按原因提示，其余错误使用通用文案。 */
     function dataDirErrorToast(e: ApiError) {
-        if (e.kind === "data-dir") {
-            const key =
-                e.reason === "same"
-                    ? "settings.dataDir.err.same"
-                    : e.reason === "occupied"
-                      ? "settings.dataDir.err.occupied"
-                      : "settings.dataDir.err.failed";
-            toast({ title: t(key), variant: "error" });
-        } else {
-            toast({ title: t("toast.error"), variant: "error" });
-        }
+        const title = e.kind === "data-dir" ? t(`settings.dataDir.err.${e.reason}`) : t("toast.error");
+        toast({ title, variant: "error" });
     }
 
-    /** @param target 目标目录，null 恢复默认。
-     * @returns 成功时重启，用户选择返回编辑或迁移失败时解除等待。
+    /** @param action 直接使用已有目录、迁移到新目录或迁移回默认位置。
+     * @returns 成功时重启，取消选择或操作失败时保留当前目录。
      */
-    async function changeDataDir(target: string | null) {
-        onMigrating(true);
+    async function changeDataDir(action: "existing" | "migrate" | "reset") {
         try {
+            let target: string | null = null;
+            if (action !== "reset") {
+                const picked = await api.pickDirectory();
+                if (!picked.ok) return dataDirErrorToast(picked.error);
+                if (picked.data === null) return;
+                target = picked.data;
+            }
+            onMigrating(true);
             await waitForApiSaves();
-            const r = await api.changeDataDir(target);
+            const r = await api.changeDataDir(target, action === "existing" ? "existing" : "migrate");
             if (!r.ok) dataDirErrorToast(r.error);
         } catch {
             toast({ title: t("toast.error"), variant: "error" });
         } finally {
             onMigrating(false);
         }
-    }
-
-    /** [更改…]：先弹原生目录框，取消则不动 */
-    async function pickAndChangeDataDir() {
-        const picked = await api.pickDirectory();
-        if (!picked.ok || picked.data === null) return;
-        await changeDataDir(picked.data);
     }
 
     return (
@@ -498,39 +489,50 @@ export function BasicSection({
             </section>
             <section className="grid min-w-0 gap-3 pb-5 last:pb-0">
                 <h3 className="text-sm font-semibold">{t("settings.group.data")}</h3>
-                <FormRow>
+                <FormRow className="items-start">
                     <FieldLabel>{t("settings.dataDir")}</FieldLabel>
                     {migrating ? (
-                        <span className="text-xs text-dim-foreground">{t("settings.dataDir.migrating")}</span>
+                        <span className="text-xs text-dim-foreground">{t("settings.dataDir.changing")}</span>
                     ) : dataDirInfo === null ? (
                         <Spinner decorative className="size-3.5 text-dim-foreground" />
                     ) : (
-                        <span className="flex min-h-(--size-control-md) min-w-0 items-center gap-2">
-                            {/** 数据迁移前要能核对完整路径。 */}
-                            <span className="min-w-0 flex-1 select-text break-all font-mono text-xs text-muted-foreground">
+                        <div className="flex min-w-0 flex-col gap-2">
+                            <span className="select-text break-all font-mono text-xs leading-5 text-muted-foreground">
                                 {dataDirInfo.dir}
                             </span>
-                            <Button
-                                type="button"
-                                appearance="standard"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => void pickAndChangeDataDir()}
-                            >
-                                {t("settings.dataDir.change")}
-                            </Button>
-                            {!dataDirInfo.isDefault && (
+                            <div className="flex flex-wrap gap-2">
                                 <Button
                                     type="button"
                                     appearance="standard"
                                     variant="outline"
                                     size="sm"
-                                    onClick={() => void changeDataDir(null)}
+                                    onClick={() => void changeDataDir("existing")}
                                 >
-                                    {t("settings.dataDir.reset")}
+                                    {t("settings.dataDir.existing")}
                                 </Button>
-                            )}
-                        </span>
+                                <Button
+                                    type="button"
+                                    appearance="standard"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => void changeDataDir("migrate")}
+                                >
+                                    {t("settings.dataDir.change")}
+                                </Button>
+                                {!dataDirInfo.isDefault && (
+                                    <Button
+                                        type="button"
+                                        appearance="standard"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => void changeDataDir("reset")}
+                                    >
+                                        {t("settings.dataDir.reset")}
+                                    </Button>
+                                )}
+                            </div>
+                            <FieldDescription>{t("settings.dataDir.hint")}</FieldDescription>
+                        </div>
                     )}
                 </FormRow>
 

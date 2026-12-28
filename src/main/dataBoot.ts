@@ -12,11 +12,12 @@ import {
     upgradeLegacyData,
     writePointer,
 } from "./server/util/dataLocation";
+import { checkExistingDataDir } from "./server/util/existingDataDir";
 
 // ── 启动引导：开库前确定数据目录 ──
 // server 侧模块在 import 求值链上同步打开 SQLite，因此本文件必须先于
 // await import("./app") 执行（index.ts 的 whenReady 里编排）；
-// 首次引导只创建空库文件，SQLite 仍由后续 app.ts 的导入链统一初始化。
+// 引导阶段对已有库只做只读检查，SQLite 由后续 app.ts 的导入链统一初始化。
 //
 // 弹窗文案内联双语（app.getLocale() 判断），不 import src/renderer/src/i18n——那是渲染层的东西。
 
@@ -55,7 +56,41 @@ function selectInitialDataDir(dir: string): void {
     }
 }
 
-/** 首次引导：数据存哪里？[使用默认位置] / [选择文件夹…]（Esc / 关闭 = 默认） */
+/**
+ * @param zh 原生引导对话框是否使用中文。
+ * @returns 选到可用数据库并写入指针时返回 true，取消或选错时回到上一级。
+ */
+async function chooseExistingDataDir(zh: boolean): Promise<boolean> {
+    const picked = await dialog.showOpenDialog({
+        title: zh ? "选择包含 mypage.db 的数据目录" : "Choose the data directory containing mypage.db",
+        properties: ["openDirectory"],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return false;
+    const target = resolve(picked.filePaths[0]);
+    const reason = checkExistingDataDir(target);
+    if (!reason) {
+        writePointer(target);
+        return true;
+    }
+    const messages = {
+        missing: zh ? "请选择包含 mypage.db 的文件夹。" : "Choose a folder containing mypage.db.",
+        unavailable: zh
+            ? "请检查目录和 mypage.db 的读写权限。"
+            : "Check read and write access to the folder and mypage.db.",
+        invalid: zh
+            ? "无法读取有效的敲敲数据库，请检查 mypage.db。"
+            : "Could not read a valid Knock database. Check mypage.db.",
+    };
+    await dialog.showMessageBox({
+        type: "warning",
+        message: messages[reason],
+        buttons: [zh ? "好" : "OK"],
+        noLink: true,
+    });
+    return false;
+}
+
+/** @param zh 首次引导使用的语言。关闭引导时使用默认位置。 */
 async function firstBoot(zh: boolean): Promise<void> {
     // 此刻窗口还没建，dialog 没有父窗口——macOS 不会自动把应用带到前台，
     // 弹窗会藏在其他应用后面像「没反应」，先抢一次焦点（Windows 无感）
@@ -66,11 +101,12 @@ async function firstBoot(zh: boolean): Promise<void> {
             type: "question",
             message: zh ? "数据将存放在哪里？" : "Where should your data be stored?",
             detail: zh
-                ? "之后可在 设置 → 数据目录 中更改。"
-                : "You can change this later in Settings → Data directory.",
+                ? "已有备份可直接选择包含 mypage.db 的文件夹。之后可在设置中切换数据目录。"
+                : "To use a backup, select the folder containing mypage.db. You can switch directories later in Settings.",
             buttons: [
                 zh ? `使用默认位置（${root}）` : `Use default location (${root})`,
-                zh ? "选择文件夹…" : "Choose folder…",
+                zh ? "选择新数据目录" : "Choose a new data directory",
+                zh ? "使用已有数据目录" : "Use existing data directory",
             ],
             cancelId: 0, // Esc / 关闭视为选默认
             noLink: true,
@@ -80,6 +116,10 @@ async function firstBoot(zh: boolean): Promise<void> {
         if (response === 0) {
             selectInitialDataDir(root);
             return;
+        }
+        if (response === 2) {
+            if (await chooseExistingDataDir(zh)) return;
+            continue;
         }
 
         const picked = await dialog.showOpenDialog({ properties: ["openDirectory"] });
@@ -154,24 +194,6 @@ async function recoverUnavailable(zh: boolean, dir: string): Promise<boolean> {
             return true;
         }
 
-        const picked = await dialog.showOpenDialog({ properties: ["openDirectory"] });
-        // 取消回到上面的提示框，用户仍可选「退出」
-        if (picked.canceled || !picked.filePaths[0]) continue;
-        const target = resolve(picked.filePaths[0]);
-
-        if (!existsSync(join(target, DB_NAME))) {
-            await dialog.showMessageBox({
-                type: "warning",
-                message: zh
-                    ? "所选文件夹里没有 mypage.db，请重新选择。"
-                    : "No mypage.db in the selected folder — pick again.",
-                buttons: [zh ? "好" : "OK"],
-                noLink: true,
-            });
-            continue;
-        }
-
-        writePointer(target);
-        return true;
+        if (await chooseExistingDataDir(zh)) return true;
     }
 }
