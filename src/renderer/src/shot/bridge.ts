@@ -4,6 +4,8 @@ declare global {
     interface Window {
         /** 截图窗口没有访问主界面业务数据的权限。 */
         shot: ShotBridge;
+        /** 页面解析时已发出的初始化请求，渲染入口接收后清空。 */
+        shotStart?: Promise<ShotResult>;
     }
 }
 

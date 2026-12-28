@@ -1,50 +1,65 @@
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { createRoot } from "react-dom/client";
-import { I18nProvider } from "@/i18n";
+import type { ReactNode } from "react";
+import { I18nProvider, type MessageKey } from "@/i18n";
 import { useI18n } from "@/i18n/useI18n";
 import type { ShotStart } from "../../../main/shot/protocol";
-import { ImageReader } from "./ImageReader";
 import { Editor } from "./Editor";
-import { PinView } from "./PinView";
 import { send } from "./bridge";
 import "../index.css";
 import "./shot.css";
 
-/** @param start 主进程交给本窗口的任务。 @returns 与主工作区完全独立的视图。 */
-function Shot({ start }: { start: ShotStart }) {
+/** @param props 窗口标题与内容。 @returns 与主工作区独立的窗口视图。 */
+function Shot({ title, children }: { title: MessageKey; children: ReactNode }) {
     const { t } = useI18n();
-    const { mode } = start.view;
-    document.title = t(
-        mode === "edit"
-            ? "shot.editor"
-            : mode === "pin"
-              ? "shot.pin"
-              : mode === "image"
-                ? "shot.image"
-                : "shot.capture",
-    );
-    if (mode === "image") return <ImageReader start={start} />;
-    if (start.view.mode === "pin") return <PinView png={start.view.png} />;
-    return <Editor start={start} />;
+    document.title = t(title);
+    return children;
 }
 
-void send({ op: "init" }).then(({ start }) => {
+/** @param start 本窗口的任务。 @returns 截图首帧无需加载贴图、识字和工具提示组件。 */
+async function content(start: ShotStart) {
+    const { view } = start;
+    if (view.mode === "capture" || view.mode === "edit") {
+        return (
+            <Shot title={view.mode === "capture" ? "shot.capture" : "shot.editor"}>
+                <Editor start={start} />
+            </Shot>
+        );
+    }
+    window.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) void send({ op: "close" });
+    });
+    const tooltip = import("@/components/ui/tooltip");
+    if (view.mode === "pin") {
+        const [{ TooltipProvider }, { PinView }] = await Promise.all([tooltip, import("./PinView")]);
+        return (
+            <Shot title="shot.pin">
+                <TooltipProvider>
+                    <PinView png={view.png} />
+                </TooltipProvider>
+            </Shot>
+        );
+    }
+    const [{ TooltipProvider }, { ImageReader }] = await Promise.all([tooltip, import("./ImageReader")]);
+    return (
+        <Shot title="shot.image">
+            <TooltipProvider>
+                <ImageReader start={start} />
+            </TooltipProvider>
+        </Shot>
+    );
+}
+
+/** 取走页面加载期间请求的画面，让全局对象尽早释放原图。 */
+async function mount() {
+    const { start } = (await window.shotStart) ?? {};
+    delete window.shotStart;
     if (!start) {
         window.close();
         return;
     }
     document.body.dataset.mode = start.view.mode;
-    // 编辑器还需要用 Esc 结束输入或取消选中的标注，由编辑器自己处理。
-    if (start.view.mode === "pin" || start.view.mode === "image") {
-        window.addEventListener("keydown", (event) => {
-            if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) void send({ op: "close" });
-        });
-    }
-    createRoot(document.getElementById("root")!).render(
-        <I18nProvider>
-            <TooltipProvider>
-                <Shot start={start} />
-            </TooltipProvider>
-        </I18nProvider>,
-    );
-});
+    const view = await content(start);
+    createRoot(document.getElementById("root")!).render(<I18nProvider>{view}</I18nProvider>);
+}
+
+void mount().catch(() => send({ op: "close" }));

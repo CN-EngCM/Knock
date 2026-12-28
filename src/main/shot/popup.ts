@@ -24,8 +24,8 @@ export interface Popup {
     show: () => void;
     /** 首帧就绪后才允许调用方丢弃原图。 */
     shown: Promise<boolean>;
-    /** 初始化时传给窗口的画面。 */
-    view: ShotInit;
+    /** 定格完成前只加载遮罩页面，不向渲染进程发送空画面。 */
+    view: ShotInit | { mode: "pending" };
     /** 编辑或识字期间隐藏的来源贴图，窗口关闭后恢复。 */
     original?: BrowserWindow;
     /** 贴图正在打开的标注或识字窗口，按键连发时只交接一次。 */
@@ -50,11 +50,15 @@ function insetPin(box: Rect, inset: number): Rect {
 }
 
 /** @param view 截图窗口用途。 @param position 遮罩的精确边界或贴图的目标位置。 @param original 重新标注的贴图。 @returns 首帧就绪后才展示的窗口。 */
-export function createPopup(view: ShotInit, position?: Rect, original?: BrowserWindow): Popup {
+export function createPopup(
+    view: Exclude<Popup["view"], { mode: "capture" }>,
+    position?: Rect,
+    original?: BrowserWindow,
+): Popup {
     const pointer = screen.getCursorScreenPoint();
     const on = screen.getDisplayNearestPoint(position ?? pointer);
     const area = on.workArea;
-    const overlay = view.mode === "capture" || view.mode === "quick";
+    const overlay = view.mode === "pending";
     const windowsOverlay = overlay && process.platform === "win32";
     const pin = view.mode === "pin";
     let width = Math.min(area.width, view.mode === "image" ? 920 : 1100),
@@ -89,7 +93,7 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
         show: false,
         autoHideMenuBar: true,
         frame: !overlay && !pin,
-        // Windows 在透明状态下打开遮罩，等各屏首帧就绪后直接显示，跳过窗口动画。
+        // Windows 定格后先以透明状态显示遮罩，等各屏首帧就绪后再恢复，跳过窗口动画。
         opacity: windowsOverlay ? 0 : 1,
         skipTaskbar: overlay || pin,
         hasShadow: !overlay && !pin,
@@ -115,7 +119,6 @@ export function createPopup(view: ShotInit, position?: Rect, original?: BrowserW
             if (process.platform === "darwin")
                 win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
             win.setBounds(windowBounds);
-            if (windowsOverlay) win.showInactive();
             if (overlay && process.platform === "darwin") win.setWindowButtonVisibility(false);
         } catch (error) {
             // 此时尚未登记窗口，调用方无法代为清理。

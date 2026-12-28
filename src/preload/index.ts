@@ -48,9 +48,9 @@ if (process.isMainFrame && process.argv.includes("--knock-shot")) {
     contextBridge.exposeInMainWorld("knock", {
         /** @param lang 系统菜单使用与主窗口相同的语言。 */
         setMenuLang: (lang: string): void => ipcRenderer.send("mp:menu-lang", lang),
-        /** @param callback 录制框收到敲敲自己已占用的组合键。 @returns 停止录制并恢复热键。 */
-        recordShotKey: (callback: (key: string) => void) => {
-            const listener = (_event: unknown, key: string) => callback(key);
+        /** @param callback 再次按下当前截图键时结束录制。 @returns 停止录制并恢复热键。 */
+        recordShotKey: (callback: () => void) => {
+            const listener = () => callback();
             ipcRenderer.on("mp:shot-key", listener);
             ipcRenderer.send("mp:record-shot-key", true);
             return () => {

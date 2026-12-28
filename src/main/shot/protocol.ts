@@ -33,7 +33,7 @@ export interface Target extends Rect {
 export type ShotInit =
     | (ScreenPixels & {
           /** 每个屏幕一张遮罩，共用同一次定格的原图。 */
-          mode: "capture" | "quick";
+          mode: "capture";
           /** 当前遮罩所在屏的索引。 */
           index: number;
           /** 本次选区同步频道，各次截图互相隔离。 */
@@ -83,7 +83,6 @@ const png = z
 export const shotOp = z.discriminatedUnion("op", [
     z.object({ op: z.literal("init") }),
     z.object({ op: z.literal("ready") }),
-    z.object({ op: z.literal("quickRead") }),
     z.object({ op: z.literal("close"), completed: z.boolean().optional() }),
     z.object({ op: z.literal("screen"), index: z.number().int().nonnegative() }),
     z.object({ op: z.literal("pinOutput"), action: z.enum(["copy", "save", "image", "edit"]) }),

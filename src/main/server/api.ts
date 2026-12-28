@@ -161,7 +161,7 @@ import {
 
 export type ApiError =
     | { kind: "notebook"; reason: "duplicate" | "revision" | "storage" | "attachment" } // 目录重名、修订冲突、存储或附件读写失败
-    | { kind: "shot"; reason: "busy" | "empty" | "permission" | "failed" } // 截图窗口、剪贴板和本机偏好错误
+    | { kind: "shot"; reason: "busy" | "permission" | "failed" } // 截图窗口和本机偏好错误
     | { kind: "http"; reason: HttpErrorReason } // API 测试的连接、凭据或本地读写失败，HTTP 错误状态保留在响应中
     | { kind: "wifi"; code: string; detail: number }
     | { kind: "bad-request" } // 入参校验失败
@@ -195,7 +195,7 @@ ensureSeeded();
 ensureWorkspacesSeeded();
 
 export interface MpApi {
-    /** @returns 截图偏好和本次未注册成功的快捷键。 */
+    /** @returns 截图偏好和全局快捷键冲突状态。 */
     getShotSettings(): Promise<ApiResult<ShotSettings>>;
     /** @param config 完整设置。 @returns 实际生效的设置。 */
     setShotSettings(config: ShotConfig): Promise<ApiResult<ShotSettings>>;

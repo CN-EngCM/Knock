@@ -534,8 +534,6 @@ export const en: Record<MessageKey, string> = {
     // ── quick launch list ──
     "tools.home": "Tools home",
     "home.title": "Toolbox",
-    "home.quickKeys": "Launch a tool",
-    "shortcut.toolNumber": "Open the numbered tool on the toolbox home screen when the search box is empty.",
     "home.kbd.search": "search",
     "home.kbd.select": "Select",
     "home.kbd.open": "open",

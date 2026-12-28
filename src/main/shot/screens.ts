@@ -76,9 +76,12 @@ async function captureMacCursor(rect: Rect): Promise<Buffer> {
     }
 }
 
-/** @param cursor 是否包含鼠标。 @param region 长图只需要匹配框中的像素。 @returns 与每个相交显示器对应的原始帧。 */
-export async function captureScreens(cursor: boolean, region?: Rect): Promise<Frame[]> {
-    const displays = screen.getAllDisplays();
+/** @param cursor 是否包含鼠标。 @param region 长图只需要匹配框中的像素。 @param displays 与遮罩一一对应的显示器，滚动采样使用当前布局。 @returns 与每个相交显示器对应的原始帧。 */
+export async function captureScreens(
+    cursor: boolean,
+    region?: Rect,
+    displays = screen.getAllDisplays(),
+): Promise<Frame[]> {
     const parts = displays.flatMap((display, index) => {
         const bounds = region ? intersection(display.bounds, region) : display.bounds;
         return bounds ? [{ display, index, bounds, scale: display.scaleFactor }] : [];

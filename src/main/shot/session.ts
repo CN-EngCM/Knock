@@ -1,3 +1,4 @@
+/// <reference lib="es2024.arraybuffer" />
 import { BrowserWindow, clipboard, dialog, ipcMain, screen, shell, systemPreferences } from "electron";
 import { randomUUID } from "node:crypto";
 import type { ApiResult } from "../server/api";
@@ -10,19 +11,19 @@ import { shotOp, type ShotOp, type ShotResult, type Rect, type Frame } from "./p
 import { captureScreens, controlTargets, scrollScreen, windowTargets } from "./screens";
 import { stopControls } from "./controls";
 import { createPopup, handoff, label, outputImage, pinOperation, popups, restorePins, type Popup } from "./popup";
-import { initShotKeys, releaseShotKeys, shotSettings } from "./preferences";
+import { initShotKey, releaseShotKey, shotSettings } from "./preferences";
 
 let main: BrowserWindow;
 let onCaptureEnd: () => void;
 interface Capture {
-    /** 只在本轮截图会话中保留完整原图。 */
+    /** 跨屏合成需要的原图，单屏在首帧就绪后即可释放。 */
     frames: Frame[];
+    /** 遮罩可能先载入，初始化请求等本轮所有屏幕完成定格。 */
+    frozen?: Promise<void>;
     /** 同一桌面每屏一个窗口，任一窗退出时整组释放。 */
     layers: Set<Popup>;
     /** 所有屏幕都绘制好后再同时显示。 */
     ready: Set<Popup>;
-    /** 只有首先确认快速选区的那块屏幕能写入文字。 */
-    reader?: Popup;
     /** 从工具箱隐藏的主窗口，钉住或取消时恢复。 */
     hidden: boolean;
     /** 首帧超时才取消，正常显示和关闭时都及时释放对全屏图的引用。 */
@@ -37,6 +38,16 @@ export function capturing(): boolean {
     return !!active;
 }
 
+/** @param current 主进程不再需要提供跨屏原图的截图会话。 */
+function releaseFrames(current: Capture): void {
+    // 每张 GDI 位图独占一块缓冲区，及时释放，避免连续截图时等待下一轮垃圾回收。
+    for (const frame of current.frames) {
+        const buffer = frame.bitmap?.bgra.buffer;
+        if (buffer instanceof ArrayBuffer) buffer.transfer(0);
+    }
+    current.frames = [];
+}
+
 /** @param cancel 取消后返回启动截图的主窗口。 */
 function end(cancel = false): void {
     const current = active;
@@ -45,6 +56,7 @@ function end(cancel = false): void {
     clearTimeout(current.startup);
     stopControls();
     for (const { win } of current.layers) if (!win.isDestroyed()) win.destroy();
+    releaseFrames(current);
     if (current.hidden && !main.isDestroyed()) {
         if (cancel) main.show();
         else if (isPinned()) main.showInactive();
@@ -64,8 +76,8 @@ export async function shotPermission(kind: ShotPermissionKind): Promise<ApiResul
     }
 }
 
-/** @param error 受限截图或空剪贴板的本地化提示。 */
-async function inform(error: "empty" | "permission" | "captureError" | "failed"): Promise<void> {
+/** @param error 截图或打开图片窗口失败时的本地化提示。 */
+async function inform(error: "permission" | "captureError" | "failed"): Promise<void> {
     const settings = error === "permission";
     const chosen = await withNativeDialog(() =>
         dialog.showMessageBox({
@@ -83,21 +95,16 @@ async function inform(error: "empty" | "permission" | "captureError" | "failed")
 export async function startShot(action: ShotAction, fromMain = false): Promise<ApiResult<null>> {
     if (active || nativeDialogOpen() || !main || main.isDestroyed())
         return { ok: false, error: { kind: "shot", reason: "busy" } };
-    const isScreen = action === "capture" || action === "quick";
+    const isScreen = action === "capture";
     let current: Capture | undefined;
     try {
-        if (action === "image" || action === "paste") {
-            const image = action === "paste" ? clipboard.readImage() : undefined;
-            if (image?.isEmpty()) {
-                await inform("empty");
-                return { ok: false, error: { kind: "shot", reason: "empty" } };
-            }
-            const popup = createPopup(image ? { mode: "pin", png: image.toPNG() } : { mode: "image" });
+        if (action === "image") {
+            const popup = createPopup({ mode: "image" });
             if (!(await popup.shown)) throw new Error("window");
         } else {
             current = { frames: [], ready: new Set(), layers: new Set(), hidden: fromMain && main.isVisible() };
             active = current;
-            await freeze(current, action);
+            await openCapture(current);
         }
         return { ok: true, data: null };
     } catch {
@@ -112,19 +119,41 @@ export async function startShot(action: ShotAction, fromMain = false): Promise<A
     }
 }
 
-/** @param current 本轮截图。 @param action 选区确认后的操作。 @returns 各屏首帧显示完毕后完成。 */
-async function freeze(current: Capture, action: "capture" | "quick"): Promise<void> {
-    if (current.hidden) {
-        main.hide();
-        await delay(100);
+/** @param current 本轮截图。 @returns 各屏首帧显示完毕后完成。 */
+async function openCapture(current: Capture): Promise<void> {
+    // 隐藏主窗口的等待时间可用于加载页面，遮罩在取屏和枚举窗口时必须不可见。
+    if (current.hidden) main.hide();
+    const hidden = current.hidden ? delay(100) : undefined;
+    const displays = screen.getAllDisplays();
+    for (const display of displays) {
+        const popup = createPopup({ mode: "pending" }, display.bounds);
+        current.layers.add(popup);
+        popup.win.once("closed", () => {
+            if (active === current) end(true);
+        });
     }
+    current.frozen = freeze(current, displays, hidden);
+    await current.frozen;
+    const displayed = await Promise.all(Array.from(current.layers, (popup) => popup.shown));
+    if (!displayed.every(Boolean)) throw new Error("overlay");
+}
+
+/** @param current 本轮截图。 @param displays 创建遮罩时的显示器顺序。 @param hidden 主窗口隐藏动画。
+ * @returns 定格完成并为每个窗口分配好本屏图像后完成。
+ */
+async function freeze(current: Capture, displays: Electron.Display[], hidden?: Promise<void>): Promise<void> {
+    if (hidden) await hidden;
+    if (active !== current) throw new Error("cancelled");
     const { config } = shotSettings();
     // 系统取屏接口也可能一直没有响应，超时后必须归还主窗口呼出键。
     const timeout = new Promise<never>((_, reject) => {
         current.startup = setTimeout(() => reject(new Error("capture timeout")), 15000).unref();
     });
     const [frames, targets] = await Promise.race([
-        Promise.all([captureScreens(config.cursor), config.detect !== "off" ? windowTargets() : Promise.resolve([])]),
+        Promise.all([
+            captureScreens(config.cursor, undefined, displays),
+            config.detect !== "off" ? windowTargets() : Promise.resolve([]),
+        ]),
         timeout,
     ]);
     clearTimeout(current.startup);
@@ -133,19 +162,13 @@ async function freeze(current: Capture, action: "capture" | "quick"): Promise<vo
     const pointer = screen.getCursorScreenPoint();
     current.frames = frames;
     const screens = frames.map(({ bounds, scale }) => ({ bounds, scale }));
-    frames.forEach((frame, index) => {
+    Array.from(current.layers).forEach((popup, index) => {
+        const frame = frames[index];
         const pixels = frame.bitmap ? { bitmap: frame.bitmap } : { png: frame.png };
-        const popup = createPopup(
-            { mode: action, group, index, frames: screens, ...pixels, targets, pointer },
-            frame.bounds,
-        );
-        current.layers.add(popup);
-        popup.win.once("closed", () => {
-            if (active === current) end(true);
-        });
+        popup.view = { mode: "capture", group, index, frames: screens, ...pixels, targets, pointer };
+        // Windows 先以零透明度显示，让合成器准备首帧，所有屏幕就绪后统一恢复。
+        if (process.platform === "win32") popup.win.showInactive();
     });
-    const displayed = await Promise.all(Array.from(current.layers, (popup) => popup.shown));
-    if (!displayed.every(Boolean)) throw new Error("overlay");
 }
 
 /** @param popup 已经绘制首帧的窗口。 */
@@ -232,15 +255,12 @@ async function sample(popup: Popup, scroll: "horizontal" | "vertical" | "manual"
 
 /** @param popup 本次 IPC 的发送窗口。 @param command 经 zod 校验的动作。 @returns 限定于本窗口的执行结果。 */
 async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
+    if (popup.view.mode === "pending" && command.op === "init") await active?.frozen;
     const { view, win } = popup;
-    if (active?.layers.has(popup) && active.reader && active.reader !== popup && command.op !== "close")
-        return { cancelled: true };
+    if (view.mode === "pending" || win.isDestroyed()) return { cancelled: true };
     switch (command.op) {
-        case "quickRead":
-            if (!active?.layers.has(popup) || view.mode !== "quick" || active.reader) return { cancelled: true };
-            active.reader = popup;
-            break;
         case "init":
+            if (view.mode === "capture" && view.bitmap?.bgra.byteLength === 0) return { cancelled: true };
             return {
                 start: {
                     view,
@@ -251,6 +271,8 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
             };
         case "ready":
             if (process.platform === "win32" && active?.layers.has(popup)) {
+                // 单屏已经交给渲染进程，多屏仍要允许相邻窗口按需取图。
+                if (active.frames.length === 1) releaseFrames(active);
                 // 只回读一个像素，等合成器提交定格图，避免首次显示时露出底色。回读失败不影响原图。
                 await win.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 }).catch(() => {});
                 if (!active?.layers.has(popup)) return { cancelled: true };
@@ -293,11 +315,7 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
             return { point };
         }
         case "controls":
-            if (
-                (view.mode === "capture" || view.mode === "quick") &&
-                active?.layers.has(popup) &&
-                shotSettings().config.detect === "control"
-            )
+            if (view.mode === "capture" && active?.layers.has(popup) && shotSettings().config.detect === "control")
                 return { controls: await controlTargets(view.targets[command.index], command.point) };
             return { controls: [] };
         case "readClipboard": {
@@ -306,7 +324,7 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
             return image.isEmpty() ? {} : { png: image.toPNG() };
         }
         case "output": {
-            if (view.mode === "quick" || view.mode === "pin") return { error: "failed" };
+            if (view.mode === "pin") return { error: "failed" };
             const result = await outputImage(popup, command);
             if (!result.cancelled && !result.error) {
                 if (active?.layers.has(popup)) end();
@@ -315,7 +333,6 @@ async function operate(popup: Popup, command: ShotOp): Promise<ShotResult> {
             return result;
         }
         case "text":
-            if (view.mode === "quick" && active?.reader !== popup) return { error: "failed" };
             clipboard.writeText(command.text);
             break;
         case "url":
@@ -349,13 +366,13 @@ export function initShots(window: BrowserWindow, afterCapture: () => void): void
     main.webContents.on("did-navigate", () => {
         recording = false;
     });
-    initShotKeys((action) => {
-        // 当前应用注册过的组合键先到系统回调，把它送还录制框做冲突检查。
+    initShotKey(() => {
+        // 按下当前截图键时只结束录制，避免弹出截图窗口。
         if (recording && main.isFocused()) {
-            main.webContents.send("mp:shot-key", shotSettings().config[action]);
+            main.webContents.send("mp:shot-key");
             return;
         }
-        void startShot(action);
+        void startShot("capture");
     });
     ipcMain.handle("mp:shot", async (event, input: unknown): Promise<ShotResult> => {
         const popup = popups.get(event.sender.id);
@@ -385,6 +402,6 @@ export function disposeShots(): void {
     clearTimeout(active?.startup);
     active = undefined;
     stopControls();
-    releaseShotKeys();
+    releaseShotKey();
     for (const { win } of popups.values()) if (!win.isDestroyed()) win.destroy();
 }

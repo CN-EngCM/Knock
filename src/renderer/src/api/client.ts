@@ -58,8 +58,8 @@ declare global {
         knock: {
             /** 切换系统菜单的语言。 */
             setMenuLang: (lang: "zh" | "en") => void;
-            /** @param callback 录制期间接收已注册按键。 @returns 恢复执行热键动作的函数。 */
-            recordShotKey: (callback: (key: string) => void) => () => void;
+            /** @param callback 再次按下当前截图键时结束录制。 @returns 恢复执行热键动作的函数。 */
+            recordShotKey: (callback: () => void) => () => void;
             /** 无线网络状态更新，返回退订函数。 */
             onWifiState: (cb: (value: import("../../../main/server/schemas").WifiState) => void) => () => void;
             invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;

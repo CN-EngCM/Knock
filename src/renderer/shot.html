@@ -6,6 +6,8 @@
         <title>Knock</title>
         <script>
             if (window.knock.getThemeSync() !== "light") document.documentElement.classList.add("dark");
+            // 先请求本窗口的画面，加载模块和传输图像可以同时进行。
+            window.shotStart = window.shot.invoke({ op: "init" }).catch(() => ({}));
         </script>
     </head>
     <body>

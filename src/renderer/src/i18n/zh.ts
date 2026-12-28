@@ -522,8 +522,6 @@ export const zh = {
     // ── 快捷启动列表 ──
     "tools.home": "工具首页",
     "home.title": "工具箱",
-    "home.quickKeys": "快速打开工具",
-    "shortcut.toolNumber": "在工具首页用数字键打开对应工具。搜索框有内容时不生效。",
     "home.kbd.search": "搜索",
     "home.kbd.select": "选择",
     "home.kbd.open": "打开",

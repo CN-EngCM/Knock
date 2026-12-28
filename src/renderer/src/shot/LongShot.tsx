@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, Check, GripHorizontal, Pause, Play, X } from "lucide-react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { TipButton } from "@/tools/TipButton";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/useI18n";
@@ -21,7 +22,16 @@ type Props = {
 };
 
 /** @param props 原选区及标注。 @returns 可拖到正文外的实时拼接预览。 */
-export function LongShot({ rect, marks, photos, onCancel }: Props) {
+export default function LongShot(props: Props) {
+    return (
+        <TooltipProvider>
+            <Controls {...props} />
+        </TooltipProvider>
+    );
+}
+
+/** @param props 当前工具状态与操作。 @returns 支持悬停提示的操作区。 */
+function Controls({ rect, marks, photos, onCancel }: Props) {
     const { t } = useI18n();
     const [auto, setAuto] = useState(false);
     const [horizontal, setHorizontal] = useState(false);

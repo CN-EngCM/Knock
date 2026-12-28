@@ -22,11 +22,20 @@ const db = new Database(join(folder, "mypage.db"));
 db.exec(
     "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT OR REPLACE INTO settings VALUES('hotkey','alt-space'),('pinned','0')",
 );
+const config = { capture: "Control+Shift+X", detect: "window", cursor: false, directory: "", merge: true };
+db.prepare("INSERT OR REPLACE INTO settings VALUES('shotConfig', ?)").run(
+    JSON.stringify({ ...config, quick: "Control+Shift+O", paste: "Control+Shift+P" }),
+);
 db.close();
 
 // 不接入系统快捷键和剪贴板。检查的是主进程接到贴图指令后的真实窗口行为。
-globalShortcut.register = () => true;
-globalShortcut.unregister = () => {};
+const registered = new Set();
+globalShortcut.register = (key) => {
+    if (key === "Control+Shift+Z" || registered.has(key)) return false;
+    registered.add(key);
+    return true;
+};
+globalShortcut.unregister = (key) => registered.delete(key);
 clipboard.readText = () => "";
 let copied;
 clipboard.writeImage = (image) => {
@@ -62,8 +71,31 @@ async function check() {
     assert.equal((await invoke("getDataDir")).data.dir, folder);
     assert.equal((await invoke("setShotSettings", {})).error.kind, "bad-request");
     assert.equal((await invoke("shotPermission", "other")).error.kind, "bad-request");
-    assert.equal((await invoke("startShot", "paste")).ok, true);
-    const pin = BrowserWindow.getAllWindows().find((w) => w !== main);
+    for (const action of ["quick", "paste"])
+        assert.equal((await invoke("startShot", action)).error.kind, "bad-request");
+    assert.deepEqual((await invoke("getShotSettings")).data, { config, conflict: false });
+    assert.ok(registered.has(config.capture));
+    assert.ok(!registered.has("Control+Shift+O") && !registered.has("Control+Shift+P"));
+    assert.equal((await invoke("setShotSettings", { ...config, capture: "Control+Shift+Z" })).error.kind, "conflict");
+    assert.ok(registered.has(config.capture));
+    assert.ok((await invoke("setShotSettings", { ...config, capture: "" })).ok);
+    assert.ok(!registered.has(config.capture));
+    assert.ok((await invoke("setShotSettings", config)).ok && registered.has(config.capture));
+    console.log("通过 仅注册截图快捷键，保留截图偏好，冲突、清除和重新设置正常");
+
+    /** @returns 从图片识字窗口通过截图输出协议创建的合成贴图。 */
+    async function createPin() {
+        assert.ok((await invoke("startShot", "image")).ok);
+        const image = BrowserWindow.getAllWindows().find((w) => w !== main);
+        const result = await image.webContents.executeJavaScript(`(async () => {
+            const {png} = await window.shot.invoke({op:"readClipboard"});
+            return window.shot.invoke({op:"output", action:"pin", png});
+        })()`);
+        assert.ok(!result.error && !result.cancelled);
+        image.destroy();
+        return BrowserWindow.getAllWindows().find((w) => w !== main);
+    }
+    const pin = await createPin();
     assert.ok(pin.isVisible() && pin.isAlwaysOnTop());
     const act = (action) =>
         pin.webContents.executeJavaScript(`window.shot.invoke({op:"pinOutput",action:"${action}"})`);
@@ -113,8 +145,7 @@ async function check() {
     pin.destroy();
     clipboard.readImage = () =>
         nativeImage.createFromBitmap(Buffer.alloc(64 * 20000 * 4, 240), { width: 64, height: 20000 });
-    assert.ok((await invoke("startShot", "paste")).ok);
-    const tall = BrowserWindow.getAllWindows().find((w) => w !== main);
+    const tall = await createPin();
     let labels;
     // 检查真实菜单内容，不在系统指针下弹出菜单。
     Menu.prototype.popup = function () {

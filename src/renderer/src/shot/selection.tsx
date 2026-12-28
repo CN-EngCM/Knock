@@ -5,7 +5,7 @@ import { useI18n } from "@/i18n/useI18n";
 import { clamp, photoRegion, type Photo } from "./drawing";
 import { send } from "./bridge";
 
-export type Overlay = Extract<ShotInit, { mode: "capture" | "quick" }>;
+export type Overlay = Extract<ShotInit, { mode: "capture" }>;
 
 /** @param view 屏幕遮罩。 @param point 指针位置，拖选时暂停自动查找。
  * @param detectControls 仅在控件模式下向主进程查询子控件。
@@ -110,20 +110,18 @@ interface LensProps {
     copyRgb: boolean;
     /** 输入文字时字母键留给输入框。 */
     typing: boolean;
-    /** 快捷识字不提供取色快捷键。 */
-    quick: boolean;
     /** 能否单击选择窗口。 */
     smart: boolean;
 }
 
 /** @param props 鼠标位置和取色结果。 @returns 跟随鼠标的像素预览和颜色。 */
-export function Lens({ ref, photo, point, box, copyRgb, typing, quick, smart }: LensProps) {
+export function Lens({ ref, photo, point, box, copyRgb, typing, smart }: LensProps) {
     const panel = useRef<HTMLElement>(null);
     const canvas = useRef<HTMLCanvasElement>(null);
     const [color, setColor] = useState({ hex: "", rgb: "" });
     const { t } = useI18n();
     const rgb = `${t("shot.rgb")}(${color.rgb})`;
-    const copyKey = !quick && !typing && <kbd>C</kbd>;
+    const copyKey = !typing && <kbd>C</kbd>;
     // 颜色随每个像素变化，只刷新放大镜，避免整条工具栏重复渲染。
     useImperativeHandle(ref, () => ({
         color: copyRgb ? rgb : color.hex,
@@ -159,7 +157,7 @@ export function Lens({ ref, photo, point, box, copyRgb, typing, quick, smart }: 
                 {rgb}
                 {copyRgb && copyKey}
             </span>
-            {!box && <small>{t(quick ? "shot.quick" : smart ? "shot.select" : "shot.manual")}</small>}
+            {!box && <small>{t(smart ? "shot.select" : "shot.manual")}</small>}
         </aside>
     );
 }

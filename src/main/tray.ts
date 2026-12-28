@@ -49,7 +49,7 @@ export function createTray(
             { label: label("shot.showMain"), click: onShow },
             { label: label("shot.preferences"), click: onSettings },
             { type: "separator" },
-            ...(["capture", "quick", "image", "paste"] as const).map((action) => ({
+            ...(["capture", "image"] as const).map((action) => ({
                 label: label(`shot.${action}`),
                 click: () => {
                     setTimeout(() => void startShot(action), 80);

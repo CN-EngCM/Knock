@@ -327,6 +327,7 @@ async function checkBounds(run, key) {
         const color = () => sample.run("document.querySelector('.shot-lens p')?.textContent.slice(0,7)");
         await click(200, 100);
         assert.equal(await color(), "#EEEEEE");
+        await until(() => sample.run("!!document.querySelector('[data-pen=number]')"), "选区工具栏未就绪");
         await sample.run("document.querySelector('[data-pen=number]').click()");
         await click(400, 220);
         await until(() => sample.run("!!document.querySelector('.shot-preview canvas')"), "没有标注预览");
@@ -666,6 +667,7 @@ async function checkTextPalette(run, key) {
         return pixels.some((v,i)=>i%4===0 && v===255 && pixels[i+1]===255 && pixels[i+2]===255);
     })()`);
     await key(page, "a", true);
+    await until(() => page.run("!!document.querySelector('[data-pen=text]')"), "文字工具未就绪");
     await palette("document.querySelector('[data-pen=text]')");
     await until(
         () =>
@@ -907,8 +909,13 @@ async function check() {
         );
     assert.deepEqual(first.item.requests, []);
     assert.deepEqual(second.item.requests, []);
+    const deferred = await first.run(
+        "performance.getEntriesByType('resource').some(r => /\\/(Toolbar|LongShot|ImageReader|PinView)-/.test(r.name))",
+    );
+    assert.equal(deferred, false, "框选前不加载标注、长截图、识字或贴图模块");
     await key(first, "a", true);
     await until(() => first.run("!!document.querySelector('.shot-selection')"), "选中当前屏幕");
+    await until(() => first.run("!!document.querySelector('.shot-bar')"), "全选后工具栏未就绪");
     await key(first, "Alt");
     await until(
         () => second.run("!!document.querySelector('.shot-guides path') && !document.querySelector('.shot-selection')"),
@@ -1118,6 +1125,8 @@ async function check() {
     assert.match(text, /AB12345/);
     assert.match(text, /订单/);
     assert.match(text, /已完成/);
+    await reader.run("document.querySelector('.reader-result footer > button:last-child').click()");
+    assert.deepEqual(await until(() => actions.shift(), "识字结果未复制"), { op: "text", text });
     reader.win.destroy();
     const serial = "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890";
     const wide = await fixture(
@@ -1217,23 +1226,15 @@ async function check() {
     tall.win.destroy();
     console.log("通过：超长贴图提示实际恢复倍率");
 
-    const quick = await open({ ...screen, mode: "quick", frames: [frame(line)] });
-    await until(() => quick.run("!!document.querySelector('.shot-lens')"), "快速识字无放大镜");
-    assert.equal(await quick.run("!!document.querySelector('.shot-lens kbd')"), false);
-    await key(quick, "a", true);
-    const copied = await until(() => actions.shift(), "快捷识字没有复制");
-    assert.equal(copied.text, text);
-    quick.win.destroy();
     const dark = await fixture(source.run, 200, 50, "g.fillStyle='black';g.fillRect(0,0,200,50);");
-    const blank = await open({ ...screen, mode: "quick", frames: [frame(dark)] });
-    await key(blank, "a", true);
+    const blank = await open({ mode: "image", png: dark });
     await until(
-        () => blank.run("document.querySelector('[role=status]')?.textContent.match(/未识别|No text/)?.[0]"),
+        () => blank.run("document.querySelector('textarea')?.placeholder.match(/未识别|No text/)?.[0]"),
         "空图未提示",
     );
     assert.equal(actions.length, 0);
     blank.win.destroy();
-    console.log("通过：离线混排识字、快捷复制、空图保留原剪贴板");
+    console.log("通过：离线混排识字、空图保留原剪贴板");
     const code = await qrcode.toBuffer("https://example.org/knock", { width: 300 });
     const scan = await open({ ...screen, frames: [frame(code)] });
     await key(scan, "a", true);

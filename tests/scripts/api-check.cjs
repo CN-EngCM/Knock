@@ -364,9 +364,8 @@ async function verifyEditor(base) {
     )
         throw new Error("请在隔离实例的空白工具首页运行");
     const address = () => document.querySelector(".api-address input[type=text]");
-    search.focus();
-    search.dispatchEvent(new KeyboardEvent("keydown", { key: "0", code: "Digit0", ctrlKey: true, bubbles: true }));
-    await waitFor("Ctrl+0 打开 API 面板", address);
+    document.querySelector('button[data-tool="api"]').click();
+    await waitFor("从首页打开 API 面板", address);
     const editor = document.querySelector(".api-tool");
     const url = base + "/echo?page=1&tag=a&tag=b";
     /** @param input 正式编辑器中的受控输入框。 @param value 本次输入。 */

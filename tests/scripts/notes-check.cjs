@@ -1,4 +1,4 @@
-// 工具首页、便签与搜索框的界面自检：键盘导航、数字快捷键、搜索框推荐顺序、命中区只打开、无命中不预选、带入便签、保存、编辑、删除撤销。
+// 工具首页、便签与搜索框的界面自检：键盘导航、截图快捷键提示、搜索框推荐顺序、命中区只打开、无命中不预选、带入便签、保存、编辑、删除撤销。
 // 运行：先 node tests/scripts/launch-isolated.cjs notes --port=9222（隔离实例，不碰真实数据），
 //       再 node tests/scripts/notes-check.cjs [端口]
 // 只看当前工作区；全部通过退出码为 0。会在隔离库里新增几条便签，不碰系统剪贴板。
@@ -45,7 +45,7 @@ async function connect() {
         },
         // 真实按键（modifiers 2 = Ctrl）
         async key(key, ctrl = false) {
-            const digit = /^[1-9]$/.test(key);
+            const digit = /^[0-9]$/.test(key);
             const vk = digit
                 ? key.charCodeAt(0)
                 : { Enter: 13, Escape: 27, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8 }[key];
@@ -128,8 +128,26 @@ function check(name, ok, detail = "") {
             await c.eval(`Boolean(${home}) && document.activeElement.value === "二维码"`),
         );
         await c.key("Escape");
-        await c.key("8", true);
-        await waitFor(`${editor} && document.activeElement === ${editor}`, "Ctrl+8 打开并聚焦便签");
+        for (const digit of "1234567890") await c.key(digit, true);
+        check(
+            "空搜索框中 Ctrl 加数字不打开工具",
+            await c.eval('document.activeElement.id === "search" && !document.querySelector(".dv-tab")'),
+        );
+        const settings = await c.eval('window.knock.invoke("getShotSettings")');
+        const cards = await c.eval(
+            'Array.from(document.querySelectorAll(".tool-key"), b => ({ id: b.dataset.tool, label: b.querySelector("kbd")?.innerText, key: b.getAttribute("aria-keyshortcuts") }))',
+        );
+        const shot = cards.find((card) => card.id === "screenshot");
+        check(
+            "只有截图卡片显示已设置的截图快捷键",
+            cards.every((card) => card === shot || (!card.label && !card.key)) &&
+                !!shot &&
+                !!shot.label === !!settings.data.config.capture &&
+                shot.key === (settings.data.conflict ? null : settings.data.config.capture || null),
+        );
+        await c.eval("document.querySelector('button[data-tool=\"notes\"]').focus()");
+        await c.key("Enter");
+        await waitFor(`${editor} && document.activeElement === ${editor}`, "回车打开并聚焦便签");
         await c.key("1", true);
         check(
             "编辑便签时数字快捷键不切换面板",
@@ -140,8 +158,15 @@ function check(name, ok, detail = "") {
     await c.eval(`document.querySelector('[aria-label="工具集"]').click()`);
     await waitFor(`Boolean(${notesMenuItem})`, "工具集中的便签菜单项出现");
     await c.eval(`${notesMenuItem}.click()`);
-    await waitFor(`Boolean(${editor})`, "便签输入框就绪");
+    // 已打开的便签在下一帧接收工具集的聚焦请求，等它完成再开始搜索。
+    await c.eval("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+    await waitFor(`document.activeElement === ${editor}`, "便签输入框就绪");
     await clearDraft();
+
+    await search("ocr");
+    check("OCR 搜索只提供图片识字", (await rows()).filter((name) => /OCR|图片识字/i.test(name)).join() === "图片识字");
+    await search("贴图");
+    check("搜索不提供剪贴板贴图", !(await rows()).includes("剪贴板贴图"));
 
     // 推荐区基础顺序与嗅探置顶
     await search("hello world");

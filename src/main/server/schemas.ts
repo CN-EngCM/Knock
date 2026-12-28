@@ -476,15 +476,11 @@ const shotShortcut = z
     );
 export const shotPermissionKind = z.enum(["screen", "accessibility"]);
 export type ShotPermissionKind = z.infer<typeof shotPermissionKind>;
-export const shotAction = z.enum(["capture", "quick", "image", "paste"]);
+export const shotAction = z.enum(["capture", "image"]);
 export type ShotAction = z.infer<typeof shotAction>;
 export const shotConfig = z.object({
     /** 全局截图组合键，空字符串表示已清除。 */
     capture: shotShortcut,
-    /** 框选后直接提取文字。 */
-    quick: shotShortcut,
-    /** 从剪贴板创建贴图。 */
-    paste: shotShortcut,
     /** 智能选区的最细粒度。 */
     detect: z.enum(["off", "window", "control"]),
     /** 在静态截图中保留指针。 */
@@ -498,12 +494,11 @@ export const shotConfig = z.object({
     merge: z.boolean(),
 });
 export type ShotConfig = z.infer<typeof shotConfig>;
-export type ShotHotkey = "capture" | "quick" | "paste";
 export interface ShotSettings {
     /** 已保存的偏好。 */
     config: ShotConfig;
-    /** 启动时被其他应用占用的组合键。 */
-    conflicts: ShotHotkey[];
+    /** 截图组合键是否被占用。 */
+    conflict: boolean;
 }
 
 // ── 窗口内快捷键：切工作区（Ctrl+`）与切面板（Ctrl+Tab）──

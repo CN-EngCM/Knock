@@ -22,7 +22,6 @@ const GROUPS: { title: MessageKey; rows: Row[] }[] = [
         title: "shortcut.group.window",
         rows: [
             { keys: ["/"], desc: "shortcut.slash" },
-            { keys: ["Ctrl+1–9", "Ctrl+0"], desc: "shortcut.toolNumber" },
             { keys: ["↑", "↓", "Enter"], desc: "shortcut.pick" },
             { keys: ["Esc"], desc: "shortcut.esc" },
             { keys: ["Ctrl+`", "Ctrl+Shift+`"], desc: "shortcut.workspace" },

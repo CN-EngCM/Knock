@@ -5,13 +5,9 @@ import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { isTextEntry, overlayOpen } from "@/lib/appShortcuts";
 import { useI18n } from "@/i18n/useI18n";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import { ShortcutKeys } from "./ShortcutKeys";
 import { api } from "@/api/client";
 import { formatShortcut } from "@/lib/shortcut";
 import "./ToolHome.css";
-
-// 按主键盘从左到右排，第十个工具使用数字 0。
-const TOOL_DIGITS = "1234567890";
 
 type Props = {
     /** 打开工具，终端和浏览器始终新建面板。 */
@@ -21,14 +17,13 @@ type Props = {
 export function ToolHome({ onOpen }: Props) {
     const { t } = useI18n();
     const gridRef = useRef<HTMLDivElement>(null);
-    const [preview, setPreview] = useState(1);
     const [shotKey, setShotKey] = useState("");
     const [conflict, setConflict] = useState(false);
     useEffect(() => {
         const refresh = () =>
             void api.getShotSettings().then((result) => {
                 if (result.ok) {
-                    setConflict(result.data.conflicts.includes("capture"));
+                    setConflict(result.data.conflict);
                     setShotKey(result.data.config.capture);
                 }
             });
@@ -42,19 +37,13 @@ export function ToolHome({ onOpen }: Props) {
         function navigate(event: KeyboardEvent) {
             const grid = gridRef.current;
             if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.shiftKey) return;
-            const digit = event.ctrlKey && /^Digit[0-9]$/.test(event.code);
-            if (!digit && (event.ctrlKey || !event.key.startsWith("Arrow"))) return;
+            if (event.ctrlKey || !event.key.startsWith("Arrow")) return;
             if (!grid?.checkVisibility({ visibilityProperty: true }) || overlayOpen()) return;
 
             const search = document.getElementById("search") as HTMLInputElement | null;
             if (isTextEntry(event.target) && event.target !== search) return;
             if (search?.value || search?.hasAttribute("data-clip")) return;
             const buttons = Array.from(grid.querySelectorAll("button"));
-            if (digit) {
-                event.preventDefault();
-                if (!event.repeat) buttons[TOOL_DIGITS.indexOf(event.code.slice(-1))]?.click();
-                return;
-            }
             const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
             if (index < 0) {
                 if (event.key !== "ArrowDown" || (event.target !== search && event.target !== document.body)) return;
@@ -85,35 +74,30 @@ export function ToolHome({ onOpen }: Props) {
     return (
         <section className="tool-home" aria-label={t("tools.home")}>
             <div className="tool-home-body">
-                <div className="tool-heading">
-                    <div>
-                        <h2 className="text-display font-semibold tracking-tight">{t("home.title")}</h2>
-                        <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <Kbd>Ctrl</Kbd> + <Kbd>1–9 / 0</Kbd>
-                            <span className="ms-1">{t("home.quickKeys")}</span>
-                        </div>
-                    </div>
-                    <ShortcutKeys number={preview} />
-                </div>
+                <h2 className="tool-heading text-display font-semibold tracking-tight">{t("home.title")}</h2>
                 <div className="tool-grid" ref={gridRef}>
-                    {TOOLS.map((tool, index) => {
-                        const digit = TOOL_DIGITS[index];
-                        const previewDigit = () => {
-                            if (digit) setPreview(Number(digit));
-                        };
+                    {TOOLS.map((tool) => {
+                        const shortcut = tool.id === "screenshot" ? shotKey : "";
                         const card = (
                             <button
                                 key={tool.id}
                                 type="button"
                                 data-tool={tool.id}
                                 className="tool-key"
-                                aria-keyshortcuts={digit ? `Control+${digit}` : (!conflict && shotKey) || undefined}
-                                onPointerEnter={previewDigit}
-                                onFocus={previewDigit}
+                                aria-keyshortcuts={(!conflict && shortcut) || undefined}
                                 onClick={() => onOpen(tool.id)}
                             >
-                                <span className="tool-glyph">
-                                    <tool.Icon aria-hidden strokeWidth={1.85} />
+                                <span className="tool-top" aria-hidden>
+                                    <span className="tool-glyph">
+                                        <tool.Icon strokeWidth={1.85} />
+                                    </span>
+                                    {shortcut ? (
+                                        <Kbd className={conflict ? "line-through" : undefined}>
+                                            {formatShortcut(shortcut) || shortcut}
+                                        </Kbd>
+                                    ) : (
+                                        <ArrowUpRight className="tool-arrow size-4" />
+                                    )}
                                 </span>
                                 <span className="tool-label">
                                     <strong>{t(tool.nameKey)}</strong>
@@ -126,18 +110,6 @@ export function ToolHome({ onOpen }: Props) {
                                             {t(tool.descKey)}
                                         </span>
                                     )}
-                                </span>
-                                <span className="tool-index" aria-hidden>
-                                    {digit ? (
-                                        <Kbd>{digit}</Kbd>
-                                    ) : (
-                                        shotKey && (
-                                            <Kbd className={conflict ? "line-through" : undefined}>
-                                                {formatShortcut(shotKey) || shotKey}
-                                            </Kbd>
-                                        )
-                                    )}
-                                    <ArrowUpRight className="size-4" />
                                 </span>
                             </button>
                         );

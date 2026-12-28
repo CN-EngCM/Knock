@@ -28,9 +28,7 @@ import {
 } from "./selection";
 import { hitMark, insideShape, MarkHandles, transformMark, type Grip } from "./markEditing";
 import { record, restore, type MarkHistory } from "./markHistory";
-import { Toolbar, initialBrush, type Action, type Brush } from "./Toolbar";
-import { LongShot } from "./LongShot";
-import { readableText, recognize } from "./ocr";
+import { initialBrush, type Action, type Brush } from "./brush";
 import "./editor.css";
 
 interface Scene extends MarkHistory {
@@ -210,11 +208,14 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
     const [message, setMessage] = useState("");
     const [busy, setBusy] = useState(false);
     const [long, setLong] = useState<{
+        /** 拼接代码就绪再切换视图，等待期间仍显示原选区。 */
+        Panel: typeof import("./LongShot").default;
         /** 开始滚动前的选区。 */
         rect: Rect;
         /** 仅包含与选区相交的原屏。 */
         photos: Photo[];
     } | null>(null);
+    const [Toolbar, setToolbar] = useState<typeof import("./Toolbar").default>();
     const [code, setCode] = useState("");
     const area = useRef<HTMLDivElement>(null);
     const textInput = useRef<HTMLTextAreaElement>(null);
@@ -232,7 +233,6 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         /** 只撤回这次手势产生的笔划，保留输入框失焦时提交的文字。 */
         mark?: Mark;
     } | null>(null);
-    const quick = overlay?.mode === "quick";
     const { target: candidate, cycle } = useTarget(
         overlay,
         box || dragging || busy ? null : point,
@@ -245,7 +245,19 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         [overlay, box, current],
     );
     const active = index === owner;
-    const pending = useRef<AbortController | null>(null);
+
+    // 拖选期间即可加载工具栏。直接点击窗口或全选时也能使用，加载期间可照常框选和按快捷键。
+    const needsToolbar = active && (dragging || !!box);
+    useEffect(() => {
+        if (!needsToolbar || Toolbar) return;
+        void import("./Toolbar").then(
+            ({ default: component }) => setToolbar(() => component),
+            () => {
+                if (!overlay) void send({ op: "close" });
+                else setMessage(t("shot.failed"));
+            },
+        );
+    }, [needsToolbar, Toolbar, overlay, t]);
 
     useLayoutEffect(() => {
         if (long) return;
@@ -258,8 +270,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
             if (screens.length > 1) {
                 const peer = new BroadcastChannel(overlay.group);
                 peer.onmessage = (event) => {
-                    if (event.data === "reading") setBusy(true);
-                    else if ("copyRgb" in event.data) setCopyRgb(event.data.copyRgb);
+                    if ("copyRgb" in event.data) setCopyRgb(event.data.copyRgb);
                     else if ("guides" in event.data) setGuides(event.data.guides);
                     else if ("pointer" in event.data) {
                         const { pointer } = event.data;
@@ -272,13 +283,17 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
             frame = requestAnimationFrame(() => {
                 frame = requestAnimationFrame(() => void send({ op: "ready" }));
             });
-        } else void send({ op: "ready" });
+        }
         return () => {
             cancelAnimationFrame(frame);
             channel.current?.close();
-            pending.current?.abort();
         };
     }, [photos, current, overlay, long]);
+
+    // 标注窗口初次打开时已经有选区，工具栏就绪再交接来源贴图。
+    useLayoutEffect(() => {
+        if (!overlay && Toolbar) void send({ op: "ready" });
+    }, [overlay, Toolbar]);
 
     /** @param changes 拖动只同步选框或预览笔迹，提交标注时才传递撤销记录。 */
     function update(changes: Partial<Scene>) {
@@ -360,7 +375,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
     // 拖动过程中不反复解码。扫码与 OCR 都只读取合成后的可见图像。
     useEffect(() => {
         setCode("");
-        if (!box || !active || dragging || typing || draft || quick || long || busy) return;
+        if (!box || !active || dragging || typing || draft || long || busy) return;
         let live = true;
         const timer = setTimeout(async () => {
             try {
@@ -377,7 +392,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
             live = false;
             clearTimeout(timer);
         };
-    }, [photos, box, marks, dragging, active, typing, draft, quick, long, busy]);
+    }, [photos, box, marks, dragging, active, typing, draft, long, busy]);
 
     /** @param p 桌面坐标。 @returns 当前画布中的位置。 */
     function local(p: Point) {
@@ -396,30 +411,6 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
             x: clamp(outside ? Math.round(e.screenX) : x, desktop.x, desktop.x + desktop.width),
             y: clamp(outside ? Math.round(e.screenY) : y, desktop.y, desktop.y + desktop.height),
         };
-    }
-
-    /** @param rect 确认的选区。直接提取只写入非空结果。 */
-    async function quickRead(rect: Rect) {
-        if (pending.current) return;
-        const controller = new AbortController();
-        pending.current = controller;
-        setBusy(true);
-        const claim = await send({ op: "quickRead" });
-        if (claim.cancelled || claim.error) return;
-        channel.current?.postMessage("reading");
-        setMessage(t("shot.recognizing"));
-        try {
-            const lines = await recognize(await encode(compose(await photosFor(rect), rect)), controller.signal);
-            const text = readableText(lines, start.config.merge);
-            if (text.trim()) {
-                const result = await send({ op: "text", text });
-                if (result.error) throw new Error("clipboard");
-                setMessage(t("shot.copied"));
-            } else setMessage(t("shot.noText"));
-        } catch {
-            setMessage(t("shot.ocrError"));
-        }
-        setTimeout(() => void send({ op: "close", completed: true }), 900);
     }
 
     /** @param action 当前窗口工具栏或键盘发出的操作。 @param confirmed 双击时只导出双击前已确认的标注。 */
@@ -442,7 +433,10 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         try {
             const images = await photosFor(box);
             if (action === "long") {
-                if (overlay) setLong({ rect: box, photos: images });
+                if (overlay) {
+                    const { default: Panel } = await import("./LongShot");
+                    setLong({ rect: box, photos: images, Panel });
+                }
                 return;
             }
             const png = new Uint8Array(await (await encode(compose(images, box, confirmed))).arrayBuffer());
@@ -495,12 +489,9 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                     box.y === screenRect.y &&
                     box.width === screenRect.width &&
                     box.height === screenRect.height;
-                const next = same ? desktop : screenRect;
-                update({ box: next, selected: -1 });
-                if (quick) void quickRead(next);
+                update({ box: same ? desktop : screenRect, selected: -1 });
                 return;
             }
-            if (quick) return;
             if (key === "shift") {
                 shiftOnly.current = !mod && !e.altKey && !!lens.current;
                 return;
@@ -590,7 +581,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
 
     /** @param e 画笔和文字工具会改变点击目标，在第二次按下前结束双击，避免额外序号或笔划。 */
     function doubleTap(e: PointerEvent) {
-        if (!box || !brush.tool || e.button !== 0 || busy || quick) return;
+        if (!box || !brush.tool || e.button !== 0 || busy) return;
         if ((e.target as HTMLElement).matches("[data-edge],[data-grip]")) {
             tap.current = null;
             return;
@@ -730,12 +721,11 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
         const next = Math.hypot(delta.x, delta.y) < 3 ? event.target : region(event.start, p);
         const clipped = next && visibleRect(next, bounds);
         update({ box: clipped, selected: -1 });
-        if (complete && clipped && quick) void quickRead(clipped);
     }
 
     if (long)
         return (
-            <LongShot
+            <long.Panel
                 rect={long.rect}
                 marks={marks}
                 photos={long.photos}
@@ -751,7 +741,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
     const scale = visible ? outputScale(visible, screens) : 1;
     const onScreen = visible && intersection(visible, current.bounds);
     const textPoint = typing?.points[0];
-    const showToolbar = active && !!box && !quick && !dragging && !busy;
+    const showToolbar = active && !!box && !dragging && !busy;
     const styled = typing ?? chosen;
     const toolbarBrush: Brush = { ...brush };
     if (styled) {
@@ -811,7 +801,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                     <div className="shot-selection" data-chosen={!!box} style={style}>
                         <div className="shot-preview" ref={preview} />
                         {box && chosen && !typing && <MarkHandles mark={draft ?? chosen} box={box} />}
-                        {overlay && box && !quick && edges.map((edge) => <span key={edge} data-edge={edge} />)}
+                        {overlay && box && edges.map((edge) => <span key={edge} data-edge={edge} />)}
                         {overlay && (
                             <span className="shot-size" style={{ top: (pos?.y ?? 0) < 24 ? 6 : -27 }}>
                                 {Math.round(visible.width * scale)} × {Math.round(visible.height * scale)}
@@ -855,7 +845,7 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                     </form>
                 )}
             </div>
-            {showToolbar && (
+            {showToolbar && Toolbar && (
                 <Toolbar
                     anchor={anchor}
                     brush={toolbarBrush}
@@ -877,7 +867,6 @@ function Workspace({ start, current, overlay }: WorkspaceProps) {
                     box={box}
                     copyRgb={copyRgb}
                     typing={!!typing}
-                    quick={quick}
                     smart={start.config.detect !== "off"}
                 />
             )}

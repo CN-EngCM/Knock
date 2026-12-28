@@ -17,9 +17,7 @@ import {
     Globe,
     Cable,
     Scan,
-    ScanText,
     Image,
-    Pin,
     type LucideIcon,
 } from "lucide-react";
 import type { MessageKey } from "@/i18n/zh";
@@ -104,7 +102,6 @@ export const TOOLS: readonly ToolMeta[] = [
         nameKey: "tool.notes.name",
         descKey: "tool.notes.desc",
         Icon: StickyNote,
-        // 便签在首页对应数字 8，搜索推荐顺序由 SearchBox 单独计算。
         textActionKey: "search.use.notes",
         Component: lazy(() => import("./NotesTool")),
     },
@@ -141,9 +138,12 @@ export const TOOLS: readonly ToolMeta[] = [
 
 /** 搜索和工具集提供直接动作，首页只显示一张截图卡片。 */
 export const SHOT_ACTIONS = [
-    { action: "quick", label: "shot.quick", Icon: ScanText, keywords: ["ocr", "快速识字", "截图识字"] },
-    { action: "image", label: "shot.image", Icon: Image, keywords: ["图片OCR", "图转文字", "识别文字", "image ocr"] },
-    { action: "paste", label: "shot.paste", Icon: Pin, keywords: ["贴图", "pin"] },
+    {
+        action: "image",
+        label: "shot.image",
+        Icon: Image,
+        keywords: ["ocr", "图片OCR", "图转文字", "识别文字", "image ocr"],
+    },
 ] as const;
 
 export function toolMeta(id: ToolId): ToolMeta {

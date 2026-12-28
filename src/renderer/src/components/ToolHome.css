@@ -17,39 +17,12 @@
     margin: 0 auto;
     padding: clamp(12px, 2.6cqh, 36px) clamp(18px, 5cqw, 56px);
 }
-.tool-heading {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: clamp(76px, 19cqh, 154px);
-}
-.shortcut-keys {
-    position: absolute;
-    inset-inline-end: 0;
-    width: 53%;
-    height: 115%;
-    color: var(--primary);
-    pointer-events: none;
-    user-select: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-    .shortcut-keys .number-key {
-        animation: tool-key-press 180ms var(--motion-ease);
-    }
-}
-@keyframes tool-key-press {
-    40% {
-        transform: translateY(4px);
-    }
-}
 .tool-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: clamp(9px, 1.65cqw, 18px);
 }
 .tool-key {
-    position: relative;
     display: flex;
     align-items: flex-start;
     flex-direction: column;
@@ -102,25 +75,25 @@
     font-weight: 600;
     line-height: 1.25;
 }
-.tool-index {
-    position: absolute;
-    top: 16px;
-    right: 16px;
-    display: grid;
-    place-items: center;
-    color: var(--muted-foreground);
+.tool-top {
+    display: flex;
+    width: 100%;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
 }
-.tool-index kbd {
-    height: 22px;
-    width: 22px;
+.tool-top kbd {
+    max-width: 100%;
+    height: auto;
+    min-height: 22px;
+    overflow-wrap: anywhere;
     background: transparent;
     box-shadow: none;
     border-color: var(--border);
 }
-.tool-index svg {
-    position: absolute;
+.tool-arrow {
     opacity: 0;
-    right: 27px;
     color: var(--tool-color);
 }
 .tool-key:is(:hover, :focus-visible) {
@@ -128,7 +101,7 @@
     border-color: color-mix(in srgb, var(--tool-color) 58%, var(--border));
     transform: translateY(-2px);
 }
-.tool-key:is(:hover, :focus-visible) .tool-index svg {
+.tool-key:is(:hover, :focus-visible) .tool-arrow {
     opacity: 1;
 }
 .tool-key:active {
@@ -142,9 +115,6 @@
     .tool-home-body {
         padding-block: 10px;
         gap: 12px;
-    }
-    .tool-heading {
-        min-height: 17cqh;
     }
     .tool-glyph {
         width: 36px;
@@ -163,9 +133,6 @@
         padding: 10px 3.5cqw 14px;
     }
     .tool-heading {
-        min-height: clamp(66px, 19cqh, 96px);
-    }
-    .tool-heading h2 {
         font-size: var(--text-readout);
         line-height: 1.2;
     }
@@ -192,10 +159,6 @@
         width: 65%;
         height: 65%;
     }
-    .tool-index {
-        top: 11px;
-        right: 11px;
-    }
     .tool-hints {
         padding: 0;
     }
@@ -204,9 +167,6 @@
     .tool-home-body {
         padding-block: 6px;
         gap: 7px;
-    }
-    .tool-heading {
-        min-height: 64px;
     }
     .tool-key {
         min-height: 82px;
@@ -219,63 +179,26 @@
     .tool-glyph {
         width: 28px;
     }
-    .tool-index {
-        top: 10px;
-        right: 10px;
-    }
 }
 @container (height < 410px) {
     .tool-hints {
         display: none;
     }
 }
-/* 常规窗口每排五个数字键，窄分屏保留三列或两列。 */
 @container (width >= 820px) {
     .tool-grid {
-        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
     }
     .tool-key {
-        min-height: clamp(118px, 22cqh, 160px);
+        min-height: clamp(110px, 21cqh, 160px);
         padding-inline: 13px;
-    }
-    .tool-index {
-        right: 11px;
     }
 }
 @container (width < 480px) {
     .tool-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .shortcut-keys,
     .tool-hints {
-        display: none;
-    }
-}
-.tool-key[data-tool="screenshot"] {
-    grid-column: 1/-1;
-    min-height: 58px;
-    flex-direction: row;
-    align-items: center;
-    justify-content: flex-start;
-    padding: 10px 14px;
-}
-.tool-key[data-tool="screenshot"] .tool-glyph {
-    width: 34px;
-    flex-shrink: 0;
-}
-.tool-key[data-tool="screenshot"] .tool-index {
-    position: static;
-    margin-inline-start: auto;
-}
-.tool-key[data-tool="screenshot"] .tool-index kbd {
-    width: auto;
-    padding-inline: 6px;
-}
-.tool-key[data-tool="screenshot"] .tool-index svg {
-    display: none;
-}
-@container (width < 380px) {
-    .tool-key[data-tool="screenshot"] .tool-label span {
         display: none;
     }
 }
