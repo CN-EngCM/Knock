@@ -24,6 +24,8 @@ type Props = {
     onOpenChange: (open: boolean) => void;
     /** 当前工作区；临时工作区或没有文件夹时为 null，此时面板什么都不画 */
     workspace: { id: number; folder: string } | null;
+    /** 所有普通工作区，供删除和更换文件夹时清理目录缓存。 */
+    workspaces: readonly { id: number; folder: string }[];
     /** 浅色主题：少数图标有专为浅底画的款式 */
     light: boolean;
     /** 定位基准：停靠区所在的内容容器，浮层贴它的左缘、与它同高 */
@@ -48,6 +50,7 @@ export default function FileTreePanel({
     open,
     onOpenChange,
     workspace,
+    workspaces,
     light,
     anchorRef,
     toggleRef,
@@ -81,6 +84,24 @@ export default function FileTreePanel({
     const workspaceId = workspace?.id ?? null;
     const folder = workspace?.folder ?? "";
     const visible = open && workspace !== null;
+
+    useEffect(() => {
+        const folders = new Map(workspaces.map((w) => [w.id, w.folder]));
+        for (const cache of [memoryRef.current, warmRef.current]) {
+            for (const [id, entry] of cache) {
+                if (folders.get(id) !== entry.folder) cache.delete(id);
+            }
+        }
+    }, [workspaces]);
+
+    // 树节点含图标和子目录，切换后只保留可复用的首层数据和展开路径。
+    useEffect(() => {
+        entriesRef.current = new Map();
+        activeIdRef.current = null;
+        setNodes([]);
+        setExpanded([]);
+        setMenuEntry(null);
+    }, [workspaceId, folder]);
 
     // 贴着停靠区所在的内容区：位置取自它的实际矩形，不写死侧栏宽度和顶栏高度
     useLayoutEffect(() => {
@@ -204,9 +225,10 @@ export default function FileTreePanel({
 
     // 用户新展开的目录：按需读一层。抛出的错误由 Tree 显示成该行的「加载失败 + 重试」
     async function loadChildren(node: TreeNode): Promise<TreeNode[]> {
+        const entries = entriesRef.current;
         const r = await api.listDir(workspace!.id, node.id);
         if (!r.ok) throw r.error;
-        return sortEntries(r.data.entries).map((entry) => toNode(entry, entriesRef.current, light));
+        return sortEntries(r.data.entries).map((entry) => toNode(entry, entries, light));
     }
 
     function refresh() {

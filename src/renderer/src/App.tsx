@@ -41,7 +41,7 @@ import { WorkspaceBar } from "./components/WorkspaceBar";
 import { RAIL_WIDTH, SidebarResizer, loadSidebar, saveSidebar } from "./components/SidebarResizer";
 import { cn } from "@/lib/utils";
 import { WorkspaceToolbar } from "./components/WorkspaceToolbar";
-import { disposeTerm, setTermFont } from "./components/termStore";
+import { disposeTerm, expectTerm, setTermFont } from "./components/termStore";
 import type { DockviewApi } from "@/components/ui/dock-layout";
 import { toolMeta, type ToolId } from "./tools/registry";
 import { hasApiEdits, selectApiDraft } from "./tools/api/dirty";
@@ -356,7 +356,10 @@ export default function App() {
 
     // 托盘菜单「设置」→ 唤起窗口的同时打开设置对话框（preload 转发的主进程事件）
     useEffect(() => {
-        window.knock.onOpenSettings(() => setDialog({ kind: "settings" }));
+        const off = window.knock.onOpenSettings(() => setDialog({ kind: "settings" }));
+        // 子组件的搜索订阅已经就绪，此时才接收首次呼出的素材和托盘操作。
+        window.knock.mainReady();
+        return off;
     }, []);
 
     // ── 钉住 / 置顶：钉住豁免「失焦自动隐藏」（挂终端/对照工作的场景）──
@@ -831,6 +834,7 @@ export default function App() {
             else toast({ title: t("toast.error"), variant: "error" });
             return;
         }
+        expectTerm(r.data.id);
         setDockWanted(true);
         // 会话起成功才切（目录不存在等失败留在原工作区，只弹报错）；先切再加面板，
         // 终端在可见的停靠区里挂载才按正确的尺寸排版。切换失败只提示，面板仍加到目标工作区，
@@ -1443,6 +1447,7 @@ export default function App() {
                             open={treeOpen}
                             onOpenChange={(open) => setTreeOpenFor(open ? activeWorkspaceId : null)}
                             workspace={treeWorkspace}
+                            workspaces={workspaceTargets}
                             light={theme === "light"}
                             anchorRef={treeAnchorRef}
                             toggleRef={treeButtonRef}

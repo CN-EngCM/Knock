@@ -78,7 +78,10 @@ declare global {
             setTheme: (theme: ThemeId) => void;
             /** 拖拽导入取本机路径：Electron 32+ 渲染进程 File 不再带 .path，经 webUtils 在 preload 换 */
             filePathFor: (file: File) => string;
-            onOpenSettings: (cb: () => void) => void;
+            /** 主窗已可接收首次呼出的搜索素材和托盘设置请求。 */
+            mainReady: () => void;
+            /** 订阅托盘设置请求，返回退订函数。 */
+            onOpenSettings: (cb: () => void) => () => void;
             onFocusSearch: (cb: (clip: string | null) => void) => () => void;
             /** 窗口已在前面时又按了呼出热键：只聚焦搜索框并全选，不收起、不读剪贴板 */
             onRefocusSearch: (cb: () => void) => () => void;

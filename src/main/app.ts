@@ -7,7 +7,7 @@ import { confirmApiDiscard, nativeDialogOpen, setApiPrompt } from "./server/util
 import { clearHttpRuns } from "./server/httpRequest";
 import { finishCollectionSaves, hasCollectionSaves } from "./server/apiCollection";
 import { apiDiscardPromptSchema } from "./server/schemas";
-import { getSetting } from "./server/util/settings";
+import { getSetting, setSetting } from "./server/util/settings";
 import { apiHandlers } from "./server/api";
 import { flushBookWindow, hasBookWindow, registerBookWindow, registerDrawing } from "./notebookWindow";
 import { maintainNotebook } from "./server/notebook";
@@ -34,6 +34,16 @@ const DEV_URL = process.env.ELECTRON_RENDERER_URL;
 const startHidden = shouldStartHidden();
 
 let win: BrowserWindow | null = null;
+let loadOnShow = startHidden;
+let pageReady = false;
+let pendingShow:
+    | {
+          /** 首次呼出时读取一次，加载期间重复唤起不覆盖已取得的素材。 */
+          clip: string | null;
+          /** 托盘请求进入设置。 */
+          settings: boolean;
+      }
+    | undefined;
 let quitting = false; // 托盘「退出」时置位：此时关闭窗口才真正退出
 // 呼出序号：每次 showWindow 自增，过期的 120ms 收尾定时器据此让位（见 showWindow）
 let summonSeq = 0;
@@ -156,19 +166,18 @@ export function startApp(): void {
     createWindow();
     // 剪贴板打点：呼出时据此判断最近一次复制是否落在时限内（见 clipWatch.ts）
     configureClipWatch();
-    // 终端输出流：pty 会话 → 渲染进程（窗口藏到托盘时事件静默丢弃，会话继续活着）
+    // 隐藏时面板和终端仍在，继续接收输出。
     setPtySink((ev) => win?.webContents.send("mp:pty-event", ev));
     // AI 对话增量流：与 pty 同款出口注入，工具关闭/组件卸载期间事件自然被忽略
     setAiSink((ev) => win?.webContents.send("mp:ai-event", ev));
     setWifiSink((ev) => win?.webContents.send("mp:wifi-state", ev));
+    // 隐藏自启时主页面还未读取 localStorage，托盘和截图先用最近一次同步的语言。
+    const savedLang = getSetting("menuLang", app.getLocale().startsWith("zh") ? "zh" : "en");
+    setMenuLang(savedLang === "zh" ? "zh" : "en");
     const refreshMenu = createTray(
-        () => {
-            // 托盘「设置」：唤起窗口并让前端打开设置对话框
-            showWindow();
-            win?.webContents.send("mp:open-settings");
-        },
+        () => showWindow(true),
         toggleWindow,
-        showWindow,
+        () => showWindow(),
         checkBlur,
     );
     initHotkey(toggleByHotkey, !startHidden);
@@ -176,6 +185,7 @@ export function startApp(): void {
     ipcMain.on("mp:menu-lang", (event, lang: unknown) => {
         if (event.sender !== win?.webContents || (lang !== "zh" && lang !== "en")) return;
         setMenuLang(lang);
+        if (getSetting("menuLang", "") !== lang) setSetting("menuLang", lang);
         refreshMenu();
     });
 
@@ -260,10 +270,23 @@ function createWindow(): BrowserWindow {
         if (!ev.isMainFrame && !ev.url.startsWith("knockdraw://editor/index.html") && ev.url !== "about:blank")
             ev.preventDefault();
     });
-    // 页面重载后原面板无法再释放响应，主进程在新页面接管前回收。
-    w.webContents.on("did-navigate", () => {
+    // 主页面重载或崩溃后没有面板可以接管旧会话。隐藏、切换工作区和子帧导航不触发清理。
+    function releasePage() {
+        pageReady = false;
+        killAllSessions();
         clearHttpRuns();
         setApiPrompt(null);
+    }
+    w.webContents.on("did-navigate", releasePage);
+    w.webContents.on("render-process-gone", () => {
+        releasePage();
+        pendingShow = undefined;
+        loadOnShow = true;
+    });
+    w.webContents.ipc.on("mp:main-ready", (event) => {
+        if (event.senderFrame !== w.webContents.mainFrame) return;
+        pageReady = true;
+        sendShowRequest(w);
     });
     const restoreMaximized = () => {
         if (st.maximized) w.maximize();
@@ -317,17 +340,41 @@ function createWindow(): BrowserWindow {
         }
     });
 
-    if (!app.isPackaged && DEV_URL) {
-        void w.loadURL(DEV_URL);
-    } else {
-        void w.loadFile(join(import.meta.dirname, "../renderer/index.html"));
-    }
     win = w;
+    if (!loadOnShow) loadMainPage(w);
     return w;
 }
 
-function showWindow(): void {
+/** @param w 托盘和截图热键可以在主页面加载前使用同一个隐藏窗口。 */
+function loadMainPage(w: BrowserWindow): void {
+    loadOnShow = false;
+    const loaded =
+        !app.isPackaged && DEV_URL
+            ? w.loadURL(DEV_URL)
+            : w.loadFile(join(import.meta.dirname, "../renderer/index.html"));
+    void loaded.catch((error) => {
+        if (w.isDestroyed() || error.code === "ERR_ABORTED") return;
+        loadOnShow = true;
+        pendingShow = undefined;
+        console.error("[main] load failed", error);
+    });
+}
+
+/** @param w 搜索框和设置的监听器均已挂载的主窗口。 */
+function sendShowRequest(w: BrowserWindow): void {
+    const request = pendingShow;
+    pendingShow = undefined;
+    if (!request) return;
+    w.webContents.send("mp:focus-search", request.clip);
+    if (request.settings) w.webContents.send("mp:open-settings");
+}
+
+/** @param settings 同时打开托盘请求的设置页。 */
+function showWindow(settings = false): void {
     const w = win ?? createWindow();
+    if (loadOnShow) loadMainPage(w);
+    pendingShow ??= { clip: freshClipboardText(), settings: false };
+    if (settings) pendingShow.settings = true;
     if (w.isMinimized()) w.restore();
     // Windows 前台锁：后台进程的 SetForegroundWindow（focus()）会被系统静默拒绝。
     // 破局三步（Windows 启动器类应用的标准配方）：
@@ -361,7 +408,7 @@ function showWindow(): void {
     }, 120);
     // 呼出即聚焦搜索框（spotlight 式：双击完 Ctrl 直接打字即搜）。
     // payload = 时限内的剪贴板素材（null = 超时/关闭/非文本），渲染端以 chip 呈现
-    w.webContents.send("mp:focus-search", freshClipboardText());
+    if (pageReady) sendShowRequest(w);
 }
 
 // ── 钉住 / 置顶 ──
@@ -411,7 +458,7 @@ function refocusSearch(): void {
  *  窗口已在前面时前台就是自己，不用查。原生对话框在场时不动，免得窗口盖到对话框上 */
 function toggleByHotkey(): void {
     if (nativeDialogOpen() || capturing()) return;
-    if (windowInFront()) {
+    if (!loadOnShow && windowInFront()) {
         refocusSearch();
         return;
     }

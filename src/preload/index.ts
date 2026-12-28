@@ -107,8 +107,13 @@ if (process.isMainFrame && process.argv.includes("--knock-shot")) {
             ipcRenderer.send("mp:set-theme", theme);
         },
         filePathFor: (file: File): string => webUtils.getPathForFile(file),
-        onOpenSettings: (cb: () => void): void => {
-            ipcRenderer.on("mp:open-settings", () => cb());
+        mainReady: (): void => ipcRenderer.send("mp:main-ready"),
+        onOpenSettings: (cb: () => void): (() => void) => {
+            const handler = () => cb();
+            ipcRenderer.on("mp:open-settings", handler);
+            return () => {
+                ipcRenderer.removeListener("mp:open-settings", handler);
+            };
         },
         onFocusSearch: (cb: (clip: string | null) => void): (() => void) => {
             const handler = (_e: unknown, clip: string | null) => cb(clip);

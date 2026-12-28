@@ -13,7 +13,7 @@ import { startShot, shotPermission } from "../shot/session";
 import { configureClipWatch } from "../clipWatch";
 import { launchItem } from "./launcher";
 import { getPinState as readPinState } from "./pin";
-import { killSession, readTermConfig, resizeSession, spawnSession, writeSession } from "./pty";
+import { killSession, readTermConfig, resizeSession, sessionGeneration, spawnSession, writeSession } from "./pty";
 import { scanShortcuts, type Shortcut } from "./shortcuts";
 import { getSetting, setSetting } from "./util/settings";
 import { dataDir } from "./util/dataDir";
@@ -583,9 +583,11 @@ export const apiHandlers: ApiHandlers = {
         const v = guard(ptySpawnSchema, opts ?? {});
         if (!v) return badRequest;
         if (v.cwd) {
+            const generation = sessionGeneration;
             const ok = await stat(v.cwd)
                 .then((s) => s.isDirectory())
                 .catch(() => false);
+            if (generation !== sessionGeneration) return notFound;
             if (!ok) return { ok: false, error: { kind: "missing", path: v.cwd } };
         }
         try {

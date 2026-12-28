@@ -20,7 +20,7 @@ app.setPath("userData", folder);
 writeFileSync(join(folder, "data-location.json"), JSON.stringify({ dir: folder }));
 const db = new Database(join(folder, "mypage.db"));
 db.exec(
-    "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT OR REPLACE INTO settings VALUES('hotkey','alt-space'),('pinned','0')",
+    "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT OR REPLACE INTO settings VALUES('hotkey','alt-space'),('pinned','0'),('clipPasteWindow','5'),('menuLang','en')",
 );
 const config = { capture: "Control+Shift+X", detect: "window", cursor: false, directory: "", merge: true };
 db.prepare("INSERT OR REPLACE INTO settings VALUES('shotConfig', ?)").run(
@@ -61,11 +61,34 @@ async function until(read, label) {
 
 /** @returns 所有隔离窗口检查完成后结束，断言失败时抛出错误。 */
 async function check() {
+    process.argv.push("--hidden");
     await import(pathToFileURL(join(out, "main", "index.js")).href);
-    const main = await until(
-        () => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("index.html")),
+    const main = await until(() => BrowserWindow.getAllWindows()[0], "主窗口未创建");
+    assert.ok(!main.isVisible() && registered.has(config.capture));
+    assert.equal(main.webContents.getURL(), "");
+    const item = (name) => menu.items.find((entry) => entry.label === name);
+    item("Text from image").click();
+    const reader = await until(
+        () => BrowserWindow.getAllWindows().find((w) => w !== main && w.isVisible()),
+        "首次呼出前无法打开识字窗口",
+    );
+    reader.destroy();
+    assert.equal(main.webContents.getURL(), "");
+    clipboard.readText = () => "cold start";
+    item("Settings").click();
+    app.emit("second-instance");
+    await until(
+        () => main.webContents.getURL().endsWith("index.html") && !main.webContents.isLoadingMainFrame(),
         "主窗口未加载",
     );
+    await until(
+        () =>
+            main.webContents.executeJavaScript(
+                '!!document.querySelector("#search[data-clip]") && !!document.querySelector("[role=dialog]")',
+            ),
+        "首次呼出丢失设置或剪贴板素材",
+    );
+    console.log("通过 隐藏自启、独立识字、首次托盘设置和连续唤起");
     const invoke = (name, arg) =>
         main.webContents.executeJavaScript(`window.knock.invoke(${JSON.stringify(name)},${JSON.stringify(arg)})`);
     assert.equal((await invoke("getDataDir")).data.dir, folder);

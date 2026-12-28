@@ -20,6 +20,8 @@ export function setPtySink(fn: (e: PtyEvent) => void): void {
 
 const sessions = new Map<number, IPty>();
 let nextId = 1;
+/** 工作目录校验可能跨过页面重载，旧页面的请求不能再创建后台进程。 */
+export let sessionGeneration = 0;
 
 // ConPTY 会把一次程序输出拆成许多很小的回调，逐块 send 到渲染进程会让 IPC 消息数
 // 随输出量膨胀；这里按会话攒 8ms 再整批发出（块内顺序不变），洪峰下消息数降一个量级。
@@ -27,6 +29,7 @@ const outBuf = new Map<number, string[]>();
 let outTimer: ReturnType<typeof setTimeout> | null = null;
 
 function flushOut(): void {
+    if (outTimer) clearTimeout(outTimer);
     outTimer = null;
     if (!emit) {
         outBuf.clear();
@@ -163,15 +166,18 @@ export function spawnSession(opts?: { cwd?: string; label?: string }): {
         name: "xterm-256color",
         env: env as Record<string, string>,
     });
-    p.onData((data) => queueOut(id, data));
+    sessions.set(id, p);
+    p.onData((data) => {
+        // 终止进程后系统仍可能送达尾部数据，不能再交给已卸载的面板。
+        if (sessions.has(id)) queueOut(id, data);
+    });
     // exitCode 可能为 null（信号终止），对前端只关心「没了」
     p.onExit(() => {
+        if (!sessions.delete(id)) return;
         // 先发完缓冲里的输出再发 exit，渲染端才不会丢掉最后一段
         flushOut();
-        sessions.delete(id);
         emit?.({ type: "exit", id });
     });
-    sessions.set(id, p);
     return { id, label: opts?.label || shell.label, exitSuffix: exitOnSuccess(shell.label) };
 }
 
@@ -192,13 +198,16 @@ export function resizeSession(id: number, cols: number, rows: number): boolean {
 export function killSession(id: number): boolean {
     const p = sessions.get(id);
     if (!p) return false;
+    sessions.delete(id);
+    outBuf.delete(id);
     p.kill();
-    sessions.delete(id); // onExit 也会清，这里先删避免竞态期间仍可写
     return true;
 }
 
-/** 应用退出前统一回收（src/main/app.ts 的 before-quit 调用） */
+/** 主页面重载或退出时，终止失去面板的会话及尚未发送的输出。 */
 export function killAllSessions(): void {
-    for (const p of sessions.values()) p.kill();
-    sessions.clear();
+    sessionGeneration++;
+    if (outTimer) clearTimeout(outTimer);
+    outTimer = null;
+    for (const id of sessions.keys()) killSession(id);
 }

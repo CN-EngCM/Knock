@@ -29,11 +29,11 @@
 - 文件放 `src/renderer/src/tools/<Name>Tool.tsx`：语义名 + Tool 后缀（先例：id 是 `files`，文件叫 `src/renderer/src/tools/FileSearchTool.tsx`），**默认导出**组件（React.lazy 的要求）。
 - props 签名固定为 `{ initialInput?: string | null; openSettings?: () => void }`——registry 的 `ToolMeta.Component` 类型就是它，多传的 props 没人给你传进去。
   - `openSettings` 由 App → DockZone 透传，供「缺配置」类状态直达设置页；用不上的工具不接。
-- 组件在 registry 里一律 `lazy(() => import(...))`；工具的重依赖在组件文件里**静态 import** 即可——chunk 本身就是懒加载的，关闭即整体卸载。
+- 组件在 registry 里一律 `lazy(() => import(...))`，工具的重依赖在组件文件里**静态 import** 即可。页面会复用已加载的模块，组件卸载时应主动释放编辑器、订阅和临时图片地址。
 - **关闭标签会卸载组件**。切换标签时面板状态保留，切换工作区时隐藏整个停靠区。重开工具从初始状态开始，已明确保存的业务数据独立于面板生命周期。
 - API 测试（`api`）在每个工作区只有一个面板。接口树只接收显示与排序字段，操作按标识读取最新内容。切换叶子时，草稿、在途请求和最近一次响应按节点标识隔离。新建的未命名请求恢复初始值后撤下草稿。未保存时跳过临时工作区自动关闭，手动关面板需要确认。工作区删除成功后才移除其面板。程序退出时等待已提交的集合写入完成，退出或迁移前统一确认所有工作区的未保存修改。
 - 面板所在的工作区 id 经 `ToolWorkspaceContext`（`src/renderer/src/tools/toolInput.ts`）提供：`App.openTool` 把它放进面板 `params`，`DockZone` 用 context 包住工具组件。工具代码不用感知，`useToolInput` 与 `useToolFocus` 自己从 context 读。
-- 终端是可多开的工具：注册表只提供入口信息，`Component` 为 `null`，由 App 每次新建独立会话，开成独立 dock 面板（xterm 实例归 termStore，见 components/DockTerm.tsx）。工具菜单、首页卡片和工具搜索共用该入口；关闭面板结束对应会话。
+- 终端支持多开。注册表只提供入口信息，`Component` 为 `null`，由 App 每次新建独立会话和独立 dock 面板（xterm 实例归 termStore，见 components/DockTerm.tsx）。工具菜单、首页卡片和工具搜索共用该入口。面板挂载前仅暂存当前页面已登记会话的最近 1,048,576 个字符。关面板结束对应会话，主页面重载或崩溃时回收该页所有终端。切换工作区和隐藏窗口继续接收输出。
 - 浏览器（`browser`）同样可多开、`Component` 为 `null`：`App.openTool` 遇到它就调 `openWeb()` 新开一块空白网页面板（`web:<号>`，组件 `src/renderer/src/components/WebPanel.tsx`），不走 `tool:<id>` 面板，不注入素材。网页收藏也开成同样的面板。
 - 唯一例外（同为用户决策，2026-08）：AI 助手的会话经模块级内存 store（`src/renderer/src/tools/aiSessions.ts`）在关 tab 后保留、流继续推进、重开恢复；应用重启仍从空开始（不落盘）。
 

@@ -15,9 +15,14 @@ export interface TermHandle {
 }
 
 const terms = new Map<number, TermHandle>();
-// 面板挂载（xterm 就绪）前到达的 pty 输出先攒着，register 时回放；
-// 首个终端面板要等懒加载块，这个缓冲比旧架构更有必要
-const pending = new Map<number, string[]>();
+// 只为本页成功创建、正在等 xterm 挂载的会话暂存首屏输出。
+const pending = new Map<number, string>();
+const MAX_PENDING_CHARS = 1024 * 1024;
+
+/** @param id 本页刚创建的会话号，在切换工作区和写入命令前登记。 */
+export function expectTerm(id: number) {
+    pending.set(id, "");
+}
 
 let fontCfg = { monoFont: "", fontSize: 13 };
 
@@ -47,10 +52,8 @@ export function getTerm(id: number): TermHandle | undefined {
 export function registerTerm(id: number, handle: TermHandle) {
     terms.set(id, handle);
     const buffered = pending.get(id);
-    if (buffered) {
-        for (const chunk of buffered) handle.term.write(chunk);
-        pending.delete(id);
-    }
+    pending.delete(id);
+    if (buffered) handle.term.write(buffered);
 }
 
 export function disposeTerm(id: number) {
@@ -88,9 +91,8 @@ onPtyEvent((e) => {
     const handle = terms.get(e.id);
     if (handle) handle.term.write(e.data);
     else {
-        const list = pending.get(e.id) ?? [];
-        list.push(e.data);
-        pending.set(e.id, list);
+        const buffered = pending.get(e.id);
+        if (buffered !== undefined) pending.set(e.id, (buffered + e.data).slice(-MAX_PENDING_CHARS));
     }
 });
 
