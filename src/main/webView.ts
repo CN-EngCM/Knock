@@ -6,7 +6,7 @@ import { withNativeDialog } from "./server/util/nativeDialog";
 // 网页面板用 <webview> 嵌在停靠区里（渲染端见 components/WebPanel.tsx）。网页是第三方内容，
 // 所以这里把它和应用本体隔开：独立持久分区、不给 Node、不挂 preload、权限一律拒绝。
 
-/** 所有网页共用的持久分区：登录一次长期有效。数据落在 sessionData（数据目录的 browser-data）下 */
+/** 所有网页共用本机的持久分区，切换数据目录后仍可复用登录状态。 */
 export const WEB_PARTITION = "persist:web";
 
 /** 按键对应哪个窗口内快捷键；不是就返回 null。渲染端 lib/appShortcuts.ts 的 shortcutOf 是同一套映射，改键两边一起改。
@@ -88,7 +88,7 @@ export function guardWebviews(host: WebContents): void {
     });
 }
 
-/** 把会话数据刷盘：cookie 默认攒一阵才写，app.exit 不等。改数据目录重启前必须调用，否则搬过去的是旧登录态 */
+/** app.exit 不等待延迟写入，退出前主动保存 Cookie 和本地存储。 */
 export async function flushBrowserData(): Promise<void> {
     const sessions = [session.defaultSession, session.fromPartition(WEB_PARTITION)];
     await Promise.allSettled(sessions.flatMap((s) => [s.cookies.flushStore(), s.flushStorageData()]));

@@ -848,10 +848,8 @@ export const apiHandlers: ApiHandlers = {
                 copy.close();
             }
 
-            // 副本验证通过才写指针：此刻起新目录成为唯一事实来源。
-            // 旧目录里的 browser-data 正被进程占着（cookie 文件独占，实测关掉所有
-            // 网页也不放），当场复制必败，所以只记下来源，重启后在 Chromium 起来之前搬（settleBrowserData）
-            writePointer(dest, oldDir);
+            // 副本验证通过后只切换业务数据目录，浏览器会话始终留在本机。
+            writePointer(dest);
         } catch (e) {
             // 3–5 步任何失败：清掉本次在目标目录产生的残留即返回。指针未写、
             // 旧库未动 → 前端解除 pending 后原样重试即可；失败原因落主进程日志
@@ -873,7 +871,7 @@ export const apiHandlers: ApiHandlers = {
         } catch (e) {
             console.error("[changeDataDir] old db close/cleanup failed:", e);
         }
-        // 会话数据刷盘：cookie 默认攒一阵才写，exit 不等；不刷的话重启后搬过去的是旧登录态
+        // app.exit 不等待 Chromium 定时写盘，重启前主动保存会话。
         await flushBrowserData();
         clearHttpRuns();
         app.relaunch();

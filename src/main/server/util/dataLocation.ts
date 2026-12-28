@@ -1,14 +1,4 @@
-import {
-    cpSync,
-    existsSync,
-    mkdirSync,
-    readdirSync,
-    readFileSync,
-    renameSync,
-    rmSync,
-    statSync,
-    writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -27,32 +17,6 @@ export const FAVICONS_NAME = "favicons";
 export const NOTES_NAME = "notes";
 /** 版本化笔记附件目录。 */
 export const BOOK_ASSETS_NAME = "notebook-assets";
-// Chromium 会话数据（缓存、cookie、localStorage 和网页分区），经 app.setPath("sessionData") 收进数据目录
-export const BROWSER_DATA_NAME = "browser-data";
-
-// 旧版本把 Chromium 的这些文件直接散在默认根里；新版第一次启动时一次性搬进 browser-data。
-// 清单是写死的名字：Local State、锁文件、指针不在其内，它们必须留在默认根
-const LEGACY_CHROMIUM_NAMES = [
-    "Cache",
-    "Code Cache",
-    "GPUCache",
-    "DawnGraphiteCache",
-    "DawnWebGPUCache",
-    "Shared Dictionary",
-    "blob_storage",
-    "Local Storage",
-    "Session Storage",
-    "IndexedDB",
-    "Service Worker",
-    "WebStorage",
-    "SharedStorage",
-    "SharedStorage-wal",
-    "Network",
-    "Partitions",
-    "Dictionaries",
-    "DIPS",
-    "DIPS-wal",
-];
 
 const POINTER_NAME = "data-location.json";
 
@@ -63,8 +27,7 @@ function appDataBase(): string {
     return process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
 }
 
-/** 默认数据根：与 Electron userData 同目录（Knock）。Chromium 缓存与业务数据
- *  井水不犯河水——本模块只认具名文件（db / favicons / 指针），其余一概不碰 */
+/** @returns 敲敲的默认数据目录，也是目录指针的固定位置。 */
 export function defaultDataRoot(): string {
     return join(appDataBase(), "Knock");
 }
@@ -97,22 +60,10 @@ function legacyPointerPath(): string {
     return join(legacyDataRoot(), POINTER_NAME);
 }
 
-/** 写指针（只在引导 / 迁移的成功路径上调用）；默认根必须存在才能放下指针文件。
- *  moveFrom 只在改数据目录时传：旧目录里的 browser-data 此刻被进程占着搬不动，
- *  记下来，等下次启动在 Chromium 起来之前搬（见 settleBrowserData） */
-export function writePointer(dir: string, moveFrom?: string): void {
+/** @param dir 引导或迁移成功后生效的业务数据目录。 */
+export function writePointer(dir: string): void {
     mkdirSync(defaultDataRoot(), { recursive: true });
-    writeFileSync(pointerPath(), JSON.stringify(moveFrom ? { dir, moveFrom } : { dir }));
-}
-
-/** 指针里记的「待搬来源目录」；没有或损坏返回 null */
-function readMoveFrom(): string | null {
-    try {
-        const raw = JSON.parse(readFileSync(pointerPath(), "utf8")) as { moveFrom?: unknown };
-        return typeof raw?.moveFrom === "string" && raw.moveFrom ? raw.moveFrom : null;
-    } catch {
-        return null;
-    }
+    writeFileSync(pointerPath(), JSON.stringify({ dir }));
 }
 
 /** 路径等同判断：resolve 归一化后比较；Windows 文件系统大小写不敏感，一并折掉 */
@@ -228,64 +179,7 @@ export function upgradeLegacyData(): boolean {
     return false;
 }
 
-/** 搬一个文件或目录：同盘直接改名；跨盘（改名报错）退回复制再删。
- *  复制中途失败要清掉不完整的目标，源保持原样，由调用方记日志 */
-function moveEntry(src: string, dst: string): void {
-    try {
-        renameSync(src, dst);
-        return;
-    } catch {
-        /* 跨盘或被占用：走复制 */
-    }
-    try {
-        cpSync(src, dst, { recursive: true });
-    } catch (e) {
-        rmSync(dst, { recursive: true, force: true });
-        throw e;
-    }
-    rmSync(src, { recursive: true, force: true });
-}
-
-/**
- * 启动最早期调用（app ready 之前，此刻本进程还没有 Chromium 存储占着文件）：
- *  1. 改数据目录后的待搬：把旧目录的 browser-data 搬进新目录，之后清掉指针里的标记
- *     （不管搬没搬成都清，不反复重试；搬失败只写日志，网页数据从空开始）；
- *  2. 否则若 browser-data 还不存在：把旧版本散在默认根里的 Chromium 文件搬进来。
- * 返回 browser-data 的路径，调用方拿去 app.setPath("sessionData")。
- * 本模块保持纯 fs，所以 setPath 留给 index.ts。
- */
-export function settleBrowserData(dir: string): string {
-    const target = join(dir, BROWSER_DATA_NAME);
-    const from = readMoveFrom();
-    if (from) {
-        const src = join(from, BROWSER_DATA_NAME);
-        // 目标已有会话数据时，保留两边各自的内容。
-        if (!samePath(from, dir) && existsSync(src) && !existsSync(target)) {
-            try {
-                moveEntry(src, target);
-            } catch (e) {
-                console.error(`[dataLocation] move ${BROWSER_DATA_NAME} failed:`, e);
-            }
-        }
-        writePointer(dir);
-    } else if (!existsSync(target)) {
-        mkdirSync(target, { recursive: true });
-        const root = defaultDataRoot();
-        for (const name of LEGACY_CHROMIUM_NAMES) {
-            const src = join(root, name);
-            if (!existsSync(src)) continue;
-            try {
-                moveEntry(src, join(target, name));
-            } catch (e) {
-                console.error(`[dataLocation] adopt ${name} failed:`, e);
-            }
-        }
-    }
-    mkdirSync(target, { recursive: true });
-    return target;
-}
-
-/** 迁移时只清理库文件、图标缓存和便签图片。图库文件留在原目录，浏览器数据在重启时搬迁。 */
+/** @param dir 只清理数据库、图标缓存、便签图片和笔记附件，保留图库和本机会话。 */
 export function removeDataFiles(dir: string): void {
     for (const name of [DB_NAME, `${DB_NAME}-wal`, `${DB_NAME}-shm`]) {
         rmSync(join(dir, name), { force: true });
