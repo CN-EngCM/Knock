@@ -13,6 +13,7 @@ import {
     Sparkles,
     SquareTerminal,
     StickyNote,
+    NotebookTabs,
     Globe,
     Cable,
     Scan,
@@ -121,6 +122,13 @@ export const TOOLS: readonly ToolMeta[] = [
         descKey: "tool.api.desc",
         Icon: Cable,
         Component: lazy(() => import("./ApiTool")),
+    },
+    {
+        id: "notebook",
+        nameKey: "tool.notebook.name",
+        descKey: "tool.notebook.desc",
+        Icon: NotebookTabs,
+        Component: lazy(() => import("./NotebookTool")),
     },
     {
         id: "screenshot",

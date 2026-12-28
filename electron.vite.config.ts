@@ -18,6 +18,8 @@ export default defineConfig({
         },
     },
     renderer: {
+        // 多维表格的关系图 Worker 会被 Vite 拆分，需使用支持分块的 ES 模块。
+        worker: { format: "es" },
         optimizeDeps: { include: ["onnxruntime-web/wasm"] },
         plugins: [react(), tailwindcss()],
         base: "./",

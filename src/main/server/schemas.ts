@@ -196,6 +196,7 @@ export const TOOL_IDS = [
     "browser",
     "api",
     "screenshot",
+    "notebook",
 ] as const;
 export type ToolId = (typeof TOOL_IDS)[number];
 

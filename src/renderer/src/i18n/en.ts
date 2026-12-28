@@ -1,9 +1,11 @@
 import type { MessageKey } from "./zh";
 import { shotEn } from "./shot";
+import { notebookEn } from "./notebook";
 
 // 英文文案。类型标注 Record<MessageKey, string> 保证：
 // 与 zh.ts 的 key 集合完全一致——多写、少写、拼错都会编译报错。
 export const en: Record<MessageKey, string> = {
+    ...notebookEn,
     ...shotEn,
     "tool.screenshot.name": shotEn["shot.capture"],
     "tool.screenshot.desc": shotEn["shot.desc"],

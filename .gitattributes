@@ -1,0 +1,3 @@
+# 保持随包静态资源和许可文件的原始字节，便于和上游归档校验。
+assets/drawio/** -text
+assets/notebook-licenses/** -text

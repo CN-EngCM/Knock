@@ -7,6 +7,7 @@ import { SHOT_ACTIONS, TOOLS, type ToolId } from "@/tools/registry";
 import { api, type Expert, type Item, type ToolAliases, type Workspace } from "@/api/client";
 import { KindIcon } from "@/lib/kindIcon";
 import { matchText } from "@/lib/pinyinMatch";
+import { ancestors, noteIcons, type BookEntry } from "@/tools/notebook/catalog";
 import { useExperts } from "@/lib/experts";
 import { ToolIcon } from "./ToolIcon";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,7 @@ const PATH_PROBE_DEBOUNCE_MS = 200;
 const REC_FIRST: ToolId = "notes";
 
 type Candidate =
+    | { kind: "book"; entry: BookEntry; path: string }
     | { kind: "item"; item: Item }
     /** carry 为真 = 推荐区的行，选中带入文字；否则是命中区的行，只打开 */
     | {
@@ -58,6 +60,7 @@ type Candidate =
  * @returns 可见分组和读屏名称共用的动作标签。
  */
 function actionOf(candidate: Candidate): MessageKey {
+    if (candidate.kind === "book") return "book.title";
     if (candidate.kind === "path") return "search.pathGroup";
     if (candidate.kind === "expert") return "search.expert";
     if (candidate.kind === "tool" && candidate.carry) return "search.recommended";
@@ -66,6 +69,10 @@ function actionOf(candidate: Candidate): MessageKey {
 
 /** 候选行首图标：条目取图标包里的图（同快捷启动列表），工具、专家和路径动作各配一张拟物图 */
 function candidateIcon(c: Candidate, dirIds: ReadonlySet<number>, light: boolean): React.ReactNode {
+    if (c.kind === "book") {
+        const Icon = noteIcons[c.entry.kind];
+        return <Icon className="size-[18px] text-primary" />;
+    }
     if (c.kind === "item") return <KindIcon item={c.item} isDir={dirIds.has(c.item.id)} light={light} />;
     if (c.kind === "tool") return <ToolIcon id={c.id} className="size-[18px]" />;
     if (c.kind === "expert") return <img src={botIcon} alt="" className="size-[18px]" />;
@@ -73,6 +80,8 @@ function candidateIcon(c: Candidate, dirIds: ReadonlySet<number>, light: boolean
 }
 
 type Props = {
+    /** 只包含当前工作区的目录行。 */
+    books: BookEntry[];
     /** 用于区分本地路径写法。 */
     platform: string;
     /** 按显示顺序排列的全部条目，全局条目在工作区条目前。 */
@@ -137,6 +146,7 @@ function chipLabel(text: string): string {
 }
 
 export function SearchBox({
+    books,
     platform,
     items,
     workspaces,
@@ -300,9 +310,21 @@ export function SearchBox({
                     { kind: "path", label: "goto", target: parentDir(pathHit.path, platform) },
                 ];
 
+    const bookRows = useMemo<Candidate[]>(() => {
+        if (!q) return [];
+        const matches = books.filter((n) => n.kind !== "folder" && !n.trashId && matchText(n.title, q));
+        matches.sort((a, b) => Number(!a.title.toLowerCase().includes(q)) - Number(!b.title.toLowerCase().includes(q)));
+        return matches.slice(0, 5).map((entry) => ({
+            kind: "book",
+            entry,
+            path: ancestors(books, entry)
+                .map((f) => f.title)
+                .join(" / "),
+        }));
+    }, [q, books]);
     const candidates = recOnTop
-        ? [...pathRows, ...recommendations, ...hits]
-        : [...pathRows, ...hits, ...recommendations];
+        ? [...pathRows, ...recommendations, ...hits, ...bookRows]
+        : [...pathRows, ...hits, ...bookRows, ...recommendations];
 
     // 注入源：素材 chip 优先，否则手打 query——从推荐工具进入就注入
     const injectSource = clip ?? (query.trim() || null);
@@ -310,7 +332,7 @@ export function SearchBox({
     // 默认高亮第一行：chip 在场时，是路径就落路径区第一行（Enter 直接打开），否则是推荐第一行（Enter 直接注入）；
     // 纯手打 = 第一个路径/命中行。手打且路径区、命中区都空时不预选（-1），
     // 否则 Enter 会把手打的字悄悄带进推荐区第一行
-    const defaultHi = recOnTop || pathRows.length + hits.length > 0 ? 0 : -1;
+    const defaultHi = recOnTop || pathRows.length + hits.length + bookRows.length > 0 ? 0 : -1;
 
     // 匹配源 / 素材 / 路径探测结论 / 专家行数变化后高亮回到默认位置
     // （探测结论与推荐专家进出会增删行，旧高亮序号可能指错行，一并重置）
@@ -321,6 +343,40 @@ export function SearchBox({
 
     const open = q.length > 0 && focused;
 
+    /** @param c 当前候选。@returns 同一行的稳定标识、标题和说明。 */
+    function candidateRow(c: Candidate) {
+        switch (c.kind) {
+            case "book":
+                return {
+                    key: "book" + c.entry.id,
+                    title: c.entry.title,
+                    tail: t(`book.kind.${c.entry.kind}`) + " · " + (c.path || t("book.rootName")),
+                };
+            case "item":
+                return {
+                    key: "i" + c.item.id,
+                    title: c.item.title,
+                    tail: [workspaceNameOf(c.item, workspaces), t(`item.kind.${c.item.kind}`)]
+                        .filter(Boolean)
+                        .join(" · "),
+                };
+            case "tool":
+                return { key: "t" + c.id + (c.shot ?? "") + (c.carry ? "-rec" : ""), title: c.name, tail: t(c.desc) };
+            case "expert":
+                return {
+                    key: "e" + c.expert.id,
+                    title: c.expert.name,
+                    tail: t(c.expert.multi ? "search.draft" : "search.send"),
+                };
+            case "path":
+                return {
+                    key: "p" + c.label + c.target,
+                    title: t(c.label === "open" ? "search.openFile" : "search.gotoFolder"),
+                    tail: c.target,
+                };
+        }
+    }
+
     /** 清除本次输入，点击清除按钮后仍能接着打字。 */
     function clearSearch() {
         setClip(null);
@@ -330,8 +386,10 @@ export function SearchBox({
 
     /** @param c 当前选择的打开或带入文字操作。 */
     function select(c: Candidate) {
-        if (c.kind === "tool" || c.kind === "expert") inputRef.current?.blur();
-        if (c.kind === "item") {
+        if (c.kind === "tool" || c.kind === "expert" || c.kind === "book") inputRef.current?.blur();
+        if (c.kind === "book") {
+            onOpenTool("notebook", String(c.entry.id));
+        } else if (c.kind === "item") {
             onOpenItem(c.item);
         } else if (c.kind === "tool") {
             // 推荐区的行带字，命中区的行只打开
@@ -435,7 +493,7 @@ export function SearchBox({
                     aria-label={t("search.results")}
                     className="drop-anim absolute inset-x-0 top-[calc(100%+8px)] z-50 max-h-[min(30rem,82vh)] min-w-[min(23rem,55vw)] overflow-y-auto rounded-xl border border-(--elevation-overlay-border) bg-popover p-2 text-left text-popover-foreground shadow-overlay"
                 >
-                    {!recOnTop && hits.length === 0 && pathRows.length === 0 && (
+                    {!recOnTop && hits.length === 0 && bookRows.length === 0 && pathRows.length === 0 && (
                         <div role="status" className="px-2.5 py-1 text-xs text-muted-foreground">
                             {t("search.noHit")}
                         </div>
@@ -444,36 +502,9 @@ export function SearchBox({
                         const sel = hi === i;
                         const action = actionOf(c);
                         const groupStart = i === 0 || action !== actionOf(candidates[i - 1]);
-                        const title =
-                            c.kind === "item"
-                                ? c.item.title
-                                : c.kind === "tool"
-                                  ? c.name
-                                  : c.kind === "expert"
-                                    ? c.expert.name
-                                    : t(c.label === "open" ? "search.openFile" : "search.gotoFolder");
-                        const tail =
-                            c.kind === "item"
-                                ? [workspaceNameOf(c.item, workspaces), t(`item.kind.${c.item.kind}`)]
-                                      .filter(Boolean)
-                                      .join(" · ")
-                                : c.kind === "tool"
-                                  ? t(c.desc)
-                                  : c.kind === "expert"
-                                    ? t(c.expert.multi ? "search.draft" : "search.send")
-                                    : c.target;
+                        const { key, title, tail } = candidateRow(c);
                         return (
-                            <Fragment
-                                key={
-                                    c.kind === "item"
-                                        ? `i${c.item.id}`
-                                        : c.kind === "tool"
-                                          ? `t${c.id}${c.shot ?? ""}${c.carry ? "-rec" : ""}`
-                                          : c.kind === "expert"
-                                            ? `e${c.expert.id}`
-                                            : `p${c.label}${c.target}`
-                                }
-                            >
+                            <Fragment key={key}>
                                 {groupStart && (
                                     <div
                                         role="presentation"

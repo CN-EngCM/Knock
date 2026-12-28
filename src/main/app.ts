@@ -9,6 +9,8 @@ import { finishCollectionSaves, hasCollectionSaves } from "./server/apiCollectio
 import { apiDiscardPromptSchema } from "./server/schemas";
 import { getSetting } from "./server/util/settings";
 import { apiHandlers } from "./server/api";
+import { flushBookWindow, hasBookWindow, registerBookWindow, registerDrawing } from "./notebookWindow";
+import { maintainNotebook } from "./server/notebook";
 import { shouldStartHidden } from "./server/autostart";
 import { killAllSessions, setPtySink } from "./server/pty";
 import { setAiSink } from "./server/ai";
@@ -44,6 +46,9 @@ const THEME_BG: Record<Theme, string> = { dark: "#1b1d22", light: "#eff4f5" };
 
 /** 数据目录引导完成后由 index.ts 调用：注册 IPC、协议、权限，建窗口、托盘与热键 */
 export function startApp(): void {
+    registerDrawing();
+    maintainNotebook(true);
+    setInterval(() => maintainNotebook(), 60_000).unref();
     // 开发时用的是 Electron 自带的应用包，Dock 图标需要单独指定。
     if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), "assets", "icon.png"));
 
@@ -86,7 +91,11 @@ export function startApp(): void {
     // 参数透传给处理器，由处理器入口的 zod 校验兜底（preload 是通用转发）。
     for (const [channel, handler] of Object.entries(apiHandlers)) {
         // Object.entries 把参数类型抹成 unknown；处理器入口有 zod 校验兜底，此处断回参数元组
-        ipcMain.handle(channel, (_e, ...args) => handler(...(args as never[])));
+        ipcMain.handle(channel, (event, ...args) => {
+            if (!win || event.senderFrame !== win.webContents.mainFrame)
+                return { ok: false, error: { kind: "unauthorized" } };
+            return handler(...(args as never[]));
+        });
     }
 
     // 启动成功后渲染进程请求隐藏窗口：窗口生命周期是主进程职责，走 mp:* 事件
@@ -171,6 +180,7 @@ export function startApp(): void {
     });
 
     let waitingForSaves = false;
+    let bookReady = false;
     app.on("before-quit", (event) => {
         // 接口树的改名、拖动和复制会直接保存，不一定有草稿。等写入成功后再检查是否需要询问。
         if (waitingForSaves || hasCollectionSaves()) {
@@ -181,6 +191,21 @@ export function startApp(): void {
                 waitingForSaves = false;
                 if (ok) app.quit();
                 else showWindow();
+            });
+            return;
+        }
+        if (!bookReady && hasBookWindow()) {
+            event.preventDefault();
+            waitingForSaves = true;
+            void flushBookWindow().then((ok) => {
+                waitingForSaves = false;
+                if (!ok) {
+                    showWindow();
+                    return;
+                }
+                bookReady = true;
+                app.quit();
+                bookReady = false;
             });
             return;
         }
@@ -230,6 +255,11 @@ function createWindow(): BrowserWindow {
         },
     });
     guardWebviews(w.webContents);
+    registerBookWindow(w.webContents);
+    w.webContents.on("will-frame-navigate", (ev) => {
+        if (!ev.isMainFrame && !ev.url.startsWith("knockdraw://editor/index.html") && ev.url !== "about:blank")
+            ev.preventDefault();
+    });
     // 页面重载后原面板无法再释放响应，主进程在新页面接管前回收。
     w.webContents.on("did-navigate", () => {
         clearHttpRuns();

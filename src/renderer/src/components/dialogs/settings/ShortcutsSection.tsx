@@ -37,6 +37,8 @@ const GROUPS: { title: MessageKey; rows: Row[] }[] = [
             { keys: ["Ctrl+Enter"], desc: "shortcut.translate" },
             { keys: ["Ctrl+Enter"], desc: "shortcut.files" },
             { keys: ["Ctrl+S"], desc: "shortcut.apiSave" },
+            { keys: ["Ctrl+S"], desc: "book.shortcut.save" },
+            { keys: ["F2"], desc: "book.shortcut.rename" },
             { keys: ["Ctrl+Enter"], desc: "shortcut.apiSend" },
             { keys: ["F2"], desc: "shortcut.apiRename" },
             { keys: ["Ctrl+F"], desc: "shortcut.apiFind" },

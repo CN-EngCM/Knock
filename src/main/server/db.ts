@@ -73,6 +73,55 @@ db.exec(`
     DELETE FROM settings WHERE key = 'apiCredentials:' || OLD.workspace_id;
   END;
 
+  -- 目录和内容分开，打开工具或按标题检索时不读取编辑器数据。
+  CREATE TABLE IF NOT EXISTS notebook_nodes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    -- 父目录独立到期后，恢复子项时再回退到根目录。
+    parent_id INTEGER,
+    kind TEXT NOT NULL CHECK(kind IN ('folder','document','sheet','grid','drawing','mind')),
+    title TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    trash_id INTEGER,
+    deleted_at INTEGER,
+    modified INTEGER NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0,
+    archived_at INTEGER NOT NULL,
+    archived_revision INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS notebook_names ON notebook_nodes(workspace_id, IFNULL(parent_id,0),title COLLATE NOCASE)
+      WHERE trash_id IS NULL;
+  CREATE INDEX IF NOT EXISTS notebook_trash ON notebook_nodes(deleted_at) WHERE deleted_at IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS notebook_tree ON notebook_nodes(workspace_id,parent_id,position);
+  -- 每篇只有一个当前稿。历史稿和当前稿用同样的附件关系，避免删除仍被使用的文件。
+  CREATE TABLE IF NOT EXISTS notebook_content (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    node_id INTEGER NOT NULL REFERENCES notebook_nodes(id) ON DELETE CASCADE,
+    archived INTEGER NOT NULL DEFAULT 0,
+    stamp INTEGER NOT NULL,
+    body TEXT NOT NULL DEFAULT 'null',
+    plain TEXT NOT NULL DEFAULT '',
+    links TEXT NOT NULL DEFAULT '[]',
+    inline_links TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS notebook_current ON notebook_content(node_id) WHERE archived=0;
+  CREATE INDEX IF NOT EXISTS notebook_history ON notebook_content(node_id,archived,id);
+  CREATE TABLE IF NOT EXISTS notebook_assets (
+    id TEXT PRIMARY KEY,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    created INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS notebook_asset_workspace ON notebook_assets(workspace_id);
+  CREATE TABLE IF NOT EXISTS notebook_asset_refs (
+    content_id INTEGER NOT NULL REFERENCES notebook_content(id) ON DELETE CASCADE,
+    file_id TEXT NOT NULL REFERENCES notebook_assets(id) ON DELETE CASCADE,
+    PRIMARY KEY(content_id,file_id)
+  );
+  CREATE INDEX IF NOT EXISTS notebook_asset_uses ON notebook_asset_refs(file_id);
   -- 旧图库表留在原库中，由数据目录迁移随整个数据库复制。
 
   -- 便签（工具 notes）：每个工作区一份，删工作区时外键级联删行（图片文件由 server/notes.ts 另行清理）。

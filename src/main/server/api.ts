@@ -25,6 +25,7 @@ import {
     DB_NAME,
     FAVICONS_NAME,
     NOTES_NAME,
+    BOOK_ASSETS_NAME,
     canAcceptAsDataDir,
     defaultDataRoot,
     removeDataFiles,
@@ -45,6 +46,27 @@ import {
     updateWorkspaceFolder,
     workspaceFolder,
 } from "./workspaces";
+import * as books from "./notebook";
+import { flushBookWindow } from "../notebookWindow";
+import { uploadBookFile, readBookFile, openBookFile } from "./notebookFiles";
+import {
+    bookAction,
+    bookNode,
+    bookWrite,
+    bookQuery,
+    bookRead,
+    bookFile,
+    bookUpload,
+    type BookAction,
+    type BookEntry,
+    type BookDraft,
+    type BookSaved,
+    type BookWrite,
+    type BookVersion,
+    type BookUpload,
+    type BookFile,
+    type BookPreview,
+} from "./notebookSchemas";
 import { countNotes, createNote, deleteNote, listNotes, openImage as noteOpenImage, updateNote } from "./notes";
 import { youdaoTranslate, type TranslateResult } from "./youdao";
 import { app, BrowserWindow, clipboard, dialog, shell, type OpenDialogOptions } from "electron";
@@ -138,6 +160,7 @@ import {
 // 转发，入参必须当作不可信数据对待）。
 
 export type ApiError =
+    | { kind: "notebook"; reason: "duplicate" | "revision" | "storage" | "attachment" } // 目录重名、修订冲突、存储或附件读写失败
     | { kind: "shot"; reason: "busy" | "empty" | "permission" | "failed" } // 截图窗口、剪贴板和本机偏好错误
     | { kind: "http"; reason: HttpErrorReason } // API 测试的连接、凭据或本地读写失败，HTTP 错误状态保留在响应中
     | { kind: "wifi"; code: string; detail: number }
@@ -302,6 +325,28 @@ export interface MpApi {
     // ── 便签（工具 notes）：按工作区隔离；图片字节落数据目录 notes/，经 mpimg://note/<图片id> 读取 ──
     /** 该工作区全部便签（创建时间倒序，含图片列表，不分页） */
     notesList(workspaceId: number): Promise<ApiResult<Note[]>>;
+
+    // 笔记按工作区定位，列表与可编辑内容独立按需读取。
+    /** @param workspaceId 所属工作区。@returns 包括回收站在内的目录和关联。 */
+    notebookList(workspaceId: number): Promise<ApiResult<BookEntry[]>>;
+    /** @param workspaceId 待删除的工作区。@returns 包括回收站在内的笔记数。 */
+    notebookCount(workspaceId: number): Promise<ApiResult<number>>;
+    /** @param workspaceId 查找范围。@param text 标题或正文关键字。@returns 匹配的笔记标识。 */
+    notebookSearch(workspaceId: number, text: string): Promise<ApiResult<number[]>>;
+    /** @param input 目录或版本操作。@returns 受影响的节点标识。 */
+    notebookChange(input: BookAction): Promise<ApiResult<number>>;
+    /** @param workspaceId 所属工作区。@param id 笔记。@param versionId 省略时读取当前稿。@returns 内容和附件。 */
+    notebookRead(workspaceId: number, id: number, versionId?: number): Promise<ApiResult<BookDraft>>;
+    /** @param workspaceId 所属工作区。@param id 笔记。@returns 从新到旧的版本列表。 */
+    notebookVersions(workspaceId: number, id: number): Promise<ApiResult<BookVersion[]>>;
+    /** @param input 编辑器快照和基准修订号。@returns 落库后的修订号及引用。 */
+    notebookSave(input: BookWrite): Promise<ApiResult<BookSaved>>;
+    /** @param input 所属工作区和文件内容。@returns 供编辑器引用的文件信息。 */
+    notebookUpload(input: BookUpload): Promise<ApiResult<BookFile>>;
+    /** @param workspaceId 所属工作区。@param fileId 附件。@returns 文件信息及图片预览。 */
+    notebookFile(workspaceId: number, fileId: string): Promise<ApiResult<BookPreview>>;
+    /** @param workspaceId 所属工作区。@param fileId 附件。@returns 打开临时副本的结果。 */
+    notebookOpen(workspaceId: number, fileId: string): Promise<ApiResult<null>>;
     /** 删除工作区确认框用 */
     notesCount(workspaceId: number): Promise<ApiResult<number>>;
     noteCreate(input: { workspaceId: number; text: string; images: Uint8Array[] }): Promise<ApiResult<Note>>;
@@ -767,6 +812,7 @@ export const apiHandlers: ApiHandlers = {
         // 目标准入：自定义目录须「空或不存在」；默认根只要求没有旧 mypage.db
         //（它常混有 Electron 历史杂项，严格空判会让「恢复默认」永远失败）
         if (!canAcceptAsDataDir(dest)) return { ok: false, error: { kind: "data-dir", reason: "occupied" } };
+        if (!(await flushBookWindow())) return { ok: false, error: { kind: "data-dir", reason: "failed" } };
         if (!confirmApiDiscard("migrate")) return { ok: true, data: null };
         if (!(await finishCollectionSaves())) return { ok: false, error: { kind: "data-dir", reason: "failed" } };
 
@@ -780,6 +826,9 @@ export const apiHandlers: ApiHandlers = {
             // 便签图片同款：行在 db 里跟着走，文件不搬就全成了裂图
             if (existsSync(join(oldDir, NOTES_NAME))) {
                 await cp(join(oldDir, NOTES_NAME), join(dest, NOTES_NAME), { recursive: true });
+            }
+            if (existsSync(join(oldDir, BOOK_ASSETS_NAME))) {
+                await cp(join(oldDir, BOOK_ASSETS_NAME), join(dest, BOOK_ASSETS_NAME), { recursive: true });
             }
 
             // 校验副本可整库读，并顺手把当前窗口状态写进副本：旧库稍后会被删除，
@@ -942,6 +991,56 @@ export const apiHandlers: ApiHandlers = {
         return v ? saveHttpResponse(v) : badRequest;
     },
 
+    notebookList: async (workspaceId) => {
+        const v = guard(workspaceIdSchema, { id: workspaceId });
+        if (!v) return badRequest;
+        return books.bookResult(() => books.listEntries(v.id));
+    },
+    notebookCount: async (workspaceId) => {
+        const v = guard(workspaceIdSchema, { id: workspaceId });
+        if (!v) return badRequest;
+        return books.bookResult(() => books.countEntries(v.id));
+    },
+    notebookSearch: async (workspaceId, text) => {
+        const v = guard(bookQuery, { workspaceId, text });
+        if (!v) return badRequest;
+        return books.bookResult(() => books.searchEntries(v.workspaceId, v.text));
+    },
+    notebookChange: async (input) => {
+        const v = guard(bookAction, input);
+        if (!v) return badRequest;
+        return books.bookResult(() => books.changeEntry(v));
+    },
+    notebookRead: async (workspaceId, id, versionId) => {
+        const v = guard(bookRead, { workspaceId, id, versionId });
+        if (!v) return badRequest;
+        return books.bookResult(() => books.readEntry(v.workspaceId, v.id, v.versionId));
+    },
+    notebookVersions: async (workspaceId, id) => {
+        const v = guard(bookNode, { workspaceId, id });
+        if (!v) return badRequest;
+        return books.bookResult(() => books.versions(v.workspaceId, v.id));
+    },
+    notebookSave: async (input) => {
+        const v = guard(bookWrite, input);
+        if (!v) return badRequest;
+        return books.bookResult(() => books.saveEntry(v));
+    },
+    notebookUpload: async (input) => {
+        const v = guard(bookUpload, input);
+        if (!v) return badRequest;
+        return uploadBookFile(v);
+    },
+    notebookFile: async (workspaceId, fileId) => {
+        const v = guard(bookFile, { workspaceId, fileId });
+        if (!v) return badRequest;
+        return readBookFile(v.workspaceId, v.fileId);
+    },
+    notebookOpen: async (workspaceId, fileId) => {
+        const v = guard(bookFile, { workspaceId, fileId });
+        if (!v) return badRequest;
+        return openBookFile(v.workspaceId, v.fileId);
+    },
     // ── 便签：入口只做 zod 校验与转发，业务在 server/notes.ts ──
     notesList: async (workspaceId) => {
         const v = guard(noteWorkspaceSchema, { workspaceId });

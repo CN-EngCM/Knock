@@ -2,6 +2,20 @@
 
 本文件记录敲敲（Knock）实际复制的第三方代码与配色来源。组件源码接入自 GaN.UI（`D:\MyCode\GaN.UI`，源码基线 v1.5.4，提交 `0edf835`），声明条目随复制范围保留。
 
+## 笔记编辑器
+
+许可文本和上游声明随应用保存在 `assets/notebook-licenses/`。编辑器使用发行包提供的代码，敲敲的适配逻辑位于 `src/renderer/src/tools/notebook/`。
+
+| 组件 | 随包内容和来源 | 许可与声明 |
+| --- | --- | --- |
+| [BlockNote 0.59.0](https://github.com/TypeCellOS/BlockNote/tree/37614ab348dcc7faa830a9a88437b37197a2162d) | 文档使用 `@blocknote/core`、`react`、`shadcn` 和 `code-block` 的开源模块。可从上游版本库获取这些模块的源代码 | MPL-2.0，见 `@blocknote-*-LICENSE` 与 `@blocknote-core-NOTICE.txt` |
+| [Univer 1.7.0](https://github.com/dream-num/univer) | 电子表格使用 Sheets 核心、排序、筛选、条件格式、数据验证、查找替换和绘图预设，依赖 [RxJS 7.8.2](https://github.com/ReactiveX/rxjs) | Apache-2.0，见 `@univerjs-core-LICENSE` 和 `rxjs-LICENSE.txt` |
+| [React Fancy Grid](https://github.com/ra3orblade/fancy-grid/tree/v0.2.1) 和 [Fancy Menus](https://www.npmjs.com/package/@react-fancy-menus/core/v/0.2.1) 0.2.1 | 多维表格与菜单 | MIT，见 `@react-fancy-grid-core-LICENSE` 和 `@react-fancy-menus-core-LICENSE` |
+| [Mind Elixir 6.0.4](https://github.com/SSShooter/mind-elixir-core) | 思维导图使用 Core 和随包样式 | MIT，见 `mind-elixir-LICENSE` |
+| [draw.io Web 33.0.9](https://github.com/jgraph/drawio/tree/v33.0.9/src/main/webapp) | `assets/drawio/` 包含本地嵌入页面、脚本、图形库、样式、中英文资源和页面引用的图像 | 源代码采用 Apache-2.0，见 `drawio-LICENSE`。素材与商标另见 `drawio-README.md` |
+
+draw.io 名称用于标明来源。其[上游说明](https://github.com/jgraph/drawio/blob/v33.0.9/README.md#license)列明图标、图形库、模板和商标条款，包括对 Atlassian 产品及相关分发渠道的限制。分发时需核对实际包含的素材及其第三方条款。
+
 ## 本地文字识别
 
 PaddlePaddle PP-OCRv5 mobile 模型采用 Apache License 2.0。模型原文件随工具分发，字符表从识别模型的 `inference.yml` 中按原顺序提取。许可文件位于 `assets/PaddleOCR-LICENSE.txt`。

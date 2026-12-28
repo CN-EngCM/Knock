@@ -63,6 +63,8 @@ declare global {
             /** 无线网络状态更新，返回退订函数。 */
             onWifiState: (cb: (value: import("../../../main/server/schemas").WifiState) => void) => () => void;
             invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
+            /** 退出、迁移前收齐每个工作区的保存回执。 */
+            onBookFlush: (save: () => Promise<boolean>) => () => void;
             /** 首帧前同步取持久化主题（index.html 内联脚本用） */
             getThemeSync: () => "dark" | "light";
             hideWindow: () => void;
@@ -181,6 +183,16 @@ export const api: MpApi = {
     httpSend: (id, request) => invoke("httpSend", id, request),
     httpRelease: (id) => invoke("httpRelease", id),
     httpDownload: (id) => invoke("httpDownload", id),
+    notebookList: (workspaceId) => invoke("notebookList", workspaceId),
+    notebookCount: (workspaceId) => invoke("notebookCount", workspaceId),
+    notebookSearch: (workspaceId, text) => invoke("notebookSearch", workspaceId, text),
+    notebookChange: (input) => invoke("notebookChange", input),
+    notebookRead: (workspaceId, id, versionId) => invoke("notebookRead", workspaceId, id, versionId),
+    notebookVersions: (workspaceId, id) => invoke("notebookVersions", workspaceId, id),
+    notebookSave: (input) => invoke("notebookSave", input),
+    notebookUpload: (input) => invoke("notebookUpload", input),
+    notebookFile: (workspaceId, fileId) => invoke("notebookFile", workspaceId, fileId),
+    notebookOpen: (workspaceId, fileId) => invoke("notebookOpen", workspaceId, fileId),
     notesList: (workspaceId) => invoke("notesList", workspaceId),
     notesCount: (workspaceId) => invoke("notesCount", workspaceId),
     noteCreate: (input) => invoke("noteCreate", input),

@@ -30,7 +30,8 @@ import type { ShotBridge } from "../main/shot/protocol";
 // PtyEvent / AiEvent 都是 type import（编译期擦除），不会把 server 代码带进渲染进程。
 
 // 截图窗口只接收自己的图像和菜单操作，不暴露终端、网络或工作区接口。
-if (process.argv.includes("--knock-shot")) {
+// 嵌入的画板只通过消息和宿主通信，不向子帧暴露任何主进程接口。
+if (process.isMainFrame && process.argv.includes("--knock-shot")) {
     const shot: ShotBridge = {
         invoke: (command) => ipcRenderer.invoke("mp:shot", command),
         onMenu: (callback) => {
@@ -43,7 +44,7 @@ if (process.argv.includes("--knock-shot")) {
     };
     contextBridge.exposeInMainWorld("shot", shot);
     contextBridge.exposeInMainWorld("knock", { getThemeSync: () => ipcRenderer.sendSync("mp:get-theme-sync") });
-} else
+} else if (process.isMainFrame)
     contextBridge.exposeInMainWorld("knock", {
         /** @param lang 系统菜单使用与主窗口相同的语言。 */
         setMenuLang: (lang: string): void => ipcRenderer.send("mp:menu-lang", lang),
@@ -66,6 +67,19 @@ if (process.argv.includes("--knock-shot")) {
             };
         },
         invoke: (channel: string, ...args: unknown[]): Promise<unknown> => ipcRenderer.invoke(channel, ...args),
+        /** @param save 退出和迁移前提交工作区中的笔记。@returns 关闭最后一个笔记面板时取消监听。 */
+        onBookFlush: (save: () => Promise<boolean>) => {
+            const request = async (_evt: unknown, token: number) => {
+                const ok = await save().catch(() => false);
+                ipcRenderer.send("mp:book-flushed", token, ok);
+            };
+            ipcRenderer.on("mp:book-flush", request);
+            ipcRenderer.send("mp:book-active", true);
+            return () => {
+                ipcRenderer.removeListener("mp:book-flush", request);
+                ipcRenderer.send("mp:book-active", false);
+            };
+        },
         /** 首帧前同步取持久化主题（index.html 内联脚本用；值来自主进程已读的 settings 表） */
         getThemeSync: (): "dark" | "light" => ipcRenderer.sendSync("mp:get-theme-sync") ?? "dark",
         hideWindow: (): void => {

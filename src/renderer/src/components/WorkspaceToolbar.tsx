@@ -1,5 +1,9 @@
 import type { RefObject } from "react";
 import { FolderTree, Plus } from "lucide-react";
+import { api } from "@/api/client";
+import { useToastManager } from "@/components/ui/toast";
+import { message } from "@/tools/notebook/actions";
+import { catalogChanged, noteIcons, type BookEntry } from "@/tools/notebook/catalog";
 import { Button } from "@/components/ui/button";
 import { Scopebar } from "@/components/ui/toolbar";
 import {
@@ -20,6 +24,10 @@ const ITEM_CLASS =
     "flex h-7 max-w-[180px] flex-none items-center gap-2 rounded-lg px-2 text-xs text-sidebar-foreground select-none hover:bg-(--state-hover)";
 
 type Props = {
+    /** 当前区内的目录与固定笔记。 */
+    books: BookEntry[];
+    /** 只在当前工作区打开指定笔记。 */
+    openBook: (id: number) => void;
     /** 当前工作区的文件夹；空串表示旧库还没补过目录，此时不渲染固定按钮 */
     folder: string;
     /** 已按显示顺序排列的当前工作区条目。 */
@@ -55,6 +63,8 @@ type Props = {
  * 保证两处看到同一套排序规则。右侧「＋」不参与滚动：条目再多也要能一眼看到添加入口。
  */
 export function WorkspaceToolbar({
+    books,
+    openBook,
     folder,
     items,
     dirIds,
@@ -74,6 +84,15 @@ export function WorkspaceToolbar({
     onMoveItem,
 }: Props) {
     const { t } = useI18n();
+    const { toast } = useToastManager();
+    /** @param id 从当前工作区快捷栏移除的笔记。 */
+    async function unpin(id: number) {
+        const result = await api
+            .notebookChange({ workspaceId: currentWorkspaceId, id, action: "pin", value: false })
+            .catch(() => null);
+        if (result?.ok) void catalogChanged(currentWorkspaceId);
+        else toast({ title: t(message(result?.error)), variant: "error" });
+    }
     // 用组件库 Scopebar 变体承载内容条的面板材质与边框（它自带 gan-no-drag）；
     // 只覆盖两处：42px 固定高度、根节点不滚动（条目在内部横滚，「＋」固定右端）
     return (
@@ -112,6 +131,35 @@ export function WorkspaceToolbar({
                         <TooltipContent className="max-w-64 break-all font-mono text-caption">{folder}</TooltipContent>
                     </Tooltip>
                 )}
+                {books
+                    .filter((n) => n.pinned && !n.trashId)
+                    .map((entry) => {
+                        const Icon = noteIcons[entry.kind];
+                        return (
+                            <ContextMenu key={entry.id}>
+                                <ContextMenuTrigger asChild>
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className={ITEM_CLASS}
+                                        type="button"
+                                        onClick={() => openBook(entry.id)}
+                                    >
+                                        <Icon className="size-4 shrink-0 text-primary" />
+                                        <span className="min-w-0 truncate">{entry.title}</span>
+                                    </Button>
+                                </ContextMenuTrigger>
+                                <ContextMenuContent>
+                                    <ContextMenuItem onSelect={() => openBook(entry.id)}>
+                                        {t("book.open")}
+                                    </ContextMenuItem>
+                                    <ContextMenuItem onSelect={() => void unpin(entry.id)}>
+                                        {t("book.unpin")}
+                                    </ContextMenuItem>
+                                </ContextMenuContent>
+                            </ContextMenu>
+                        );
+                    })}
                 {items.map((item) => (
                     <WorkspaceToolbarItem
                         key={item.id}

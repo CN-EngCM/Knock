@@ -1,4 +1,5 @@
 import db from "./db";
+import { bookFileIds, removeBookFiles } from "./notebookFiles";
 import { existsSync, statSync } from "node:fs";
 import { imagesOfWorkspace, removeNoteFiles } from "./notes";
 import { getSetting, setSetting } from "./util/settings";
@@ -113,8 +114,10 @@ export function deleteWorkspace(id: number): ApiResult<null> {
     if (!row) return { ok: false, error: { kind: "not-found" } };
     if (row.builtin !== 0) return { ok: false, error: { kind: "bad-request" } };
     const noteImages = imagesOfWorkspace(id);
+    const attachments = bookFileIds(id);
     db.prepare("DELETE FROM workspaces WHERE id = ?").run(id);
     void removeNoteFiles(noteImages);
+    removeBookFiles(attachments);
     return { ok: true, data: null };
 }
 

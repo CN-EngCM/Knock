@@ -45,6 +45,7 @@ import { disposeTerm, setTermFont } from "./components/termStore";
 import type { DockviewApi } from "@/components/ui/dock-layout";
 import { toolMeta, type ToolId } from "./tools/registry";
 import { hasApiEdits, selectApiDraft } from "./tools/api/dirty";
+import { useNotebookIndex, flushNotebook } from "./tools/notebook/catalog";
 import { clearToolInput, dispatchToolFocus, dispatchToolInput } from "./tools/toolInput";
 import { ItemDialog, type ItemFormValues } from "./components/dialogs/ItemDialog";
 import { NameDialog } from "./components/dialogs/NameDialog";
@@ -101,6 +102,8 @@ type DialogState =
           workspace: Workspace;
           /** 删除确认中展示的便签数。 */
           noteCount: number;
+          /** 包括回收站和整棵目录内的笔记。 */
+          bookCount: number;
           /** 已保存接口数，不含目录和未保存的草稿。 */
           apiCount: number;
       }
@@ -191,6 +194,7 @@ export default function App() {
     // 数据以服务端为准（activeId 落库在 settings 表）：切换成功后重拉，界面不自留副本
     const [wsData, setWsData] = useRpcValue(api.getWorkspaces);
     const activeWorkspaceId = wsData?.activeId ?? null;
+    const bookIndex = useNotebookIndex(activeWorkspaceId);
     // 当前工作区决定停靠区活动标签的标识线：数据还没到时退回中性线，避免首帧闪一个不属于任何工作区的颜色
     const activeWorkspace = wsData?.workspaces.find((w) => w.id === activeWorkspaceId) ?? null;
     const dockStroke = activeWorkspace ? workspaceStroke(activeWorkspace) : "var(--line)";
@@ -697,7 +701,7 @@ export default function App() {
             if (panel) {
                 panel.api.setActive();
                 // 已打开的工具不会再次触发 autoFocus，等菜单归还焦点后再转到输入区。
-                if (id !== "notes")
+                if (id !== "notes" && id !== "notebook")
                     requestAnimationFrame(() => {
                         if (dock.activePanel === panel) focusPanel(panel);
                     });
@@ -707,9 +711,21 @@ export default function App() {
                     component: "tool",
                     title: t(toolMeta(id).nameKey),
                     params: { toolId: id, workspaceId: ws },
+                    // 保留画板的 iframe，停靠面板来回切换时不触发页面重载。
+                    renderer: id === "notebook" ? "always" : undefined,
                 });
                 // 标签按钮、中键和右键批量关闭都调用面板的 close，统一在移除前询问。
                 const created = id === "api" && dock.getPanel("tool:api");
+                const notebook = id === "notebook" && dock.getPanel("tool:notebook");
+                if (notebook) {
+                    const close = notebook.api.close.bind(notebook.api);
+                    notebook.api.close = () => {
+                        void flushNotebook(ws).then((ok) => {
+                            if (ok && dock.getPanel("tool:notebook") === notebook) close();
+                            else if (!ok) notebook.api.setActive();
+                        });
+                    };
+                }
                 if (created) {
                     const close = created.api.close.bind(created.api);
                     created.api.close = () => {
@@ -893,6 +909,7 @@ export default function App() {
      * @returns 删除成功后在刷新工作区列表前逐个移除面板，让终端和请求有机会收尾。
      */
     async function deleteWorkspace(workspace: Workspace) {
+        // 用户已确认永久删除。只在删除成功后卸载面板，失败时保留所有草稿。
         const result = await api.deleteWorkspace(workspace.id).catch(() => null);
         if (!result?.ok) {
             toast({ title: t("toast.error"), variant: "error" });
@@ -902,7 +919,7 @@ export default function App() {
         if (dock) {
             for (const panel of [...dock.panels]) {
                 // 删除工作区的确认框已经明确提示丢弃草稿。
-                if (panel.id === "tool:api") dock.removePanel(panel);
+                if (panel.id === "tool:api" || panel.id === "tool:notebook") dock.removePanel(panel);
                 else panel.api.close();
             }
         }
@@ -1069,9 +1086,19 @@ export default function App() {
      */
     async function confirmWorkspaceDeletion(workspace: Workspace) {
         try {
-            const [notes, requests] = await Promise.all([api.notesCount(workspace.id), api.httpCount(workspace.id)]);
-            if (notes.ok && requests.ok) {
-                setDialog({ kind: "ws-delete", workspace, noteCount: notes.data, apiCount: requests.data });
+            const [notes, requests, books] = await Promise.all([
+                api.notesCount(workspace.id),
+                api.httpCount(workspace.id),
+                api.notebookCount(workspace.id),
+            ]);
+            if (notes.ok && requests.ok && books.ok) {
+                setDialog({
+                    kind: "ws-delete",
+                    workspace,
+                    noteCount: notes.data,
+                    apiCount: requests.data,
+                    bookCount: books.data,
+                });
                 return;
             }
         } catch {
@@ -1128,6 +1155,7 @@ export default function App() {
                     <div className="@container flex min-w-0 grow items-center justify-between gap-4 pr-4 pl-5">
                         <TitlebarWell className="relative h-8 min-w-0 flex-1 flex-row overflow-visible rounded-xl border border-border bg-canvas px-3 shadow-none dark:shadow-none transition-colors duration-(--motion-standard-in) focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 @3xl:max-w-xl">
                             <SearchBox
+                                books={bookIndex.rows}
                                 platform={platform}
                                 items={items}
                                 workspaces={workspaceTargets}
@@ -1346,6 +1374,8 @@ export default function App() {
                             临时工作区没有归属条目，不渲染。断线态也不显示，避免点了没反应的按钮 */}
                         {serverOk !== false && activeWorkspace && !activeWorkspace.builtin && (
                             <WorkspaceToolbar
+                                books={bookIndex.rows}
+                                openBook={(id) => openTool("notebook", String(id))}
                                 folder={activeWorkspace.folder}
                                 items={activeWorkspaceItems}
                                 dirIds={dirIds}
@@ -1508,6 +1538,9 @@ export default function App() {
                         dialog.kind === "ws-delete"
                             ? [
                                   t("ws.deleteHint"),
+                                  dialog.bookCount > 0
+                                      ? t("book.workspaceWarning").replace("{count}", String(dialog.bookCount))
+                                      : "",
                                   deletingWorkspaceItemCount > 0
                                       ? `${t("ws.deleteItemsPrefix")}${deletingWorkspaceItemCount}${t("ws.deleteItemsSuffix")}`
                                       : "",

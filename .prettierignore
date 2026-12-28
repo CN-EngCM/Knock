@@ -1,5 +1,8 @@
 # 构建产物与依赖
 node_modules/
+# 上游静态文件和许可原样保留
+assets/drawio/
+assets/notebook-licenses/
 dist/
 out/
 release/

@@ -1,0 +1,172 @@
+.nb-doc {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1;
+    container: doc / inline-size;
+    background: var(--panel);
+}
+.nb-doc-bar {
+    height: var(--size-subbar);
+    padding-inline: var(--space-md) var(--space-xl);
+    flex: none;
+    color: var(--muted-foreground);
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    -webkit-app-region: no-drag;
+}
+.nb-doc-bar > span {
+    font-size: var(--text-small);
+    font-variant-numeric: tabular-nums;
+    margin-left: auto;
+    white-space: nowrap;
+}
+.nb-doc-content {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+.nb-outline {
+    width: clamp(156px, 21cqi, 220px);
+    flex: none;
+    padding: var(--space-3xl) var(--space-md);
+    overflow: auto;
+    font-size: var(--text-xs);
+    border-right: 1px solid var(--line);
+}
+.nb-outline button {
+    display: block;
+    height: auto;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+    color: var(--muted-foreground);
+    width: 100%;
+    padding: var(--space-sm) var(--space-md);
+    padding-inline-start: calc(var(--space-md) + var(--indent) * var(--space-lg));
+    border-radius: var(--radius);
+    cursor: pointer;
+}
+.nb-outline button[data-level="1"] {
+    font-weight: 600;
+    color: var(--foreground);
+}
+.nb-outline button:is(:hover, :focus-visible) {
+    color: var(--foreground);
+    background: var(--state-hover);
+}
+.nb-outline button:active {
+    background: var(--state-pressed);
+}
+.nb-doc-scroll {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    padding: var(--space-2xl) 0 130px;
+    user-select: text;
+    background: light-dark(var(--card), var(--background));
+}
+.nb-doc-scroll .bn-container {
+    margin: auto;
+    max-width: 930px;
+    --bn-font-family-default: var(--font-sans);
+    --bn-editor-background: transparent;
+    --bn-editor-color: var(--foreground);
+    --bn-editor-placeholder-color: var(--muted-foreground);
+}
+.nb-doc-scroll .bn-editor {
+    min-height: 100%;
+    font-size: var(--text-base);
+}
+.nb-doc-scroll [data-content-type="paragraph"] {
+    line-height: 1.75;
+}
+.nb-doc-scroll .bn-editor pre {
+    font-family: var(--font-mono);
+}
+.nb-doc .bn-editor [data-content-type="heading"] {
+    line-height: 1.35;
+    padding-top: var(--space-wide);
+}
+.nb-doc .bn-editor [data-content-type="heading"]:is(:not([data-level]), [data-level="1"]) {
+    --level: clamp(var(--text-readout), 4cqi, var(--text-display));
+    padding-top: var(--space-lg);
+}
+.nb-doc .bn-editor [data-content-type="heading"][data-level="2"] {
+    --level: clamp(1.25rem, 3cqi, var(--text-readout));
+}
+.nb-doc .bn-editor [data-content-type="heading"][data-level="3"] {
+    --level: 1.125rem;
+}
+.nb-doc .bn-editor input[type="checkbox"] {
+    accent-color: var(--primary);
+}
+.nb-reference {
+    display: inline;
+    height: auto;
+    font-size: inherit;
+    vertical-align: baseline;
+    color: var(--primary);
+    background: var(--state-selected);
+    padding: 0 5px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.nb-reference:disabled {
+    color: var(--muted-foreground);
+}
+@container doc (max-width: 620px) {
+    .nb-doc-content {
+        flex-direction: column;
+    }
+    .nb-outline {
+        display: flex;
+        align-items: center;
+        gap: var(--space-xs);
+        /* 两栏大纲的滚动条独立出现，正文仍从同一高度开始。 */
+        height: var(--size-toolbar);
+        padding-inline: var(--space-md);
+        padding-block: 0;
+        width: 100%;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+        overflow-x: auto;
+        --scrollbar-size: var(--space-md);
+    }
+    .nb-outline button {
+        width: auto;
+        max-width: min(180px, 100%);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: none;
+        padding: var(--space-xs) var(--space-sm);
+    }
+    .nb-doc-scroll {
+        padding-top: var(--space-lg);
+    }
+    .nb-doc-scroll .bn-editor {
+        /* 起始侧沿用编辑器为插入和拖动按钮预留的宽度。 */
+        padding-inline-end: var(--space-xl);
+    }
+}
+@container doc (max-width: 300px) {
+    .nb-doc-bar {
+        flex-wrap: wrap;
+        height: auto;
+        min-height: var(--size-subbar);
+        padding-inline: var(--space-sm);
+        row-gap: 0;
+    }
+    .nb-doc-scroll .bn-editor {
+        font-size: var(--text-sm);
+    }
+    .nb-doc-label {
+        display: none;
+    }
+    .nb-doc-bar button {
+        width: var(--size-control-md);
+        height: var(--size-control-md);
+        padding: 0;
+    }
+}

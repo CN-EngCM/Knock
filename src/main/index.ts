@@ -15,6 +15,7 @@ import { DB_NAME, readPointer, settleBrowserData } from "./server/util/dataLocat
 
 // 自定义协议在应用就绪前注册，便签的 <img> 与复制图片时的跨源 fetch 共用它。
 protocol.registerSchemesAsPrivileged([
+    { scheme: "knockdraw", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
     { scheme: "mpimg", privileges: { standard: true, stream: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
 

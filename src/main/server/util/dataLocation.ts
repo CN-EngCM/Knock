@@ -25,6 +25,8 @@ export const DB_NAME = "mypage.db";
 export const FAVICONS_NAME = "favicons";
 // 便签图片目录（server/notes.ts）
 export const NOTES_NAME = "notes";
+/** 版本化笔记附件目录。 */
+export const BOOK_ASSETS_NAME = "notebook-assets";
 // Chromium 会话数据（缓存、cookie、localStorage 和网页分区），经 app.setPath("sessionData") 收进数据目录
 export const BROWSER_DATA_NAME = "browser-data";
 
@@ -170,6 +172,8 @@ export function migrateDataFiles(from: string, target: string): void {
     for (const [src, dst] of dbFiles) cpSync(src, dst);
     if (hasFavicons) cpSync(faviconsSrc, join(target, FAVICONS_NAME), { recursive: true });
     if (hasNotes) cpSync(notesSrc, join(target, NOTES_NAME), { recursive: true });
+    const bookAssets = join(from, BOOK_ASSETS_NAME);
+    if (existsSync(bookAssets)) cpSync(bookAssets, join(target, BOOK_ASSETS_NAME), { recursive: true });
 
     // 校验：复制的文件齐全，且主库大小与源一致（不一致 = 复制中途出错，库不完整）
     for (const [, dst] of dbFiles) {
@@ -288,4 +292,5 @@ export function removeDataFiles(dir: string): void {
     }
     rmSync(join(dir, FAVICONS_NAME), { recursive: true, force: true });
     rmSync(join(dir, NOTES_NAME), { recursive: true, force: true });
+    rmSync(join(dir, BOOK_ASSETS_NAME), { recursive: true, force: true });
 }

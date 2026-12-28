@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@source "../../../node_modules/@blocknote/shadcn/src";
+@source "../../../node_modules/@react-fancy-menus/core/dist";
 
 /* ─────────────────────────────────────────────────────────────
    敲敲使用 GaN.UI 的常规密度控件。深浅主题共享语义色，工作区使用各自的标识色。
@@ -1251,6 +1253,9 @@
 }
 [data-tool="notes"] {
     --tool-color: #f7cd60;
+}
+[data-tool="notebook"] {
+    --tool-color: #5fa6f5;
 }
 [data-tool="browser"] {
     --tool-color: #56cbee;

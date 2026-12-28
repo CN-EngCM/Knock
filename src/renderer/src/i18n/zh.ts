@@ -1,7 +1,9 @@
 // 中文文案。en.ts 用 Record<MessageKey, string> 约束自己：key 少写、写错都会在编译期报错。
 // key 采用「区域.用途」的扁平命名，避免嵌套取值的复杂类型。
 import { shotZh } from "./shot";
+import { notebookZh } from "./notebook";
 export const zh = {
+    ...notebookZh,
     ...shotZh,
     "tool.screenshot.name": shotZh["shot.capture"],
     "tool.screenshot.desc": shotZh["shot.desc"],
