@@ -13,15 +13,8 @@ function filePath(id: string) {
     return join(dataDir(), BOOK_ASSETS_NAME, id);
 }
 
-/** @param workspaceId 所属区。@returns 删除整个工作区时需要清理的文件名。 */
-export function bookFileIds(workspaceId: number) {
-    return (db.prepare("SELECT id FROM notebook_assets WHERE workspace_id=?").all(workspaceId) as { id: string }[]).map(
-        (row) => row.id,
-    );
-}
-
 /** @param ids 数据库已解除引用的附件标识。 */
-export function removeBookFiles(ids: string[]) {
+function removeBookFiles(ids: string[]) {
     for (const id of ids) void unlink(filePath(id)).catch(() => {});
 }
 
@@ -36,22 +29,15 @@ export function collectBookFiles() {
     removeBookFiles(rows.map((r) => r.id));
 }
 
-/** @param input 用户选择的文件。@returns 在指定工作区创建的不可变附件。 */
+/** @param input 用户选择的文件。@returns 笔记库中的不可变附件。 */
 export async function uploadBookFile(input: BookUpload): Promise<ApiResult<BookFile>> {
-    const { workspaceId, name, mime, bytes } = input;
+    const { name, mime, bytes } = input;
     const id = randomUUID();
-    const exists = () => db.prepare("SELECT 1 FROM workspaces WHERE id=?").get(workspaceId);
     try {
-        if (!exists()) return { ok: false, error: { kind: "not-found" } };
         await mkdir(join(dataDir(), BOOK_ASSETS_NAME), { recursive: true });
         await writeFile(filePath(id), bytes, { flag: "wx" });
-        if (!exists()) {
-            removeBookFiles([id]);
-            return { ok: false, error: { kind: "not-found" } };
-        }
-        db.prepare("INSERT INTO notebook_assets(id,workspace_id,name,mime,created) VALUES (?,?,?,?,?)").run(
+        db.prepare("INSERT INTO notebook_assets(id,name,mime,created) VALUES (?,?,?,?)").run(
             id,
-            workspaceId,
             name,
             mime,
             Date.now(),
@@ -63,16 +49,15 @@ export async function uploadBookFile(input: BookUpload): Promise<ApiResult<BookF
     }
 }
 
-/** @param workspaceId 当前工作区。@param id 附件标识。@returns 当前区可读的附件。 */
-export function findFile(workspaceId: number, id: string) {
-    return db.prepare("SELECT id,name,mime FROM notebook_assets WHERE workspace_id=? AND id=?").get(workspaceId, id) as
-        BookFile | undefined;
+/** @param id 附件标识。@returns 已登记的附件。 */
+export function findFile(id: string) {
+    return db.prepare("SELECT id,name,mime FROM notebook_assets WHERE id=?").get(id) as BookFile | undefined;
 }
 
-/** @param workspaceId 所属工作区。@param id 附件标识。@returns 本区附件信息和图片预览。 */
-export async function readBookFile(workspaceId: number, id: string): Promise<ApiResult<BookPreview>> {
+/** @param id 附件标识。@returns 附件信息和图片预览。 */
+export async function readBookFile(id: string): Promise<ApiResult<BookPreview>> {
     try {
-        const file = findFile(workspaceId, id);
+        const file = findFile(id);
         if (!file) return { ok: false, error: { kind: "not-found" } };
         const bytes = file.mime.startsWith("image/") ? await readFile(filePath(id)) : undefined;
         return { ok: true, data: { file, bytes } };
@@ -81,10 +66,10 @@ export async function readBookFile(workspaceId: number, id: string): Promise<Api
     }
 }
 
-/** @param workspaceId 所属工作区。@param id 用户主动打开的附件。@returns 外部编辑只作用于这一次的临时副本。 */
-export async function openBookFile(workspaceId: number, id: string): Promise<ApiResult<null>> {
+/** @param id 用户主动打开的附件。@returns 外部编辑只作用于这一次的临时副本。 */
+export async function openBookFile(id: string): Promise<ApiResult<null>> {
     try {
-        const file = findFile(workspaceId, id);
+        const file = findFile(id);
         if (!file) return { ok: false, error: { kind: "not-found" } };
         const dir = await mkdtemp(join(app.getPath("temp"), "knock-attachment-"));
         const name = file.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");

@@ -2,9 +2,9 @@ import type { BookAction, BookEntry, BookKind } from "./catalog";
 import type { ApiError } from "@/api/client";
 import type { MessageKey } from "@/i18n/zh";
 
-/** 工作区由面板统一补上。 */
-export type Mutation = BookAction extends infer A ? (A extends BookAction ? Omit<A, "workspaceId"> : never) : never;
-export type Mutate = (op: Mutation) => Promise<number | undefined>;
+/** @param op 本次目录操作。@returns 成功时为目标标识，失败提示后返回 undefined。 */
+export type Mutate = (op: BookAction) => Promise<number | undefined>;
+/** @param kind 新建笔记或文件夹的类型。@param parent 所在文件夹，空值表示根目录。 */
 export type CreateNote = (kind: BookKind | "folder", parent: number | null) => void;
 
 /** @param failure 服务端拒绝的原因。@returns 保留具体原因的本地化提示。 */

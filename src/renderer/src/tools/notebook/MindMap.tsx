@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/dialogs/dialog";
 import { useI18n } from "@/i18n/useI18n";
+import type { I18n } from "@/i18n";
 import { TipButton } from "../TipButton";
 import type { EditorProps, Files } from "./editor";
 
@@ -215,6 +216,44 @@ function NodeDialog({ node, files, commit, close, draft }: Properties) {
     );
 }
 
+/** @param t 当前语言。@returns 思维导图内置菜单和连线提示。 */
+function menuLabels(t: I18n["t"]) {
+    return {
+        addChild: t("book.map.add"),
+        addParent: t("book.map.parent"),
+        addSibling: t("book.map.sibling"),
+        removeNode: t("book.map.remove"),
+        focus: t("book.map.focus"),
+        cancelFocus: t("book.map.cancelFocus"),
+        moveUp: t("book.map.up"),
+        moveDown: t("book.map.down"),
+        link: t("book.map.link"),
+        linkBidirectional: t("book.map.both"),
+        clickTips: t("book.map.target"),
+        summary: t("book.map.summary"),
+    };
+}
+
+/** @param map 当前导图。@param t 新语言。菜单插件只在初始化时创建 DOM，原地更新以保留节点编辑和撤销记录。 */
+function translateMenu(map: MindElixir, t: I18n["t"]) {
+    map.newTopicName = t("book.node");
+    const menu = map.contextMenu;
+    if (typeof menu !== "object" || !menu.locale) return;
+    const next = menuLabels(t);
+    const labels = new Map<string, string>();
+    for (const key of Object.keys(next) as (keyof typeof next)[]) labels.set(menu.locale[key], next[key]);
+    Object.assign(menu.locale, next);
+    const edit = menu.extend?.[0];
+    if (edit) {
+        labels.set(edit.name, t("book.map.edit"));
+        edit.name = t("book.map.edit");
+    }
+    for (const item of map.container.querySelectorAll(".context-menu li > span:first-child, .tips")) {
+        const value = labels.get(item.textContent);
+        if (value) item.textContent = value;
+    }
+}
+
 /** @param props 导图快照与本地附件。@returns 可独立撤销的思维导图。 */
 export default function MindMap({ data, title, readOnly, connect, files, dark, change, error }: EditorProps) {
     const { t } = useI18n();
@@ -232,20 +271,7 @@ export default function MindMap({ data, title, readOnly, connect, files, dark, c
             if (stopped || !box.current) return;
             const { t, dark, title } = init.current;
             const tree = data ? structuredClone(data as MindElixirData) : MindElixir.new(title);
-            const locale = {
-                addChild: t("book.map.add"),
-                addParent: t("book.map.parent"),
-                addSibling: t("book.map.sibling"),
-                removeNode: t("book.map.remove"),
-                focus: t("book.map.focus"),
-                cancelFocus: t("book.map.cancelFocus"),
-                moveUp: t("book.map.up"),
-                moveDown: t("book.map.down"),
-                link: t("book.map.link"),
-                linkBidirectional: t("book.map.both"),
-                clickTips: t("book.map.target"),
-                summary: t("book.map.summary"),
-            };
+            const locale = menuLabels(t);
             const map = new MindElixir({
                 el: box.current,
                 editable: !readOnly,
@@ -262,7 +288,7 @@ export default function MindMap({ data, title, readOnly, connect, files, dark, c
                 newTopicName: t("book.node"),
                 imageProxy: files.resolve,
                 before: {
-                    // 节点粘贴时需要同步绘制图片，先核实整棵子树的附件都属于本区。
+                    // 节点粘贴时需要同步绘制图片，先核实整棵子树的附件都可用。
                     copyNodes: async (topics) => {
                         const nodes = topics.map((topic) => topic.nodeObj);
                         for (const node of nodes) {
@@ -282,6 +308,7 @@ export default function MindMap({ data, title, readOnly, connect, files, dark, c
             const problem = await map.init(tree);
             if (stopped) return;
             if (problem) throw problem;
+            if (t !== init.current.t) translateMenu(map, init.current.t);
             if (map.container.clientWidth && map.container.clientHeight) map.scaleFit();
             map.bus.addListener("operation", (o) => {
                 if (o.name !== "beginEdit") change();
@@ -326,6 +353,9 @@ export default function MindMap({ data, title, readOnly, connect, files, dark, c
     useEffect(() => {
         mind.current?.changeTheme(dark ? MindElixir.DARK_THEME : MindElixir.THEME);
     }, [dark]);
+    useEffect(() => {
+        if (mind.current) translateMenu(mind.current, t);
+    }, [t]);
     function edit() {
         const node = mind.current?.currentNode;
         if (!node) error("book.map.pick");

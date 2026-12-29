@@ -55,6 +55,8 @@ export type { AiEvent } from "../../../main/server/ai";
 
 declare global {
     interface Window {
+        /** 仅独立笔记页使用。 */
+        book: import("../../../preload").NotebookBridge;
         knock: {
             /** 切换系统菜单的语言。 */
             setMenuLang: (lang: "zh" | "en") => void;
@@ -63,8 +65,12 @@ declare global {
             /** 无线网络状态更新，返回退订函数。 */
             onWifiState: (cb: (value: import("../../../main/server/schemas").WifiState) => void) => () => void;
             invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
-            /** 退出、迁移前收齐每个工作区的保存回执。 */
-            onBookFlush: (save: () => Promise<boolean>) => () => void;
+            /** 唤起笔记窗口，按需定位到指定笔记。 */
+            openBook: (id?: number) => void;
+            /** @param notify 笔记窗口启动失败时提示用户。@returns 解除失败监听。 */
+            onBookLoadFailed: (notify: () => void) => () => void;
+            /** 目录或快捷方式更改后同步两个窗口。 */
+            onBookChanged: (reload: () => void) => () => void;
             /** 首帧前同步取持久化主题（index.html 内联脚本用） */
             getThemeSync: () => "dark" | "light";
             hideWindow: () => void;
@@ -186,16 +192,15 @@ export const api: MpApi = {
     httpSend: (id, request) => invoke("httpSend", id, request),
     httpRelease: (id) => invoke("httpRelease", id),
     httpDownload: (id) => invoke("httpDownload", id),
-    notebookList: (workspaceId) => invoke("notebookList", workspaceId),
-    notebookCount: (workspaceId) => invoke("notebookCount", workspaceId),
-    notebookSearch: (workspaceId, text) => invoke("notebookSearch", workspaceId, text),
+    notebookList: () => invoke("notebookList"),
+    notebookSearch: (text) => invoke("notebookSearch", text),
     notebookChange: (input) => invoke("notebookChange", input),
-    notebookRead: (workspaceId, id, versionId) => invoke("notebookRead", workspaceId, id, versionId),
-    notebookVersions: (workspaceId, id) => invoke("notebookVersions", workspaceId, id),
+    notebookRead: (id, versionId) => invoke("notebookRead", id, versionId),
+    notebookVersions: (id) => invoke("notebookVersions", id),
     notebookSave: (input) => invoke("notebookSave", input),
     notebookUpload: (input) => invoke("notebookUpload", input),
-    notebookFile: (workspaceId, fileId) => invoke("notebookFile", workspaceId, fileId),
-    notebookOpen: (workspaceId, fileId) => invoke("notebookOpen", workspaceId, fileId),
+    notebookFile: (fileId) => invoke("notebookFile", fileId),
+    notebookOpen: (fileId) => invoke("notebookOpen", fileId),
     notesList: (workspaceId) => invoke("notesList", workspaceId),
     notesCount: (workspaceId) => invoke("notesCount", workspaceId),
     noteCreate: (input) => invoke("noteCreate", input),

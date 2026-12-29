@@ -118,6 +118,10 @@ export const zh = {
     "settings.dataDir.err.occupied": "迁移需要空文件夹。要打开备份，请选「使用已有数据目录」",
     "settings.dataDir.err.missing": "请选择包含 mypage.db 的文件夹",
     "settings.dataDir.err.unavailable": "请检查目录和 mypage.db 的读写权限",
+    "settings.dataDir.err.pendingNotebookCleanup":
+        "当前目录有尚未清理的笔记附件。请退出敲敲，重新执行同一条附件清理命令后再迁移。",
+    "settings.dataDir.err.legacyNotebook":
+        "该目录含工作区笔记，原数据已保留。请另选目录，或用支持工作区笔记的版本打开这份数据。",
     "settings.dataDir.err.invalid": "无法读取有效的敲敲数据库，请检查 mypage.db",
     "settings.dataDir.err.failed": "未能切换数据目录，仍在使用原目录",
     "settings.basic": "基础设置",

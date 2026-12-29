@@ -18,7 +18,7 @@ import { scanShortcuts, type Shortcut } from "./shortcuts";
 import { getSetting, setSetting } from "./util/settings";
 import { dataDir } from "./util/dataDir";
 import { checkExistingDataDir } from "./util/existingDataDir";
-import { confirmApiDiscard, withNativeDialog } from "./util/nativeDialog";
+import { confirmApiDiscard, currentApiPrompt, withNativeDialog } from "./util/nativeDialog";
 import { countRequests, finishCollectionSaves, loadCollection, saveCollection } from "./apiCollection";
 import { clearHttpRuns, releaseHttpRun, sendHttpRequest, type HttpErrorReason } from "./httpRequest";
 import { saveHttpResponse, type HttpResponse } from "./httpResponse";
@@ -48,7 +48,7 @@ import {
     workspaceFolder,
 } from "./workspaces";
 import * as books from "./notebook";
-import { flushBookWindow } from "../notebookWindow";
+import { bookWindow, closeSavedBookWindow, flushBookWindow, resumeBookWindow } from "../notebookWindow";
 import { uploadBookFile, readBookFile, openBookFile } from "./notebookFiles";
 import {
     bookAction,
@@ -59,7 +59,7 @@ import {
     bookFile,
     bookUpload,
     type BookAction,
-    type BookEntry,
+    type BookCatalog,
     type BookDraft,
     type BookSaved,
     type BookWrite,
@@ -175,7 +175,18 @@ export type ApiError =
     | { kind: "youdao"; code: string } // 有道接口错误：code 为官方 errorCode，或 network（连不上/超时/响应异常）
     | { kind: "ai"; status?: number } // LLM 上游错误：status=HTTP 状态码，缺省=网络层失败或首字节超时
     | { kind: "not-configured" } // 翻译密钥未配置（settings 表缺 youdaoAppKey/youdaoAppSecret）
-    | { kind: "data-dir"; reason: "same" | "occupied" | "missing" | "unavailable" | "invalid" | "failed" };
+    | {
+          kind: "data-dir";
+          reason:
+              | "same"
+              | "occupied"
+              | "missing"
+              | "unavailable"
+              | "invalid"
+              | "legacyNotebook"
+              | "pendingNotebookCleanup"
+              | "failed";
+      };
 
 /** 统一返回形状：可预期错误走 error 分支（判别联合），不靠抛异常 */
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiError };
@@ -326,31 +337,30 @@ export interface MpApi {
     httpRelease(id: string): Promise<ApiResult<null>>;
     /** 由用户选择保存位置，返回是否写入。 */
     httpDownload(id: string): Promise<ApiResult<boolean>>;
-    // ── 便签（工具 notes）：按工作区隔离；图片字节落数据目录 notes/，经 mpimg://note/<图片id> 读取 ──
-    /** 该工作区全部便签（创建时间倒序，含图片列表，不分页） */
-    notesList(workspaceId: number): Promise<ApiResult<Note[]>>;
 
-    // 笔记按工作区定位，列表与可编辑内容独立按需读取。
-    /** @param workspaceId 所属工作区。@returns 包括回收站在内的目录和关联。 */
-    notebookList(workspaceId: number): Promise<ApiResult<BookEntry[]>>;
-    /** @param workspaceId 待删除的工作区。@returns 包括回收站在内的笔记数。 */
-    notebookCount(workspaceId: number): Promise<ApiResult<number>>;
-    /** @param workspaceId 查找范围。@param text 标题或正文关键字。@returns 匹配的笔记标识。 */
-    notebookSearch(workspaceId: number, text: string): Promise<ApiResult<number[]>>;
+    // 笔记在当前数据目录内共享，只有固定入口需要指定工作区。
+    /** @returns 全局笔记目录、关联和可固定的普通工作区。 */
+    notebookList(): Promise<ApiResult<BookCatalog>>;
+    /** @param text 标题或正文关键字。@returns 匹配的笔记标识。 */
+    notebookSearch(text: string): Promise<ApiResult<number[]>>;
     /** @param input 目录或版本操作。@returns 受影响的节点标识。 */
     notebookChange(input: BookAction): Promise<ApiResult<number>>;
-    /** @param workspaceId 所属工作区。@param id 笔记。@param versionId 省略时读取当前稿。@returns 内容和附件。 */
-    notebookRead(workspaceId: number, id: number, versionId?: number): Promise<ApiResult<BookDraft>>;
-    /** @param workspaceId 所属工作区。@param id 笔记。@returns 从新到旧的版本列表。 */
-    notebookVersions(workspaceId: number, id: number): Promise<ApiResult<BookVersion[]>>;
+    /** @param id 笔记。@param versionId 省略时读取当前稿。@returns 内容和附件。 */
+    notebookRead(id: number, versionId?: number): Promise<ApiResult<BookDraft>>;
+    /** @param id 笔记。@returns 从新到旧的版本列表。 */
+    notebookVersions(id: number): Promise<ApiResult<BookVersion[]>>;
     /** @param input 编辑器快照和基准修订号。@returns 落库后的修订号及引用。 */
     notebookSave(input: BookWrite): Promise<ApiResult<BookSaved>>;
-    /** @param input 所属工作区和文件内容。@returns 供编辑器引用的文件信息。 */
+    /** @param input 附件名称、类型和文件内容。@returns 供编辑器引用的文件信息。 */
     notebookUpload(input: BookUpload): Promise<ApiResult<BookFile>>;
-    /** @param workspaceId 所属工作区。@param fileId 附件。@returns 文件信息及图片预览。 */
-    notebookFile(workspaceId: number, fileId: string): Promise<ApiResult<BookPreview>>;
-    /** @param workspaceId 所属工作区。@param fileId 附件。@returns 打开临时副本的结果。 */
-    notebookOpen(workspaceId: number, fileId: string): Promise<ApiResult<null>>;
+    /** @param fileId 附件。@returns 文件信息及图片预览。 */
+    notebookFile(fileId: string): Promise<ApiResult<BookPreview>>;
+    /** @param fileId 附件。@returns 打开临时副本的结果。 */
+    notebookOpen(fileId: string): Promise<ApiResult<null>>;
+
+    // 便签按工作区隔离，图片保存在数据目录的 notes/ 下。
+    /** 该工作区全部便签（创建时间倒序，含图片列表，不分页） */
+    notesList(workspaceId: number): Promise<ApiResult<Note[]>>;
     /** 删除工作区确认框用 */
     notesCount(workspaceId: number): Promise<ApiResult<number>>;
     noteCreate(input: { workspaceId: number; text: string; images: Uint8Array[] }): Promise<ApiResult<Note>>;
@@ -814,25 +824,53 @@ export const apiHandlers: ApiHandlers = {
         if (samePath(dest, oldDir)) return { ok: false, error: { kind: "data-dir", reason: "same" } };
         if (v.mode === "migrate" && !canAcceptAsDataDir(dest))
             return { ok: false, error: { kind: "data-dir", reason: "occupied" } };
-        if (!(await flushBookWindow())) return { ok: false, error: { kind: "data-dir", reason: "failed" } };
-        if (!confirmApiDiscard("migrate")) return { ok: true, data: null };
-        if (!(await finishCollectionSaves())) return { ok: false, error: { kind: "data-dir", reason: "failed" } };
-
-        // 已有目录不能进入迁移的复制和失败清理流程。校验到写指针之间不再等待其他操作。
+        // 待清理附件和对应备份绑定原目录，迁移并删除来源会使后续重试失去依据。
+        if (
+            v.mode === "migrate" &&
+            db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='notebook_reset_pending'").get() &&
+            db.prepare("SELECT 1 FROM notebook_reset_pending LIMIT 1").get()
+        )
+            return { ok: false, error: { kind: "data-dir", reason: "pendingNotebookCleanup" } };
+        // 大库完整性检查期间仍允许输入，最后一轮保存应覆盖这段时间的修改。
         if (v.mode === "existing") {
             const reason = checkExistingDataDir(dest);
             if (reason) return { ok: false, error: { kind: "data-dir", reason } };
+        }
+        const prompt = currentApiPrompt();
+        if (!confirmApiDiscard("migrate")) return { ok: true, data: null };
+        if (!(await finishCollectionSaves())) return { ok: false, error: { kind: "data-dir", reason: "failed" } };
+        if (!(await flushBookWindow())) return { ok: false, error: { kind: "data-dir", reason: "failed" } };
+
+        if (currentApiPrompt() !== prompt && !confirmApiDiscard("migrate")) {
+            resumeBookWindow();
+            return { ok: true, data: null };
+        }
+        // 确认或保存期间移动磁盘可能被拔出，迁移目标也可能被占用。
+        const reason =
+            v.mode === "existing" ? checkExistingDataDir(dest, false) : !canAcceptAsDataDir(dest) ? "occupied" : null;
+        if (reason) {
+            resumeBookWindow();
+            return { ok: false, error: { kind: "data-dir", reason } };
+        }
+
+        // 已有目录不参与复制和失败清理。
+        if (v.mode === "existing") {
             try {
                 writePointer(dest);
             } catch (error) {
+                resumeBookWindow();
                 console.error("[changeDataDir] switch failed:", error);
                 return { ok: false, error: { kind: "data-dir", reason: "failed" } };
             }
+            closeSavedBookWindow();
             return restartAfterDataDirChange();
         }
 
+        // 保留原页面，避免备份失败时丢失分栏和撤销记录。
+        const notebook = bookWindow();
         // 迁移使用在线备份，保持当前连接可用并取得包含 WAL 写入的一致快照。
         try {
+            notebook?.setEnabled(false);
             mkdirSync(dest, { recursive: true });
             const destDb = join(dest, DB_NAME);
             await db.backup(destDb);
@@ -854,10 +892,12 @@ export const apiHandlers: ApiHandlers = {
             try {
                 const check = copy.pragma("quick_check") as { quick_check: string }[];
                 if (check[0]?.quick_check !== "ok") throw new Error("quick_check failed");
-                copy.prepare(
-                    "INSERT INTO settings (key, value) VALUES ('window_state', ?) " +
-                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                ).run(JSON.stringify(currentWindowState()));
+                const saveBounds = copy.prepare(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                );
+                saveBounds.run("window_state", JSON.stringify(currentWindowState()));
+                if (notebook && !notebook.isDestroyed())
+                    saveBounds.run("notebook_window_state", JSON.stringify(currentWindowState(notebook)));
             } finally {
                 copy.close();
             }
@@ -865,8 +905,8 @@ export const apiHandlers: ApiHandlers = {
             // 副本验证通过后只切换业务数据目录，浏览器会话始终留在本机。
             writePointer(dest);
         } catch (e) {
-            // 3–5 步任何失败：清掉本次在目标目录产生的残留即返回。指针未写、
-            // 旧库未动 → 前端解除 pending 后原样重试即可；失败原因落主进程日志
+            resumeBookWindow();
+            // 只清理迁移在目标目录产生的副本，原目录和指针仍然有效。
             console.error("[changeDataDir] migrate failed:", e);
             try {
                 removeDataFiles(dest);
@@ -876,6 +916,7 @@ export const apiHandlers: ApiHandlers = {
             return { ok: false, error: { kind: "data-dir", reason: "failed" } };
         }
 
+        closeSavedBookWindow();
         return restartAfterDataDirChange(oldDir);
     },
 
@@ -991,35 +1032,26 @@ export const apiHandlers: ApiHandlers = {
         return v ? saveHttpResponse(v) : badRequest;
     },
 
-    notebookList: async (workspaceId) => {
-        const v = guard(workspaceIdSchema, { id: workspaceId });
-        if (!v) return badRequest;
-        return books.bookResult(() => books.listEntries(v.id));
-    },
-    notebookCount: async (workspaceId) => {
-        const v = guard(workspaceIdSchema, { id: workspaceId });
-        if (!v) return badRequest;
-        return books.bookResult(() => books.countEntries(v.id));
-    },
-    notebookSearch: async (workspaceId, text) => {
-        const v = guard(bookQuery, { workspaceId, text });
-        if (!v) return badRequest;
-        return books.bookResult(() => books.searchEntries(v.workspaceId, v.text));
+    notebookList: async () => books.bookResult(books.listEntries),
+    notebookSearch: async (text) => {
+        const v = guard(bookQuery, text);
+        if (v === null) return badRequest;
+        return books.bookResult(() => books.searchEntries(v));
     },
     notebookChange: async (input) => {
         const v = guard(bookAction, input);
         if (!v) return badRequest;
         return books.bookResult(() => books.changeEntry(v));
     },
-    notebookRead: async (workspaceId, id, versionId) => {
-        const v = guard(bookRead, { workspaceId, id, versionId });
+    notebookRead: async (id, versionId) => {
+        const v = guard(bookRead, { id, versionId });
         if (!v) return badRequest;
-        return books.bookResult(() => books.readEntry(v.workspaceId, v.id, v.versionId));
+        return books.bookResult(() => books.readEntry(v.id, v.versionId));
     },
-    notebookVersions: async (workspaceId, id) => {
-        const v = guard(bookNode, { workspaceId, id });
+    notebookVersions: async (id) => {
+        const v = guard(bookNode, { id });
         if (!v) return badRequest;
-        return books.bookResult(() => books.versions(v.workspaceId, v.id));
+        return books.bookResult(() => books.versions(v.id));
     },
     notebookSave: async (input) => {
         const v = guard(bookWrite, input);
@@ -1031,15 +1063,15 @@ export const apiHandlers: ApiHandlers = {
         if (!v) return badRequest;
         return uploadBookFile(v);
     },
-    notebookFile: async (workspaceId, fileId) => {
-        const v = guard(bookFile, { workspaceId, fileId });
+    notebookFile: async (fileId) => {
+        const v = guard(bookFile, fileId);
         if (!v) return badRequest;
-        return readBookFile(v.workspaceId, v.fileId);
+        return readBookFile(v);
     },
-    notebookOpen: async (workspaceId, fileId) => {
-        const v = guard(bookFile, { workspaceId, fileId });
+    notebookOpen: async (fileId) => {
+        const v = guard(bookFile, fileId);
         if (!v) return badRequest;
-        return openBookFile(v.workspaceId, v.fileId);
+        return openBookFile(v);
     },
     // ── 便签：入口只做 zod 校验与转发，业务在 server/notes.ts ──
     notesList: async (workspaceId) => {

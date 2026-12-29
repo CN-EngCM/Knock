@@ -80,7 +80,7 @@ function candidateIcon(c: Candidate, dirIds: ReadonlySet<number>, light: boolean
 }
 
 type Props = {
-    /** 只包含当前工作区的目录行。 */
+    /** 数据目录中所有工作区共享的笔记目录。 */
     books: BookEntry[];
     /** 用于区分本地路径写法。 */
     platform: string;
@@ -388,7 +388,7 @@ export function SearchBox({
     function select(c: Candidate) {
         if (c.kind === "tool" || c.kind === "expert" || c.kind === "book") inputRef.current?.blur();
         if (c.kind === "book") {
-            onOpenTool("notebook", String(c.entry.id));
+            window.knock.openBook(c.entry.id);
         } else if (c.kind === "item") {
             onOpenItem(c.item);
         } else if (c.kind === "tool") {

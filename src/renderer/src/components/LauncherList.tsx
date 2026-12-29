@@ -12,12 +12,24 @@ import { cn } from "@/lib/utils";
 import type { Item, Workspace } from "@/api/client";
 import { useI18n } from "@/i18n/useI18n";
 import { MoveToWorkspaceMenu } from "./MoveToWorkspaceMenu";
+import { PinnedBookMenu } from "./PinnedBookMenu";
+import type { PinnedBook } from "@/tools/notebook/catalog";
+
+type LauncherItem = Item | PinnedBook;
+
+/** @param item 鼠标或键盘选中的快捷入口。@param onOpen 普通启动项的打开动作。 */
+function openLauncherItem(item: LauncherItem, onOpen: (item: Item) => void) {
+    if (item.kind === "notebook") window.knock.openBook(item.id);
+    else onOpen(item);
+}
 
 type Props = {
     /** 侧栏收成了只有图标的窄条：每行只剩居中的图标，标题和目标放进悬停提示 */
     collapsed: boolean;
     /** 已按显示顺序排列的全局条目。 */
     items: Item[];
+    /** 固定在所有工作区都可见的笔记。 */
+    books: PinnedBook[];
     /** 目标经运行时确认是本机目录的条目 id：只有这些条目才出现「在此打开终端」一组 */
     dirIds: ReadonlySet<number>;
     /** 浅色主题：图标包里少数图标有专为浅底画的款式 */
@@ -34,8 +46,8 @@ type Props = {
 };
 
 /** 行的 DOM id：只给 aria-activedescendant 引用，不拿它做选择器，所以冒号之类字符不用转义 */
-function rowId(listId: string, itemId: number): string {
-    return `${listId}-item-${itemId}`;
+function rowId(listId: string, item: LauncherItem): string {
+    return listId + "-" + item.kind + "-" + item.id;
 }
 
 /**
@@ -44,11 +56,12 @@ function rowId(listId: string, itemId: number): string {
  * listbox 的 option 只回答「有哪些可选项、当前是哪一项」，屏幕阅读器也不会期待方向键展开子级。
  * 焦点常驻容器、行不参与 Tab 顺序：行跟着数据刷新重建，焦点落在行上会随卸载丢失；容器常驻，
  * 用 aria-activedescendant 告诉辅助技术当前行，键盘只挪活动索引、不搬焦点。
- * 顺序由 sortItems 固定（类型 → 标题）；单击即启动，500ms 同条目防抖在 App 的 openItem 里。
+ * 笔记排在前面，其余按类型和标题排序；单击即启动，500ms 同条目防抖在 App 的 openItem 里。
  */
 export function LauncherList({
     collapsed,
-    items,
+    items: shortcuts,
+    books,
     dirIds,
     light,
     workspaces,
@@ -61,6 +74,7 @@ export function LauncherList({
 }: Props) {
     const { t } = useI18n();
     const listId = useId();
+    const items: LauncherItem[] = [...books, ...shortcuts];
     const activeRow = useRef<HTMLDivElement>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     // 焦点是否在容器上：活动行只在此时铺选中底色，焦点去了搜索框或右键菜单，列表不留高亮
@@ -95,7 +109,8 @@ export function LauncherList({
             setActiveIndex(lastIndex);
         } else if (event.key === "Enter") {
             event.preventDefault();
-            onOpen(items[boundedIndex]);
+            const item = items[boundedIndex];
+            openLauncherItem(item, onOpen);
         }
     }
 
@@ -103,7 +118,7 @@ export function LauncherList({
         <div
             role="listbox"
             aria-label={t("side.title")}
-            aria-activedescendant={items.length > 0 ? rowId(listId, items[boundedIndex].id) : undefined}
+            aria-activedescendant={items.length > 0 ? rowId(listId, items[boundedIndex]) : undefined}
             tabIndex={0}
             // 图标条只有 52px：隐藏滚动条（10px 会把图标挤偏），滚轮和触摸板照常能滚；左右内边距也收窄
             className={cn("h-full overflow-y-auto pb-1 outline-none", collapsed ? "no-scrollbar px-1.5" : "px-2.5")}
@@ -113,15 +128,15 @@ export function LauncherList({
         >
             {items.map((item, index) => (
                 <LauncherRow
-                    key={item.id}
+                    key={rowId(listId, item)}
                     collapsed={collapsed}
-                    id={rowId(listId, item.id)}
+                    id={rowId(listId, item)}
                     item={item}
                     index={index}
                     active={index === boundedIndex}
                     focused={index === boundedIndex && focused}
                     activeRow={activeRow}
-                    isDir={dirIds.has(item.id)}
+                    isDir={item.kind === "file" && dirIds.has(item.id)}
                     light={light}
                     workspaces={workspaces}
                     onActivate={setActiveIndex}
@@ -141,7 +156,7 @@ type RowProps = {
     collapsed: boolean;
     /** aria-activedescendant 指向的行 id */
     id: string;
-    item: Item;
+    item: LauncherItem;
     /** 本行在键盘导航中的位置。 */
     index: number;
     /** 活动行：aria-selected 跟着它 */
@@ -189,6 +204,13 @@ const LauncherRow = memo(function LauncherRow({
     onMove,
 }: RowProps) {
     const { t } = useI18n();
+    const icon =
+        item.kind === "notebook" ? (
+            <item.Icon className="size-4 shrink-0 text-primary" />
+        ) : (
+            <KindIcon item={item} isDir={isDir} light={light} />
+        );
+    const target = item.kind === "notebook" ? item.target || t("book.rootName") : item.target;
     return (
         <ContextMenu>
             {/* 整行是右键触发器：行元素同时承担 option 语义、点击目标与 Radix 的 trigger child */}
@@ -210,7 +232,7 @@ const LauncherRow = memo(function LauncherRow({
                     )}
                     onClick={() => {
                         onActivate(index);
-                        onOpen(item);
+                        openLauncherItem(item, onOpen);
                     }}
                     onContextMenu={() => onActivate(index)}
                 >
@@ -219,18 +241,16 @@ const LauncherRow = memo(function LauncherRow({
                         // 行里没有标题了，所以提示给「标题 + 目标」两行，且从右侧弹出（左边已是窗口边缘）
                         <Tooltip>
                             <TooltipTrigger asChild>
-                                <span className="flex h-full w-full items-center justify-center">
-                                    <KindIcon item={item} isDir={isDir} light={light} />
-                                </span>
+                                <span className="flex h-full w-full items-center justify-center">{icon}</span>
                             </TooltipTrigger>
                             <TooltipContent side="right" className="max-w-64 flex-col items-start gap-0.5 text-caption">
                                 <div>{item.title}</div>
-                                <div className="break-all font-mono">{item.target}</div>
+                                <div className="break-all font-mono">{target}</div>
                             </TooltipContent>
                         </Tooltip>
                     ) : (
                         <>
-                            <KindIcon item={item} isDir={isDir} light={light} />
+                            {icon}
                             {/* Tooltip 只包标题文本：与 ContextMenuTrigger 各占一层 asChild，互不抢 props */}
                             <Tooltip>
                                 <TooltipTrigger asChild>
@@ -241,44 +261,48 @@ const LauncherRow = memo(function LauncherRow({
                                     className="max-w-72 flex-col items-start gap-1 break-all text-xs"
                                 >
                                     <span>{item.title}</span>
-                                    <span className="font-mono text-small">{item.target}</span>
+                                    <span className="font-mono text-small">{target}</span>
                                 </TooltipContent>
                             </Tooltip>
                         </>
                     )}
                 </div>
             </ContextMenuTrigger>
-            <ContextMenuContent>
-                <ContextMenuItem onClick={() => onOpen(item)}>{t("menu.open")}</ContextMenuItem>
-                {item.kind === "bookmark" && (
-                    <ContextMenuItem onClick={() => onOpenExternal(item)}>{t("menu.openExternal")}</ContextMenuItem>
-                )}
-                {isDir && (
-                    <>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem onClick={() => onOpenInTerminal(item)}>
-                            {t("menu.terminalHere")}
-                        </ContextMenuItem>
-                        <ContextMenuItem onClick={() => onOpenInTerminal(item, "opencode")}>
-                            {t("menu.opencodeHere")}
-                        </ContextMenuItem>
-                        <ContextMenuItem onClick={() => onOpenInTerminal(item, "claude")}>
-                            {t("menu.claudeHere")}
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                    </>
-                )}
-                <ContextMenuItem onClick={() => onEdit(item)}>{t("menu.edit")}</ContextMenuItem>
-                {/* 左侧条目本来就在左侧，移动目标只列工作区；没有工作区时整项不渲染 */}
-                <MoveToWorkspaceMenu
-                    currentWorkspaceId={null}
-                    workspaces={workspaces}
-                    onMove={(workspaceId) => onMove(item, workspaceId)}
-                />
-                <ContextMenuItem variant="destructive" onClick={() => onDelete(item)}>
-                    {t("menu.delete")}
-                </ContextMenuItem>
-            </ContextMenuContent>
+            {item.kind === "notebook" ? (
+                <PinnedBookMenu id={item.id} workspaceId={null} />
+            ) : (
+                <ContextMenuContent>
+                    <ContextMenuItem onClick={() => onOpen(item)}>{t("menu.open")}</ContextMenuItem>
+                    {item.kind === "bookmark" && (
+                        <ContextMenuItem onClick={() => onOpenExternal(item)}>{t("menu.openExternal")}</ContextMenuItem>
+                    )}
+                    {isDir && (
+                        <>
+                            <ContextMenuSeparator />
+                            <ContextMenuItem onClick={() => onOpenInTerminal(item)}>
+                                {t("menu.terminalHere")}
+                            </ContextMenuItem>
+                            <ContextMenuItem onClick={() => onOpenInTerminal(item, "opencode")}>
+                                {t("menu.opencodeHere")}
+                            </ContextMenuItem>
+                            <ContextMenuItem onClick={() => onOpenInTerminal(item, "claude")}>
+                                {t("menu.claudeHere")}
+                            </ContextMenuItem>
+                            <ContextMenuSeparator />
+                        </>
+                    )}
+                    <ContextMenuItem onClick={() => onEdit(item)}>{t("menu.edit")}</ContextMenuItem>
+                    {/* 左侧条目本来就在左侧，移动目标只列工作区；没有工作区时整项不渲染 */}
+                    <MoveToWorkspaceMenu
+                        currentWorkspaceId={null}
+                        workspaces={workspaces}
+                        onMove={(workspaceId) => onMove(item, workspaceId)}
+                    />
+                    <ContextMenuItem variant="destructive" onClick={() => onDelete(item)}>
+                        {t("menu.delete")}
+                    </ContextMenuItem>
+                </ContextMenuContent>
+            )}
         </ContextMenu>
     );
 });

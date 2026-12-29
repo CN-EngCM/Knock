@@ -10,7 +10,6 @@ import {
     Pencil,
     Copy,
     Pin,
-    PinOff,
     FolderInput,
     ArrowRight,
     PanelRightClose,
@@ -28,21 +27,23 @@ import {
     ContextMenuTrigger,
     ContextMenuContent,
     ContextMenuItem,
+    ContextMenuCheckboxItem,
+    ContextMenuSub,
+    ContextMenuSubTrigger,
+    ContextMenuSubContent,
     ContextMenuSeparator,
 } from "@/components/ui/context-menu";
 import { MenuTrigger, MenuContent, MenuItem } from "@/components/ui/menu";
 import { Spinner } from "@/components/ui/spinner";
 import { TipButton } from "../TipButton";
-import { noteKinds, noteIcons, ancestors, type BookEntry } from "./catalog";
+import { noteKinds, noteIcons, ancestors, type BookCatalog, type BookEntry } from "./catalog";
 import { parentOf, type CreateNote, type Mutate } from "./actions";
 
 type Props = {
-    /** 面板归属。 */
-    ws: number;
     /** 笔记及目录，不含正文。 */
     entries: BookEntry[];
-    /** 是否可以固定快捷入口。 */
-    canPin: boolean;
+    /** 左侧快捷启动以外的所有可固定位置。 */
+    targets: BookCatalog["targets"];
     /** 当前笔记，和树内的焦点分开。 */
     active: number | null;
     /** 右侧对照的笔记。 */
@@ -104,9 +105,8 @@ function rowId(target: EventTarget) {
     return Number(row?.querySelector<HTMLElement>("[data-book-row]")?.dataset.bookRow) || undefined;
 }
 
-/** @param props 当前工作区的目录操作。@returns 只在本工作区查找和移动的笔记树。 */
+/** @param props 全局目录操作。@returns 支持检索、排序和固定的笔记树。 */
 export function Directory({
-    ws,
     entries,
     active,
     right,
@@ -123,7 +123,7 @@ export function Directory({
     change,
     copy,
     trash,
-    canPin,
+    targets,
 }: Props) {
     const { t } = useI18n();
     const tree = useRef<TreeHandle>(null);
@@ -157,7 +157,7 @@ export function Directory({
         setHits(null);
         setError(false);
         const timer = setTimeout(async () => {
-            const r = await api.notebookSearch(ws, q.trim()).catch(() => null);
+            const r = await api.notebookSearch(q.trim()).catch(() => null);
             if (!alive) return;
             setError(!r?.ok);
             setHits(r?.ok ? r.data : []);
@@ -166,7 +166,7 @@ export function Directory({
             alive = false;
             clearTimeout(timer);
         };
-    }, [q, ws, entries]);
+    }, [q, entries]);
     const focus = byId.get(naming ?? active ?? 0);
     const path = focus
         ? ancestors(entries, focus)
@@ -194,6 +194,22 @@ export function Directory({
         setTrashView(false);
         create(kind, id);
     };
+    /** @param note 右键选中的笔记。@param workspaceId 空值代表左侧快捷启动。@param label 目标栏名称。@returns 允许连续勾选多个位置的菜单项。 */
+    function pinTarget(note: BookEntry, workspaceId: number | null, label: string) {
+        return (
+            <ContextMenuCheckboxItem
+                key={workspaceId ?? "sidebar"}
+                checked={note.pins.includes(workspaceId)}
+                onSelect={(event) => event.preventDefault()}
+                onCheckedChange={(value) =>
+                    void change({ action: "pin", id: note.id, workspaceId, value: value === true })
+                }
+            >
+                {label}
+            </ContextMenuCheckboxItem>
+        );
+    }
+
     /** @param row 搜索结果或收藏。@returns 快速打开行和同名笔记的目录。 */
     function quickRow(row: BookEntry) {
         const Icon = noteIcons[row.kind];
@@ -389,7 +405,9 @@ export function Directory({
                                                         </TooltipTrigger>
                                                         <TooltipContent>{n.title}</TooltipContent>
                                                     </Tooltip>
-                                                    {n.pinned && <Pin className="size-3 text-muted-foreground" />}
+                                                    {n.pins.length > 0 && (
+                                                        <Pin className="size-3 text-muted-foreground" />
+                                                    )}
                                                     {n.favorite && (
                                                         <Star className="size-3 fill-current text-warning" />
                                                     )}
@@ -469,16 +487,17 @@ export function Directory({
                                                 <Star />
                                                 {t(menu.favorite ? "book.unfavorite" : "book.favorite")}
                                             </ContextMenuItem>
-                                            {canPin && (
-                                                <ContextMenuItem
-                                                    onSelect={() =>
-                                                        void change({ action: "pin", id: menu.id, value: !menu.pinned })
-                                                    }
-                                                >
-                                                    {menu.pinned ? <PinOff /> : <Pin />}
-                                                    {t(menu.pinned ? "book.unpin" : "book.pin")}
-                                                </ContextMenuItem>
-                                            )}
+                                            <ContextMenuSub>
+                                                <ContextMenuSubTrigger>
+                                                    <Pin />
+                                                    {t("book.pin")}
+                                                </ContextMenuSubTrigger>
+                                                <ContextMenuSubContent className="max-h-[min(65vh,26rem)] overflow-y-auto">
+                                                    {pinTarget(menu, null, t("menu.moveToSidebar"))}
+                                                    {targets.length > 0 && <ContextMenuSeparator />}
+                                                    {targets.map((target) => pinTarget(menu, target.id, target.name))}
+                                                </ContextMenuSubContent>
+                                            </ContextMenuSub>
                                         </>
                                     )}
                                     {menu.parentId !== null && (

@@ -3,13 +3,21 @@ import { join } from "node:path";
 // 本文件由 index.ts 在数据目录引导完成后才动态 import：下面这些模块经 server/util/settings → db
 // 在 import 求值期同步打开 SQLite，所以静态 import 在这里是安全的，而在 index.ts 里不行
 // （数据目录由默认根下的指针文件决定，开库前可能还要弹首次引导 / 恢复对话框，见 dataBoot.ts）。
-import { confirmApiDiscard, nativeDialogOpen, setApiPrompt } from "./server/util/nativeDialog";
+import { confirmApiDiscard, currentApiPrompt, nativeDialogOpen, setApiPrompt } from "./server/util/nativeDialog";
 import { clearHttpRuns } from "./server/httpRequest";
 import { finishCollectionSaves, hasCollectionSaves } from "./server/apiCollection";
 import { apiDiscardPromptSchema } from "./server/schemas";
 import { getSetting, setSetting } from "./server/util/settings";
 import { apiHandlers } from "./server/api";
-import { flushBookWindow, hasBookWindow, registerBookWindow, registerDrawing } from "./notebookWindow";
+import {
+    bookWindow,
+    closeSavedBookWindow,
+    finishingBookWindow,
+    flushBookWindow,
+    openBookWindow,
+    registerDrawing,
+    resumeBookWindow,
+} from "./notebookWindow";
 import { maintainNotebook } from "./server/notebook";
 import { shouldStartHidden } from "./server/autostart";
 import { killAllSessions, setPtySink } from "./server/pty";
@@ -79,6 +87,8 @@ export function startApp(): void {
         const next = v === "light" ? "light" : "dark";
         if (next === currentTheme) return;
         currentTheme = next;
+        bookWindow()?.setBackgroundColor(THEME_BG[next]);
+        bookWindow()?.webContents.send("mp:book-theme", next);
         if (!win || win.isDestroyed()) return;
         win.setBackgroundColor(THEME_BG[currentTheme]);
     });
@@ -101,10 +111,23 @@ export function startApp(): void {
     // 参数透传给处理器，由处理器入口的 zod 校验兜底（preload 是通用转发）。
     for (const [channel, handler] of Object.entries(apiHandlers)) {
         // Object.entries 把参数类型抹成 unknown；处理器入口有 zod 校验兜底，此处断回参数元组
-        ipcMain.handle(channel, (event, ...args) => {
-            if (!win || event.senderFrame !== win.webContents.mainFrame)
-                return { ok: false, error: { kind: "unauthorized" } };
-            return handler(...(args as never[]));
+        ipcMain.handle(channel, async (event, ...args) => {
+            const frame = event.senderFrame;
+            const fromMain = frame === win?.webContents.mainFrame;
+            const fromNotebook = frame === bookWindow()?.webContents.mainFrame && channel.startsWith("notebook");
+            if (!frame || (!fromMain && !fromNotebook)) return { ok: false, error: { kind: "unauthorized" } };
+            const result = await handler(...(args as never[]));
+            // 主窗口也可以取消固定。只广播目录变更，自动保存正文不触发全量重读。
+            const catalogChanged =
+                (channel === "notebookChange" && args[0]?.action !== "archive") ||
+                channel === "createWorkspace" ||
+                channel === "renameWorkspace" ||
+                channel === "deleteWorkspace";
+            if (catalogChanged && typeof result === "object" && result?.ok) {
+                win?.webContents.send("mp:book-changed");
+                bookWindow()?.webContents.send("mp:book-changed");
+            }
+            return result;
         });
     }
 
@@ -192,10 +215,15 @@ export function startApp(): void {
     let waitingForSaves = false;
     let bookReady = false;
     app.on("before-quit", (event) => {
+        if (!bookReady && finishingBookWindow()) {
+            event.preventDefault();
+            return;
+        }
         // 接口树的改名、拖动和复制会直接保存，不一定有草稿。等写入成功后再检查是否需要询问。
         if (waitingForSaves || hasCollectionSaves()) {
             event.preventDefault();
             if (waitingForSaves) return;
+            if (bookReady) resumeBookWindow();
             waitingForSaves = true;
             void finishCollectionSaves().then((ok) => {
                 waitingForSaves = false;
@@ -204,13 +232,22 @@ export function startApp(): void {
             });
             return;
         }
-        if (!bookReady && hasBookWindow()) {
+        // 原生确认期间独立窗口仍可能收到输入，因此在确认之后再收齐最后一轮笔记。
+        const prompt = currentApiPrompt();
+        if (!bookReady && !confirmApiDiscard("quit")) {
+            event.preventDefault();
+            return;
+        }
+        if (!bookReady && bookWindow()) {
             event.preventDefault();
             waitingForSaves = true;
             void flushBookWindow().then((ok) => {
                 waitingForSaves = false;
-                if (!ok) {
-                    showWindow();
+                if (!ok) return;
+                // 等待笔记时主窗口也可能新建接口草稿，上一轮确认不覆盖它。
+                if (currentApiPrompt() && currentApiPrompt() !== prompt) {
+                    resumeBookWindow();
+                    app.quit();
                     return;
                 }
                 bookReady = true;
@@ -219,11 +256,8 @@ export function startApp(): void {
             });
             return;
         }
-        if (!confirmApiDiscard("quit")) {
-            event.preventDefault();
-            return;
-        }
         quitting = true;
+        closeSavedBookWindow();
         configureClipWatch(0);
         disposeShots();
         clearHttpRuns();
@@ -265,10 +299,17 @@ function createWindow(): BrowserWindow {
         },
     });
     guardWebviews(w.webContents);
-    registerBookWindow(w.webContents);
+    w.webContents.ipc.on("mp:open-book", (event, id: unknown) => {
+        if (event.senderFrame !== w.webContents.mainFrame || quitting) return;
+        if (id !== undefined && (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1)) return;
+        openBookWindow(id, THEME_BG[currentTheme], () => {
+            if (w.isDestroyed() || quitting) return;
+            showWindow();
+            w.webContents.send("mp:book-load-failed");
+        });
+    });
     w.webContents.on("will-frame-navigate", (ev) => {
-        if (!ev.isMainFrame && !ev.url.startsWith("knockdraw://editor/index.html") && ev.url !== "about:blank")
-            ev.preventDefault();
+        if (!ev.isMainFrame && ev.url !== "about:blank") ev.preventDefault();
     });
     // 主页面重载或崩溃后没有面板可以接管旧会话。隐藏、切换工作区和子帧导航不触发清理。
     function releasePage() {

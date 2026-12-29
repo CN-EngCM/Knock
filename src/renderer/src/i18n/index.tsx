@@ -34,6 +34,15 @@ export const I18nContext = createContext<I18n | null>(null);
 export function I18nProvider({ children }: { children: ReactNode }) {
     const [lang, setLangState] = useState<Lang>(detectLang);
 
+    // 同一应用的独立窗口共享语言偏好，切换语言时保留已打开的编辑器。
+    useEffect(() => {
+        const sync = (event: StorageEvent) => {
+            if (event.key === "mypage-lang") setLangState(detectLang());
+        };
+        window.addEventListener("storage", sync);
+        return () => window.removeEventListener("storage", sync);
+    }, []);
+
     // 同步 <html lang>，让浏览器断字、读屏器发音跟随界面语言
     useEffect(() => {
         document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";

@@ -30,7 +30,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { TipButton } from "../TipButton";
 import { readSession, type BookSession, type Status } from "./session";
 import { assetPrefix } from "./editor";
-import { noteIcons, type BookEntry, type BookFile, type BookVersion } from "./catalog";
+import { noteIcons, type BookEntry, type BookFile, type BookSaved, type BookVersion } from "./catalog";
 import type { Mutate } from "./actions";
 import { matchText } from "@/lib/pinyinMatch";
 
@@ -41,13 +41,13 @@ const editors = {
     drawing: lazy(() => import("./Drawing")),
     mind: lazy(() => import("./MindMap")),
 };
-export type PageControls = Pick<BookSession, "save" | "pending">;
+export type PageControls = Pick<BookSession, "kind" | "save" | "pending">;
 type Props = {
-    /** 所属工作区。 */
-    ws: number;
+    /** 保存后将该篇笔记的关联和修改时间同步到目录。 */
+    contentSaved: (id: number, saved: BookSaved) => void;
     /** 不随改名变化的目录项。 */
     row: BookEntry;
-    /** 此工作区的引用候选。 */
+    /** 全库引用候选。 */
     entries: BookEntry[];
     /** 当前使用的语言。 */
     lang: Lang;
@@ -57,7 +57,7 @@ type Props = {
     side: "left" | "right" | null;
     /** 左栏控制目录，右栏可合并分栏。 */
     navigation: ReactNode;
-    /** 外层面板在关闭之前等待这里的每一页。 */
+    /** 笔记窗口在关闭之前等待这里的每一页。 */
     controls: Map<number, PageControls>;
     /** 未保存时在目录项上显示提示。 */
     dirty: (id: number, value: boolean) => void;
@@ -78,7 +78,7 @@ type Display = {
 
 /** @param props 当前页的元数据和关闭保护。@returns 编辑器、状态与版本预览。 */
 export function NotePage({
-    ws,
+    contentSaved,
     row,
     entries,
     controls,
@@ -128,7 +128,7 @@ export function NotePage({
         setFailed(false);
         setStatus("saved");
         void readSession({
-            ws,
+            contentSaved,
             id,
             kind,
             status: (s) => {
@@ -158,12 +158,12 @@ export function NotePage({
             controls.delete(id);
             loaded?.dispose();
         };
-    }, [id, ws, kind, attempt, controls, dirty, saveErrorId]);
+    }, [id, contentSaved, kind, attempt, controls, dirty, saveErrorId]);
     useEffect(() => {
         if (!version || kind === "folder") return;
         let live = true,
             loaded: BookSession | undefined;
-        void readSession({ ws, id, kind, versionId: version, status: () => {}, error: showError, refresh: () => {} })
+        void readSession({ id, kind, versionId: version, status: () => {}, error: showError, refresh: () => {} })
             .then((value) => {
                 if (!live) {
                     value.dispose();
@@ -183,7 +183,7 @@ export function NotePage({
             loaded?.dispose();
             setPreview(undefined);
         };
-    }, [ws, id, kind, version, showError]);
+    }, [id, kind, version, showError]);
     if (kind === "folder") return null;
     const Editor = editors[kind];
     const image = file && (preview?.session ?? session)?.files.resolve(assetPrefix + file.id);
@@ -204,7 +204,7 @@ export function NotePage({
         }
         if (!session || !(await session.save(false))) return;
         if (view === "history") {
-            const r = await api.notebookVersions(ws, id);
+            const r = await api.notebookVersions(id);
             if (!r.ok) {
                 showError();
                 return;
@@ -298,14 +298,14 @@ export function NotePage({
                         files={source.files}
                         connect={source.connect}
                         change={source.change}
-                        manual={source.manual}
+                        save={source.save}
                         error={showError}
                         readOnly={readonly || source.incomplete}
                         entries={entries}
                         open={open}
                         openFile={openFile}
                         dark={dark}
-                        instance={ws + "-" + id + "-" + (readonly ? version : "current")}
+                        instance={id + "-" + (readonly ? version : "current")}
                     />
                 </Suspense>
             </ErrorBoundary>
@@ -313,7 +313,8 @@ export function NotePage({
     }
     return (
         <article
-            className="nb-page"
+            className="nb-page outline-none"
+            tabIndex={-1}
             data-page-id={id}
             data-side={side ?? "hidden"}
             data-active={active}
@@ -573,7 +574,7 @@ export function NotePage({
                         confirmLabel={t("book.assetOpen")}
                         onClose={() => openFile(undefined)}
                         onConfirm={async () => {
-                            const r = await api.notebookOpen(ws, file.id).catch(() => null);
+                            const r = await api.notebookOpen(file.id).catch(() => null);
                             if (!r?.ok) showError("book.attachment");
                         }}
                     />

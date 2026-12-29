@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1,interactive-widget=resizes-content" />
+        <script>
+            // 首帧先确定背景色，窗口标题由语言包提供。
+            document.documentElement.classList.toggle("dark", window.knock.getThemeSync() !== "light");
+        </script>
+    </head>
+    <body>
+        <div id="root"></div>
+        <script type="module" src="/src/notebook.tsx"></script>
+    </body>
+</html>

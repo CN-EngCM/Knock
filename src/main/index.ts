@@ -51,6 +51,16 @@ function showBootFailure(e: unknown): void {
     console.error("[boot] failed:", e);
     const zh = app.getLocale().startsWith("zh");
     const reason = e instanceof Error ? e.message : String(e);
+    if (reason === "legacyNotebook") {
+        dialog.showErrorBox(
+            zh ? "数据目录需要重新选择" : "Choose a different data folder",
+            zh
+                ? "检测到工作区笔记，数据已保留。请重新启动敲敲并选择其他目录。"
+                : "Workspace notes were found and preserved. Restart Knock to choose another folder.",
+        );
+        app.exit(1);
+        return;
+    }
     dialog.showErrorBox(
         zh ? "敲敲启动失败" : "Knock failed to start",
         zh

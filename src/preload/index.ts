@@ -29,6 +29,27 @@ import type { ShotBridge } from "../main/shot/protocol";
 // 沙箱中的预加载脚本构建为单个 CommonJS 文件。
 // PtyEvent / AiEvent 都是 type import（编译期擦除），不会把 server 代码带进渲染进程。
 
+/** 笔记页只控制自身窗口，目录通知与主页面共用。 */
+export interface NotebookBridge {
+    /** @param open 接收主窗口选中的笔记标识。@returns 解除打开请求监听。 */
+    onOpen: (open: (id: number) => void) => () => void;
+    /** @param save 最终提交画板前调用 pause 暂停输入，超时失效时 pause 返回 false。@returns 解除保存和恢复编辑监听。 */
+    onFlush: (save: (pause: () => boolean) => Promise<boolean>) => () => void;
+    /** @param update 接收窗口是否已最大化。@returns 解除窗口状态监听。 */
+    onMaximized: (update: (maximized: boolean) => void) => () => void;
+    /** @param update 接收主窗口的深浅主题。@returns 解除主题监听。 */
+    onTheme: (update: (theme: "light" | "dark") => void) => () => void;
+    /** @param action 只操作发送消息的笔记窗口。 */
+    control: (action: "minimize" | "maximize" | "close") => void;
+}
+
+/** @param reload 目录或固定目标有变化时重新读取。@returns 解除监听。 */
+function onBookChanged(reload: () => void) {
+    const handler = () => reload();
+    ipcRenderer.on("mp:book-changed", handler);
+    return () => ipcRenderer.removeListener("mp:book-changed", handler);
+}
+
 // 截图窗口只接收自己的图像和菜单操作，不暴露终端、网络或工作区接口。
 // 嵌入的画板只通过消息和宿主通信，不向子帧暴露任何主进程接口。
 if (process.isMainFrame && process.argv.includes("--knock-shot")) {
@@ -44,6 +65,71 @@ if (process.isMainFrame && process.argv.includes("--knock-shot")) {
     };
     contextBridge.exposeInMainWorld("shot", shot);
     contextBridge.exposeInMainWorld("knock", { getThemeSync: () => ipcRenderer.sendSync("mp:get-theme-sync") });
+} else if (process.isMainFrame && process.argv.includes("--knock-notebook")) {
+    // 入口模块加载失败时 React 还未挂载，需由预加载脚本通知主进程。
+    window.addEventListener(
+        "error",
+        (event) => {
+            if (event.target instanceof HTMLScriptElement && event.target.type === "module")
+                ipcRenderer.send("mp:book-load-failed");
+        },
+        true,
+    );
+    const book: NotebookBridge = {
+        onOpen: (open) => {
+            const handler = (_event: unknown, id: number) => open(id);
+            ipcRenderer.on("mp:book-open", handler);
+            ipcRenderer.send("mp:book-ready");
+            return () => ipcRenderer.removeListener("mp:book-open", handler);
+        },
+        onFlush: (save) => {
+            let active = 0;
+            const handler = async (_event: unknown, token: number) => {
+                active = token;
+                const pause = () => {
+                    if (active !== token) return false;
+                    document.body.inert = true;
+                    return true;
+                };
+                const ok = await save(pause).catch(() => false);
+                // 超时取消后到达的旧回执不能锁住页面，也不能代替下一次保存。
+                if (active !== token) return;
+                if (!ok) document.body.inert = false;
+                ipcRenderer.send("mp:book-flushed", token, ok);
+            };
+            const resume = () => {
+                active = 0;
+                document.body.inert = false;
+            };
+            ipcRenderer.on("mp:book-flush", handler);
+            ipcRenderer.on("mp:book-resume", resume);
+            return () => {
+                resume();
+                ipcRenderer.removeListener("mp:book-flush", handler);
+                ipcRenderer.removeListener("mp:book-resume", resume);
+            };
+        },
+        onMaximized: (update) => {
+            const handler = (_event: unknown, value: boolean) => update(value);
+            ipcRenderer.on("mp:book-maximized", handler);
+            return () => ipcRenderer.removeListener("mp:book-maximized", handler);
+        },
+        onTheme: (update) => {
+            const handler = (_event: unknown, value: "light" | "dark") => update(value);
+            ipcRenderer.on("mp:book-theme", handler);
+            return () => ipcRenderer.removeListener("mp:book-theme", handler);
+        },
+        control: (action) => ipcRenderer.send("mp:book-control", action),
+    };
+    contextBridge.exposeInMainWorld("book", book);
+    contextBridge.exposeInMainWorld("knock", {
+        getThemeSync: () => ipcRenderer.sendSync("mp:get-theme-sync"),
+        onBookChanged,
+        invoke: (channel: string, ...args: unknown[]) =>
+            channel.startsWith("notebook")
+                ? ipcRenderer.invoke(channel, ...args)
+                : Promise.resolve({ ok: false, error: { kind: "unauthorized" } }),
+    });
 } else if (process.isMainFrame)
     contextBridge.exposeInMainWorld("knock", {
         /** @param lang 系统菜单使用与主窗口相同的语言。 */
@@ -67,18 +153,14 @@ if (process.isMainFrame && process.argv.includes("--knock-shot")) {
             };
         },
         invoke: (channel: string, ...args: unknown[]): Promise<unknown> => ipcRenderer.invoke(channel, ...args),
-        /** @param save 退出和迁移前提交工作区中的笔记。@returns 关闭最后一个笔记面板时取消监听。 */
-        onBookFlush: (save: () => Promise<boolean>) => {
-            const request = async (_evt: unknown, token: number) => {
-                const ok = await save().catch(() => false);
-                ipcRenderer.send("mp:book-flushed", token, ok);
-            };
-            ipcRenderer.on("mp:book-flush", request);
-            ipcRenderer.send("mp:book-active", true);
-            return () => {
-                ipcRenderer.removeListener("mp:book-flush", request);
-                ipcRenderer.send("mp:book-active", false);
-            };
+        onBookChanged,
+        /** @param id 纯工具入口不带标识，搜索或快捷栏可以指定笔记。 */
+        openBook: (id?: number) => ipcRenderer.send("mp:open-book", id),
+        /** @param notify 首次加载失败时提示重新打开。@returns 解除失败监听。 */
+        onBookLoadFailed: (notify: () => void) => {
+            const handler = () => notify();
+            ipcRenderer.on("mp:book-load-failed", handler);
+            return () => ipcRenderer.removeListener("mp:book-load-failed", handler);
         },
         /** 首帧前同步取持久化主题（index.html 内联脚本用；值来自主进程已读的 settings 表） */
         getThemeSync: (): "dark" | "light" => ipcRenderer.sendSync("mp:get-theme-sync") ?? "dark",

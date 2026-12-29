@@ -1,13 +1,13 @@
 import { api } from "@/api/client";
-import { contentSaved, type BookDraft, type BookKind } from "./catalog";
+import type { BookSaved, BookDraft, BookKind } from "./catalog";
 import { assetPrefix, createFiles, type Port } from "./editor";
 import { message } from "./actions";
 import type { MessageKey } from "@/i18n/zh";
 
 export type Status = "dirty" | "saving" | "saved" | "error";
 type Options = {
-    /** 工作区标识。 */
-    ws: number;
+    /** 当前稿保存后更新目录，历史预览只读。 */
+    contentSaved?: (id: number, saved: BookSaved) => void;
     /** 笔记标识。 */
     id: number;
     /** 笔记类型。 */
@@ -22,13 +22,13 @@ type Options = {
     refresh: () => void;
 };
 /** @param options 当前笔记的生命周期和界面回调。@returns 这篇笔记的草稿、编辑器和串行保存队列。 */
-export async function readSession({ ws, id, kind, versionId, status, error, refresh }: Options) {
-    const result = await api.notebookRead(ws, id, versionId);
+export async function readSession({ contentSaved, id, kind, versionId, status, error, refresh }: Options) {
+    const result = await api.notebookRead(id, versionId);
     if (!result.ok) throw Error("read");
     const initial: BookDraft = result.data;
     const parsed = JSON.parse(initial.body);
     if (parsed !== null && (parsed.version !== 1 || parsed.kind !== kind)) throw Error("format");
-    const files = createFiles(ws, initial.assets);
+    const files = createFiles(initial.assets);
     const incomplete = !(await files.load());
     let editor: Port | null = null;
     let timer = 0,
@@ -70,7 +70,7 @@ export async function readSession({ ws, id, kind, versionId, status, error, refr
             if (stored === dirty) {
                 // 已自动保存的内容只需留版，避免把刚打开时生成的空白块或视图参数当成用户修改。
                 if (manual) {
-                    const r = await api.notebookChange({ workspaceId: ws, id, action: "archive", revision });
+                    const r = await api.notebookChange({ id, action: "archive", revision });
                     if (!r.ok) return fail(message(r.error));
                     if (stored !== dirty) return false;
                     editor?.saved?.();
@@ -87,7 +87,6 @@ export async function readSession({ ws, id, kind, versionId, status, error, refr
             const nextInline = snapshot.inline ?? [];
             const nextLinks = links;
             const r = await api.notebookSave({
-                workspaceId: ws,
                 id,
                 body,
                 text: snapshot.text,
@@ -103,7 +102,7 @@ export async function readSession({ ws, id, kind, versionId, status, error, refr
             assets = r.data.assets;
             inline = r.data.inline;
             if (nextLinks === links) links = r.data.links;
-            if (changed) contentSaved(ws, id, r.data);
+            if (changed) contentSaved?.(id, r.data);
             // 表格等编辑器可以直接粘贴文件标识，附件清单以保存结果为准。
             for (const file of assets) {
                 if (!files.files.has(assetPrefix + file.id)) await files.include(assetPrefix + file.id);
@@ -125,6 +124,8 @@ export async function readSession({ ws, id, kind, versionId, status, error, refr
         return queue;
     }
     return {
+        /** 画板文字在外部编辑器中，需在暂停输入后提交。 */
+        kind,
         files,
         incomplete,
         data: parsed?.data ?? null,
@@ -136,14 +137,11 @@ export async function readSession({ ws, id, kind, versionId, status, error, refr
         connect: (port: Port | null) => {
             editor = port;
         },
-        manual: () => {
-            void save(true, false);
-        },
         revision: () => revision,
         links: () => links,
         inline: () => inline,
         assets: () => assets,
-        /** @param target 用户选中的本区目标。 */
+        /** @param target 用户选中的关联目标。 */
         toggle(target: number) {
             links = links.includes(target) ? links.filter((i) => i !== target) : [...links, target];
             change();

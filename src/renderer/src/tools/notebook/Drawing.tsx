@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/i18n/useI18n";
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize } from "lucide-react";
 import { TipButton } from "../TipButton";
+import { Button } from "@/components/ui/button";
 import { Toolbar, ToolbarGroup } from "@/components/ui/toolbar";
 import { assetPrefix, type EditorProps, type Files } from "./editor";
 
@@ -33,7 +34,7 @@ function drawingContent(xml: string) {
 }
 
 /** @param props 宿主只收发当前 iframe 的消息。@returns 使用本地协议和自有保存通道的画板。 */
-export default function Drawing({ data, files, connect, change, manual, readOnly, title, error, dark }: EditorProps) {
+export default function Drawing({ data, files, connect, change, save, readOnly, title, error, dark }: EditorProps) {
     const { t, lang } = useI18n();
     const frame = useRef<HTMLIFrameElement>(null);
     const loaded = useRef(false);
@@ -53,7 +54,35 @@ export default function Drawing({ data, files, connect, change, manual, readOnly
     }
     const options = useRef({ title, dark });
     options.current = { title, dark };
-    const [settings] = useState({ dark, lang });
+    const [settings, setSettings] = useState({ dark, lang });
+    const [stage, setStage] = useState<"loading" | "ready" | "retrySave" | "failed">("loading");
+    useEffect(() => {
+        if (stage !== "loading") return;
+        const timer = window.setTimeout(() => setStage("failed"), 15000);
+        return () => clearTimeout(timer);
+    }, [stage]);
+    // draw.io 从入口地址读取语言。切换前先结束图元文字输入、保存最新 XML，失败则留在原画板。
+    useEffect(() => {
+        if (stage !== "ready" || lang === settings.lang) return;
+        let cancelled = false;
+        async function switchLanguage() {
+            const ok = readOnly || (await save(false));
+            if (cancelled) return;
+            if (!ok) {
+                setStage("retrySave");
+                return;
+            }
+            // 这份图已落库。新页面就绪前不再向旧页面索取快照，加载失败也能安全关窗。
+            loaded.current = false;
+            connect(null);
+            setStage("loading");
+            setSettings({ dark: options.current.dark, lang });
+        }
+        void switchLanguage();
+        return () => {
+            cancelled = true;
+        };
+    }, [lang, settings.lang, stage, readOnly, save, connect]);
     const url = useMemo(
         () =>
             origin +
@@ -62,7 +91,7 @@ export default function Drawing({ data, files, connect, change, manual, readOnly
                 embed: "1",
                 proto: "json",
                 offline: "1",
-                // 禁用 draw.io 自己的跨页面暂存区，所有内容由工作区管理。
+                // 禁用 draw.io 自己的跨页面暂存区，所有内容由笔记库管理。
                 local: "1",
                 pwa: "0",
                 lockdown: "1",
@@ -171,12 +200,6 @@ export default function Drawing({ data, files, connect, change, manual, readOnly
                             "plugins",
                             "new",
                         ],
-                        passThroughKeys: [
-                            { key: "Tab", ctrl: true, command: "panel-next" },
-                            { key: "Tab", ctrl: true, shift: true, command: "panel-prev" },
-                            { key: String.fromCharCode(96), ctrl: true, command: "workspace-next" },
-                            { key: "~", ctrl: true, shift: true, command: "workspace-prev" },
-                        ],
                         defaultLibraries: "general;flowchart;basic;arrows2;uml;er;pid;electrical;network",
                         enableCssDarkMode: true,
                     },
@@ -199,8 +222,16 @@ export default function Drawing({ data, files, connect, change, manual, readOnly
                 }
             } else if (m.event === "load") {
                 loaded.current = true;
+                setStage("ready");
                 if (typeof m.xml === "string") xml = m.xml;
-                connect({ finish, capture, saved: () => send({ action: "status", modified: false, message: "" }) });
+                connect({
+                    finish,
+                    capture,
+                    saved: () => {
+                        send({ action: "status", modified: false, message: "" });
+                        setStage((value) => (value === "retrySave" ? "ready" : value));
+                    },
+                });
                 if (readOnly) {
                     setPage(0);
                     send({ action: "fit", border: 18 });
@@ -222,22 +253,8 @@ export default function Drawing({ data, files, connect, change, manual, readOnly
                 }
                 if (m.event === "save") {
                     if (reply) reply(true);
-                    else manual();
+                    else void save(true, false);
                 }
-            } else if (
-                m.event === "shortcut" &&
-                ["workspace-next", "panel-next", "workspace-prev", "panel-prev"].includes(m.command)
-            ) {
-                const panel = m.command.startsWith("panel");
-                window.dispatchEvent(
-                    new KeyboardEvent("keydown", {
-                        key: panel ? "Tab" : String.fromCharCode(96),
-                        code: panel ? "Tab" : "Backquote",
-                        ctrlKey: true,
-                        shiftKey: m.command.endsWith("prev"),
-                        cancelable: true,
-                    }),
-                );
             }
         };
         window.addEventListener("message", onMessage);
@@ -249,7 +266,14 @@ export default function Drawing({ data, files, connect, change, manual, readOnly
             readText?.();
             window.removeEventListener("message", onMessage);
         };
-    }, [data, files, connect, change, error, manual, readOnly]);
+    }, [data, files, connect, change, error, save, readOnly]);
+    if (stage === "failed")
+        return (
+            <div className="nb-loading" role="alert">
+                <span>{t("book.readError")}</span>
+                <Button onClick={() => setStage("loading")}>{t("book.retryLoad")}</Button>
+            </div>
+        );
     return (
         <>
             {readOnly && (
@@ -316,6 +340,7 @@ export default function Drawing({ data, files, connect, change, manual, readOnly
                 <iframe
                     title={t("book.kind.drawing")}
                     ref={frame}
+                    inert={stage === "loading" || (stage === "ready" && lang !== settings.lang)}
                     className="h-full w-full border-0"
                     src={url}
                     sandbox="allow-scripts allow-same-origin"

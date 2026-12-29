@@ -124,7 +124,7 @@ export function canAcceptAsDataDir(dir: string): boolean {
 
 /**
  * 目录间的整体搬迁（纯 fs，调用方保证此刻 db 尚未打开或已关闭）：
- * 复制数据库、图标缓存和便签图片 → 校验文件齐全且 db 大小一致 → 写指针 → 删源目录处的
+ * 复制数据库、图标缓存、便签图片和笔记附件 → 校验文件齐全且 db 大小一致 → 写指针 → 删源目录处的
  * 旧数据（只删具名文件）。指针写入前的失败由调用方清理残留并兜底。
  */
 export function migrateDataFiles(from: string, target: string): void {
@@ -163,39 +163,39 @@ export function migrateDataFiles(from: string, target: string): void {
     }
 }
 
-/**
- * 一次性升级：默认根从旧名 MyPage 改为 Knock（只在新指针不存在时介入）。
- *   旧指针指向自定义目录 → 数据不在默认根，指针原样搬到新位置；
- *   旧根有库 → 整体迁到新默认根（删旧根具名数据，Chromium 杂项不动）；
- *   迁移失败 → 指针指回旧根兜底（数据原地可用），下次启动重试；
- *   两边都无数据 → 返回 false，交给首次引导。
- */
-export function upgradeLegacyData(): boolean {
-    if (existsSync(pointerPath())) return true;
-    const legacy = legacyDataRoot();
+/** @returns 启动前先检查待接管的目录，不覆盖已存在的默认数据库。 */
+export function pendingLegacyDataDir(): string | null {
+    if (existsSync(pointerPath()) || existsSync(join(defaultDataRoot(), DB_NAME))) return null;
     const old = readPointerAt(legacyPointerPath());
-    if (old && !samePath(old, legacy)) {
-        writePointer(old);
-        rmSync(legacyPointerPath(), { force: true });
-        return true;
-    }
-    if (existsSync(join(legacy, DB_NAME))) {
+    if (old && !samePath(old, legacyDataRoot())) return old;
+    return existsSync(join(legacyDataRoot(), DB_NAME)) ? legacyDataRoot() : null;
+}
+
+/** @param source 通过只读检查的来源目录。自定义路径只需要更新指针。 */
+export function upgradeLegacyData(source: string): void {
+    const legacy = legacyDataRoot();
+    if (!samePath(source, legacy)) writePointer(source);
+    else {
         try {
             migrateDataFiles(legacy, defaultDataRoot());
-            rmSync(legacyPointerPath(), { force: true });
         } catch (e) {
             console.error("[dataLocation] legacy upgrade failed, stay on legacy root:", e);
-            // 清掉本次搬到新根的残留再兜底指回旧根，避免下次「恢复默认」被半成品挡住
+            // 只有副本尚未生效时才可清理。原目录仍可使用。
             try {
                 removeDataFiles(defaultDataRoot());
             } catch {
-                /* 清理失败只剩垃圾文件，不挡兜底 */
+                // 目标文件被占用时仍需让指针指向可用数据。
             }
             writePointer(legacy);
+            return;
         }
-        return true;
     }
-    return false;
+    // 新指针生效后，清理旧指针失败不能撤销数据库副本。
+    try {
+        rmSync(legacyPointerPath(), { force: true });
+    } catch (error) {
+        console.warn("[dataLocation] old pointer cleanup failed", error);
+    }
 }
 
 /** @param dir 只清理数据库、图标缓存、便签图片和笔记附件，保留图库和本机会话。 */

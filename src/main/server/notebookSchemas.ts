@@ -2,16 +2,15 @@ import { z } from "zod";
 
 const id = z.number().int().positive();
 const title = z.string().trim().min(1);
-const address = { workspaceId: id, id };
+const address = { id };
 export const bookKind = z.enum(["document", "sheet", "grid", "drawing", "mind"]);
 export type BookKind = z.infer<typeof bookKind>;
 export const bookNode = z.object(address);
 export const bookRead = bookNode.extend({ versionId: id.optional() });
-export const bookQuery = z.object({ workspaceId: id, text: z.string() });
+export const bookQuery = z.string();
 export const bookAction = z.discriminatedUnion("action", [
     z.object({
         action: z.literal("create"),
-        workspaceId: id,
         parentId: id.nullable(),
         kind: z.union([bookKind, z.literal("folder")]),
         title,
@@ -19,7 +18,7 @@ export const bookAction = z.discriminatedUnion("action", [
     z.object({ action: z.literal("rename"), ...address, title }),
     z.object({ action: z.literal("move"), ...address, parentId: id.nullable(), beforeId: id.nullable() }),
     z.object({ action: z.literal("favorite"), ...address, value: z.boolean() }),
-    z.object({ action: z.literal("pin"), ...address, value: z.boolean() }),
+    z.object({ action: z.literal("pin"), ...address, workspaceId: id.nullable(), value: z.boolean() }),
     z.object({ action: z.literal("copy"), ...address, title }),
     z.object({ action: z.literal("trash"), ...address }),
     z.object({ action: z.literal("restore"), ...address }),
@@ -99,13 +98,13 @@ export const bookWrite = z.object({
     manual: z.boolean(),
 });
 export type BookWrite = z.infer<typeof bookWrite>;
-export const bookFile = z.object({ workspaceId: id, fileId: z.uuid() });
-export const bookUpload = z.object({ workspaceId: id, name: title, mime: z.string(), bytes: z.instanceof(Uint8Array) });
+export const bookFile = z.uuid();
+export const bookUpload = z.object({ name: title, mime: z.string(), bytes: z.instanceof(Uint8Array) });
 export type BookUpload = z.infer<typeof bookUpload>;
 
 /** 目录和顶栏搜索共用的轻量行，不含编辑器快照。 */
 export interface BookEntry {
-    /** 工作区内目标的长期标识。 */
+    /** 笔记库内目标的长期标识。 */
     id: number;
     /** 顶层项的父目录为空。 */
     parentId: number | null;
@@ -117,16 +116,22 @@ export interface BookEntry {
     position: number;
     /** 是否收藏。 */
     favorite: boolean;
-    /** 是否固定在工作区启动栏。 */
-    pinned: boolean;
+    /** 普通工作区标识，null 对应左侧全局快捷启动。 */
+    pins: (number | null)[];
     /** 删除批次的根项标识。 */
     trashId: number | null;
     /** 放入回收站的时间。 */
     deletedAt: number | null;
     /** 最后一次内容修改时间。 */
     modified: number;
-    /** 指向的同区笔记，包括正文引用。 */
+    /** 指向的笔记，包括正文引用。 */
     links: number[];
+}
+export interface BookCatalog {
+    /** 全部笔记及文件夹，包含回收站。 */
+    rows: BookEntry[];
+    /** 供固定菜单选择的普通工作区，只需要名称和标识。 */
+    targets: { /** 工作区标识。 */ id: number; /** 工作区名称。 */ name: string }[];
 }
 export interface BookFile {
     /** 附件的随机标识，磁盘文件使用这个名字。 */
@@ -143,7 +148,7 @@ export interface BookVersion {
     time: number;
 }
 export interface BookPreview {
-    /** 当前工作区中的文件信息。 */
+    /** 附件的文件信息。 */
     file: BookFile;
     /** 图片预览所需字节，普通文件只在打开时复制。 */
     bytes?: Uint8Array;
@@ -161,7 +166,7 @@ export interface BookDraft {
     assets: BookFile[];
 }
 export interface BookSaved {
-    /** 当前快照实际登记的附件，含从本区其他页面粘贴的文件。 */
+    /** 当前快照实际登记的附件，含从其他页面粘贴的文件。 */
     assets: BookFile[];
     /** 实际保留的主动关联。 */
     links: number[];

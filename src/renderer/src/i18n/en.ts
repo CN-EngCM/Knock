@@ -123,6 +123,10 @@ export const en: Record<MessageKey, string> = {
         "Moving data requires an empty folder. To open a backup, choose “Use existing data directory”.",
     "settings.dataDir.err.missing": "Choose a folder containing mypage.db",
     "settings.dataDir.err.unavailable": "Check read and write access to the folder and mypage.db",
+    "settings.dataDir.err.pendingNotebookCleanup":
+        "Notebook attachment cleanup is unfinished. Quit Knock and retry the same cleanup command before moving your data.",
+    "settings.dataDir.err.legacyNotebook":
+        "This folder contains workspace notes. Choose another folder or open it with a version that supports workspace notes. Your data is unchanged.",
     "settings.dataDir.err.invalid": "Could not read a valid Knock database. Check mypage.db.",
     "settings.dataDir.err.failed": "Could not switch data directories. Knock is still using the original directory.",
     "settings.basic": "Basic",

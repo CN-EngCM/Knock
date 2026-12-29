@@ -43,23 +43,36 @@ export function selectApiDraft(preferred: number | null) {
 }
 
 /** @param workspaceId 面板归属。
- * @param draftId 优先继续编辑的草稿。
+ * @param currentId 优先继续编辑当前接口。
+ * @param dirty 每次修改后生成的未保存接口集合。
  * @param select 返回编辑时选择该接口。
  */
-export function useApiEditGuard(workspaceId: number, draftId: string | undefined, select: (id: string) => void): void {
+export function useApiEditGuard(
+    workspaceId: number,
+    currentId: string,
+    dirty: ReadonlySet<string>,
+    select: (id: string) => void,
+): void {
     const { t, lang } = useI18n();
+    const draftId = dirty.has(currentId) ? currentId : dirty.values().next().value;
+    const hasDraft = !!draftId;
     useLayoutEffect(() => {
         if (!draftId) return;
         dirtyWorkspaces.set(workspaceId, () => select(draftId));
+        // 等待笔记保存期间，同一接口的新输入也需要重新确认。仅传提示文案，不发送草稿内容。
         window.knock.setApiPrompt({
             title: t("api.discardTitle"),
             message: t("api.discardExit"),
             cancel: t("api.return"),
             discard: t("api.discard"),
         });
+    }, [workspaceId, draftId, dirty, select, lang]);
+    // 普通输入期间始终保留保护，只有本工作区已无草稿或面板卸载时才撤销。
+    useLayoutEffect(() => {
+        if (!hasDraft) return;
         return () => {
             dirtyWorkspaces.delete(workspaceId);
             if (!dirtyWorkspaces.size) window.knock.setApiPrompt(null);
         };
-    }, [workspaceId, draftId, select, lang]);
+    }, [workspaceId, hasDraft]);
 }

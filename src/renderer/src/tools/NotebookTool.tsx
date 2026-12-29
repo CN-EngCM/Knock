@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { PanelLeftOpen, PanelLeftClose, PanelRightClose, RotateCw } from "lucide-react";
 import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
@@ -8,19 +8,9 @@ import { ConfirmDialog } from "@/components/dialogs/ConfirmDialog";
 import { useToastManager } from "@/components/ui/toast";
 import { useI18n } from "@/i18n/useI18n";
 import { TipButton } from "./TipButton";
-import { ToolWorkspaceContext, useToolInput } from "./toolInput";
 import { Directory } from "./notebook/Directory";
 import { NotePage, type PageControls } from "./notebook/NotePage";
-import {
-    noteIcons,
-    noteKinds,
-    useNotebookIndex,
-    catalogChanged,
-    guardPanel,
-    ancestors,
-    type BookEntry,
-    type BookKind,
-} from "./notebook/catalog";
+import { noteIcons, noteKinds, useNotebookIndex, ancestors, type BookEntry, type BookKind } from "./notebook/catalog";
 import { message, parentOf, type Mutate, type CreateNote } from "./notebook/actions";
 import "./notebook/notebook.css";
 
@@ -36,19 +26,12 @@ type OpenNotes = {
 };
 const initial: OpenNotes = { ids: [], left: null, right: null, active: null };
 
-/** @param props 来自搜索或工作区快捷栏的稳定标识。@returns 当前工作区独立的笔记面板。 */
-export default function NotebookTool({ initialInput }: { initialInput?: string | null }) {
-    const ws = useContext(ToolWorkspaceContext);
-    const input = useToolInput("notebook", initialInput);
-    return ws === null ? null : <Notebook key={ws} ws={ws} request={Number(input.text)} seq={input.seq} />;
-}
-
-/** @param props 从工具或笔记入口打开的工作区。@returns 目录与编辑器。 */
-function Notebook({ ws, request, seq }: { ws: number; request: number; seq: number }) {
+/** @returns 独立窗口中的全局笔记目录和编辑器。 */
+export default function NotebookTool() {
     const { t, lang } = useI18n();
     const { toast } = useToastManager();
-    const { rows, loaded, failed } = useNotebookIndex(ws);
-    const [canPin, setCanPin] = useState(false);
+    const { rows, targets, loaded, failed, reload, contentSaved } = useNotebookIndex();
+    const [request, setRequest] = useState<number>();
     const [notes, setNotes] = useState<OpenNotes>(initial);
     const [selected, select] = useState<number | null>(null);
     const [naming, rename] = useState<number | null>(null);
@@ -58,7 +41,6 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
     const [ratio, setRatio] = useState(50);
     const [dirty, setDirty] = useState<number[]>([]);
     const pages = useRef(new Map<number, PageControls>());
-    const consumed = useRef(0);
     const root = useRef<HTMLDivElement>(null);
     const byId = new Map(rows.map((n) => [n.id, n]));
     const opened = notes.ids.flatMap((id) => {
@@ -69,11 +51,6 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
     const changeDirty = useCallback((id: number, value: boolean) => {
         setDirty((old) => (old.includes(id) === value ? old : value ? [...old, id] : old.filter((k) => k !== id)));
     }, []);
-    useEffect(() => {
-        void api.getWorkspaces().then((r) => {
-            if (r.ok) setCanPin(r.data.workspaces.some((w) => w.id === ws && !w.builtin));
-        });
-    }, [ws]);
     const open = useCallback((id: number) => {
         select(id);
         setNotes((state) => {
@@ -82,12 +59,23 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
             return { ids, left: state.right === id ? state.left : id, right: state.right, active: id };
         });
     }, []);
-    useEffect(() => {
-        if (!loaded || !seq || consumed.current === seq) return;
-        consumed.current = seq;
+    useLayoutEffect(() => {
+        if (!loaded || failed || !request) return;
         const target = rows.find((n) => n.id === request && !n.trashId && n.kind !== "folder");
-        if (target) open(target.id);
-    }, [rows, loaded, request, seq, open]);
+        if (!target) {
+            toast({ title: t("book.unavailable"), variant: "error" });
+        } else {
+            open(target.id);
+            if (notes.active !== target.id) return;
+            // 两栏都能接收键盘输入。先等目标页显示，再把光标移出旧分栏。
+            const page = root.current?.querySelector<HTMLElement>(`.nb-page[data-page-id="${target.id}"]`);
+            const editor = page?.querySelector<HTMLElement>(
+                '.nb-surface:not([hidden]) :is(.ProseMirror[contenteditable="true"], iframe)',
+            );
+            (editor ?? page)?.focus({ preventScroll: true });
+        }
+        setRequest(undefined);
+    }, [rows, loaded, failed, request, notes.active, open, toast, t]);
     useEffect(() => {
         const panel = root.current;
         if (!panel) return;
@@ -133,7 +121,7 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
             const saved = await Promise.all(
                 ids.map(async (id) => ({ id, ok: await pages.current.get(id)?.save(false) })),
             );
-            // 画板仍在响应时，用户可能已回到另一篇完成保存的笔记继续输入。
+            // 等待慢写时，用户可能已回到另一篇完成保存的笔记继续输入。
             const failure = saved.find((s) => s.ok === false || pages.current.get(s.id)?.pending());
             if (failure) open(failure.id);
             return !failure;
@@ -142,11 +130,36 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
     );
     useEffect(
         () =>
-            guardPanel(ws, {
-                save: () => safe([...pages.current.keys()]),
-                pending: () => Array.from(pages.current.values()).some((page) => page.pending()),
+            window.book.onFlush(async (pause) => {
+                // 画板文字结束编辑后才上报。先等待其他页面，暂停输入后再收齐所有画板的最后一笔。
+                const other = [...pages.current].filter(([, page]) => page.kind !== "drawing").map(([id]) => id);
+                if (!(await safe(other)) || !pause()) return false;
+                const drawings = [...pages.current].filter(([, page]) => page.kind === "drawing").map(([id]) => id);
+                if (drawings.length && !(await safe(drawings))) return false;
+                // 保存过程中可以从主窗口打开另一篇笔记并继续输入。
+                for (const [id, page] of pages.current) {
+                    if (page.pending()) {
+                        open(id);
+                        return false;
+                    }
+                }
+                return true;
             }),
-        [ws, safe],
+        [open, safe],
+    );
+    useEffect(
+        () =>
+            window.book.onOpen((id) => {
+                // 目录加载或重试期间，键入内容也不能误入上一次编辑的笔记。
+                const previous = document.activeElement;
+                if (
+                    previous instanceof HTMLElement &&
+                    previous.closest<HTMLElement>(".nb-page")?.dataset.pageId !== String(id)
+                )
+                    previous.blur();
+                setRequest(id);
+            }),
+        [],
     );
 
     /** @param ids 已经通过保存检查的笔记。 */
@@ -171,12 +184,11 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
         if (await safe(ids)) remove(ids);
     }
     const change: Mutate = async (op) => {
-        const r = await api.notebookChange({ ...op, workspaceId: ws }).catch(() => null);
+        const r = await api.notebookChange(op).catch(() => null);
         if (!r?.ok) {
             toast({ title: t(message(r?.error)), variant: "error" });
             return;
         }
-        void catalogChanged(ws);
         return r.data;
     };
     const create: CreateNote = async (kind, parentId) => {
@@ -270,7 +282,6 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
     return (
         <div
             className="nb-root"
-            data-notebook={ws}
             data-split={!!notes.right}
             style={{ "--nb-side": sidebar && sidebar + "px" } as React.CSSProperties}
             ref={root}
@@ -279,7 +290,6 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
                 <>
                     <Directory
                         {...{
-                            ws,
                             entries: rows,
                             active: notes.active,
                             right: notes.right,
@@ -287,7 +297,7 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
                             dirty,
                             toggleSplit,
                             close,
-                            canPin,
+                            targets,
                             selected: currentId,
                             select,
                             naming,
@@ -312,7 +322,7 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
                 {failed && (
                     <div className="flex items-center gap-2 p-2 text-destructive" role="alert">
                         {t("book.catalogError")}
-                        <Button size="sm" variant="outline" onClick={() => void catalogChanged(ws)}>
+                        <Button size="sm" variant="outline" onClick={() => void reload()}>
                             <RotateCw />
                             {t("book.retryLoad")}
                         </Button>
@@ -339,7 +349,7 @@ function Notebook({ ws, request, seq }: { ws: number; request: number; seq: numb
                     {opened.map((row) => (
                         <NotePage
                             key={row.id}
-                            ws={ws}
+                            contentSaved={contentSaved}
                             row={row}
                             entries={rows}
                             lang={lang}

@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BlockNoteSchema, defaultBlockSpecs, defaultInlineContentSpecs, createCodeBlockSpec } from "@blocknote/core";
 import { zh, en } from "@blocknote/core/locales";
+import { PlaceholderExtension } from "@blocknote/core/extensions";
 import {
     createReactInlineContentSpec,
     FilePanel,
@@ -120,10 +121,12 @@ export default function DocumentEditor({
     // 切换笔记会保留编辑器实例，粘贴时需按最新目录判断归属。
     const directory = useRef(entries);
     directory.current = entries;
+    const language = lang === "zh" ? zh : en;
     const editor = useCreateBlockNote({
         schema,
         initialContent: data ? (data as (typeof schema.PartialBlock)[]) : undefined,
-        dictionary: lang === "zh" ? zh : en,
+        // 每个编辑器保留自己的词典对象，语言切换时不改动共享的语言包。
+        dictionary: { ...language },
         tables: { splitCells: true, headers: true, cellBackgroundColor: true, cellTextColor: true },
         extensions: [syntaxHighlighter],
         uploadFile: async (file) => {
@@ -149,7 +152,7 @@ export default function DocumentEditor({
                 )
                     link.replaceWith(link.textContent ?? "");
             }
-            // 复制块只携带地址。先从本区加载附件，避免生成无法保存或打开的块。
+            // 复制块只携带地址。先从笔记库加载附件，避免生成无法保存或打开的块。
             async function paste() {
                 for (const block of template.content.querySelectorAll<HTMLElement>("[data-url]")) {
                     const ref = block.dataset.url;
@@ -165,14 +168,23 @@ export default function DocumentEditor({
             return true;
         },
     });
+    useLayoutEffect(() => {
+        if (editor.dictionary.placeholders === language.placeholders) return;
+        Object.assign(editor.dictionary, language);
+        // 占位符由插件在创建时缓存，单独更换它即可保留正文、选区和撤销记录。
+        editor.replaceExtension("placeholder", PlaceholderExtension({ placeholders: language.placeholders }));
+    }, [editor, language]);
     const [meta, setMeta] = useState(() => describe(editor.document));
     const root = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        if (data || readOnly) return;
+        if (readOnly) return;
         // 菜单关闭时会把焦点归还给触发按钮，等焦点归还后再进入新文档。
         const frame = requestAnimationFrame(() => {
             const el = root.current;
-            if (!el?.clientWidth || !el.closest('.nb-page[data-active="true"]')) return;
+            const page = el?.closest('.nb-page[data-active="true"]');
+            if (!el?.clientWidth || !page) return;
+            // 已有正文仅在外部入口把焦点交给本页时自动接管键盘。
+            if (data && document.activeElement !== page) return;
             if (document.activeElement?.matches("input,textarea")) return;
             editor.focus();
         });

@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { join } from "node:path";
 import { dataDir } from "./util/dataDir";
+import { workspaceNotebookState } from "./util/existingDataDir";
 
 // SQLite 连接（better-sqlite3 是同步 API，个人工具规模下最简单可靠）。
 // WAL 模式提升读写并发表现，对单用户应用无副作用。
@@ -11,7 +12,7 @@ db.pragma("foreign_keys = ON");
 
 // 建表语句（幂等）。
 // kind 用 CHECK 约束收窄为四种条目类型的联合，脏数据在数据库层就被挡住。
-db.exec(`
+const schema = `
   CREATE TABLE IF NOT EXISTS items (
     id     INTEGER PRIMARY KEY AUTOINCREMENT,
     kind   TEXT    NOT NULL CHECK (kind IN ('bookmark', 'app', 'file', 'command')),
@@ -76,14 +77,12 @@ db.exec(`
   -- 目录和内容分开，打开工具或按标题检索时不读取编辑器数据。
   CREATE TABLE IF NOT EXISTS notebook_nodes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     -- 父目录独立到期后，恢复子项时再回退到根目录。
     parent_id INTEGER,
     kind TEXT NOT NULL CHECK(kind IN ('folder','document','sheet','grid','drawing','mind')),
     title TEXT NOT NULL,
     position INTEGER NOT NULL,
     favorite INTEGER NOT NULL DEFAULT 0,
-    pinned INTEGER NOT NULL DEFAULT 0,
     trash_id INTEGER,
     deleted_at INTEGER,
     modified INTEGER NOT NULL,
@@ -91,10 +90,17 @@ db.exec(`
     archived_at INTEGER NOT NULL,
     archived_revision INTEGER NOT NULL DEFAULT 0
   );
-  CREATE UNIQUE INDEX IF NOT EXISTS notebook_names ON notebook_nodes(workspace_id, IFNULL(parent_id,0),title COLLATE NOCASE)
+  CREATE UNIQUE INDEX IF NOT EXISTS notebook_names ON notebook_nodes(IFNULL(parent_id,0),title COLLATE NOCASE)
       WHERE trash_id IS NULL;
   CREATE INDEX IF NOT EXISTS notebook_trash ON notebook_nodes(deleted_at) WHERE deleted_at IS NOT NULL;
-  CREATE INDEX IF NOT EXISTS notebook_tree ON notebook_nodes(workspace_id,parent_id,position);
+  CREATE INDEX IF NOT EXISTS notebook_tree ON notebook_nodes(parent_id,position);
+
+  -- 同一篇可固定到多个普通工作区；空目标代表左侧全局快捷启动。
+  CREATE TABLE IF NOT EXISTS notebook_pins (
+    node_id INTEGER NOT NULL REFERENCES notebook_nodes(id) ON DELETE CASCADE,
+    workspace_id INTEGER REFERENCES workspaces(id) ON DELETE CASCADE
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS notebook_pin_target ON notebook_pins(node_id, IFNULL(workspace_id,0));
   -- 每篇只有一个当前稿。历史稿和当前稿用同样的附件关系，避免删除仍被使用的文件。
   CREATE TABLE IF NOT EXISTS notebook_content (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -110,12 +116,10 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS notebook_history ON notebook_content(node_id,archived,id);
   CREATE TABLE IF NOT EXISTS notebook_assets (
     id TEXT PRIMARY KEY,
-    workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     mime TEXT NOT NULL,
     created INTEGER NOT NULL
   );
-  CREATE INDEX IF NOT EXISTS notebook_asset_workspace ON notebook_assets(workspace_id);
   CREATE TABLE IF NOT EXISTS notebook_asset_refs (
     content_id INTEGER NOT NULL REFERENCES notebook_content(id) ON DELETE CASCADE,
     file_id TEXT NOT NULL REFERENCES notebook_assets(id) ON DELETE CASCADE,
@@ -143,7 +147,21 @@ db.exec(`
     position INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_note_images_note ON note_images(note_id, position);
-`);
+`;
+
+db.transaction(() => {
+    // 在同一个写事务里复核空表并建库，避免只读预检之后又有旧版写入。
+    const state = workspaceNotebookState(db);
+    if (state === "protected") throw Error("legacyNotebook");
+    if (state === "empty") {
+        db.exec(`DROP TABLE IF EXISTS notebook_pins;
+            DROP TABLE IF EXISTS notebook_asset_refs;
+            DROP TABLE IF EXISTS notebook_content;
+            DROP TABLE IF EXISTS notebook_assets;
+            DROP TABLE IF EXISTS notebook_nodes;`);
+    }
+    db.exec(schema);
+}).immediate();
 
 // 存量库幂等迁移：folder 列是后加的，CREATE IF NOT EXISTS 对已存在的表不补列，
 // 老库必须用 ALTER 补上。PRAGMA 探测列存在性后再动（列已在则跳过，重启可重入）。

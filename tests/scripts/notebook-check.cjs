@@ -78,7 +78,7 @@ async function verifyPreview(editor) {
     };
     const { createFiles, assetPrefix } = require(editor);
     delete global.window;
-    const files = createFiles(1, []);
+    const files = createFiles([]);
     const ref = assetPrefix + file.id;
     assert.deepEqual(await Promise.all([files.include(ref), files.include(ref)]), [true, true]);
     assert.equal(reads, 1);
@@ -143,19 +143,23 @@ async function verify(file) {
     n.ensureSeeded();
     const w = get(n.createWorkspace("产线甲", dir)).id,
         b = get(n.createWorkspace("产线乙", dir)).id;
-    const change = (action, id, fields = {}) =>
-        n.changeEntry(n.bookAction.parse({ action, id, workspaceId: w, ...fields }));
-    const create = (title, kind = "document", parentId = null, workspaceId = w) =>
-        get(change("create", 0, { kind, title, parentId, workspaceId }));
-    const read = (id) => get(n.readEntry(w, id));
-    const entries = () => get(n.listEntries(w));
+    const change = (action, id, fields = {}) => n.changeEntry(n.bookAction.parse({ action, id, ...fields }));
+    const create = (title, kind = "document", parentId = null) => get(change("create", 0, { kind, title, parentId }));
+    const read = (id) => get(n.readEntry(id));
+    const entries = () => get(n.listEntries()).rows;
+    const pin = (id, workspaceId, value = true) => get(change("pin", id, { workspaceId, value }));
     const entry = (id) => entries().find((r) => r.id === id);
     const folder = create("设备", "folder"),
         nested = create("分组", "folder", folder);
     const doc = create("点表", "document", nested),
-        other = create("点表", "document", null, b),
+        other = create("点表"),
         chart = create("控制系统", "drawing");
-    assert.equal(n.readEntry(b, doc).ok, false);
+    get(n.setActiveWorkspace(b));
+    assert.equal(read(doc).revision, 0);
+    assert.deepEqual(
+        get(n.listEntries()).targets.map((row) => row.id),
+        [w, b],
+    );
     assert.equal(change("move", doc, { parentId: other, beforeId: null }).ok, false);
     assert.equal(change("move", folder, { parentId: nested, beforeId: null }).ok, false);
     const collision = create("点表", "sheet", nested);
@@ -164,20 +168,29 @@ async function verify(file) {
     get(change("move", collision, { parentId: nested, beforeId: doc }));
     assert.ok(entry(collision).position < entry(doc).position);
     get(change("favorite", doc, { value: true }));
-    get(change("pin", doc, { value: true }));
+    pin(doc, null);
+    pin(doc, w);
+    pin(doc, b);
+    pin(doc, null);
+    assert.deepEqual(new Set(entry(doc).pins), new Set([null, w, b]));
+    assert.equal(entry(doc).pins.length, 3);
+    pin(doc, w, false);
+    assert.deepEqual(new Set(entry(doc).pins), new Set([null, b]));
+    assert.equal(change("pin", folder, { workspaceId: null, value: true }).ok, false);
     const temp = db.prepare("SELECT id FROM workspaces WHERE builtin=1").get().id;
-    const tmp = create("临时区持久文档", "document", null, temp);
+    get(n.setActiveWorkspace(temp));
+    const tmp = create("共享文档");
+    assert.equal(entry(doc).favorite, true);
     assert.equal(change("pin", tmp, { workspaceId: temp, value: true }).ok, false);
     const bytes = Buffer.from("photo");
-    const photo = get(await n.uploadBookFile({ workspaceId: w, name: "温度.png", mime: "image/png", bytes }));
-    assert.equal((await n.readBookFile(b, photo.id)).ok, false);
+    const photo = get(await n.uploadBookFile({ name: "温度.png", mime: "image/png", bytes }));
+    assert.equal((await n.readBookFile(photo.id)).ok, true);
     const original = path.join(dir, n.BOOK_ASSETS_NAME, photo.id);
     const write = (text, manual, options = {}) =>
         n.saveEntry(
             n.bookWrite.parse({
-                workspaceId: w,
                 id: doc,
-                revision: read(doc).revision,
+                revision: read(options.id ?? doc).revision,
                 text,
                 manual,
                 links: [chart],
@@ -193,9 +206,18 @@ async function verify(file) {
                 ...options,
             }),
         );
-    assert.equal(write("错区", false, { links: [other] }).ok, false);
+    get(write("附件共用", false, { id: other, links: [doc], inline: [] }));
+    assert.deepEqual(read(other).links, [doc]);
+    assert.deepEqual(read(other).assets, [photo]);
+    get(change("trash", other));
     assert.equal(
-        write("外区附件", false, { workspaceId: b, id: other, links: [], inline: [] }).error.reason,
+        write("附件失效", false, {
+            body: JSON.stringify({
+                version: 1,
+                kind: "document",
+                data: [{ type: "file", props: { url: "mpimg://notebook/invalid" } }],
+            }),
+        }).error.reason,
         "attachment",
     );
     const url = "mpimg://notebook/" + photo.id;
@@ -239,17 +261,18 @@ async function verify(file) {
         assert.equal(write("损坏的快照", true, { body }).ok, false);
     }
     get(change("archive", doc, { revision: 0 }));
-    assert.equal(get(n.versions(w, doc)).length, 0);
+    assert.equal(get(n.versions(doc)).length, 0);
     const saved = get(write("温度 PLC_1", false, { links: [chart, chart], inline: [chart, doc] }));
     assert.deepEqual(saved.assets, [photo]);
     assert.deepEqual(saved.links, [chart]);
     assert.deepEqual(saved.inline, [chart]);
     assert.equal(write("旧稿", true, { revision: 0 }).error.reason, "revision");
-    assert.deepEqual(get(n.searchEntries(w, "温")), [doc]);
-    assert.deepEqual(get(n.searchEntries(w, "plc_1")), [doc]);
-    assert.deepEqual(get(n.searchEntries(b, "PLC")), []);
+    assert.deepEqual(get(n.searchEntries("温")), [doc]);
+    assert.deepEqual(get(n.searchEntries("plc_1")), [doc]);
+    get(n.setActiveWorkspace(w));
+    assert.deepEqual(get(n.searchEntries("PLC")), [doc]);
     assert.deepEqual(entry(doc).links, [chart]);
-    const history = () => get(n.versions(w, doc));
+    const history = () => get(n.versions(doc));
     assert.equal(history().length, 0);
     const initialNow = Date.now;
     let time = initialNow();
@@ -258,18 +281,15 @@ async function verify(file) {
     n.maintainNotebook();
     assert.equal(history().length, 1);
     const old = history()[0].id;
-    db.exec(
-        "ALTER TABLE notebook_assets ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0; DELETE FROM notebook_asset_refs",
-    );
     n.maintainNotebook(true);
     assert.deepEqual(read(doc).assets, [photo]);
-    assert.deepEqual(get(n.readEntry(w, doc, old)).assets, [photo]);
+    assert.deepEqual(get(n.readEntry(doc, old)).assets, [photo]);
     get(write("温度 PLC_1", true));
     assert.equal(history().length, 1);
     const duplicate = get(change("copy", doc, { title: "点表副本" }));
     assert.equal(read(duplicate).assets[0].id, photo.id);
-    assert.ok(!entry(duplicate).pinned && !entry(duplicate).favorite);
-    assert.equal(get(n.versions(w, duplicate)).length, 0);
+    assert.ok(!entry(duplicate).pins.length && !entry(duplicate).favorite);
+    assert.equal(get(n.versions(duplicate)).length, 0);
     get(
         write("第二版", false, {
             body: JSON.stringify({
@@ -281,7 +301,7 @@ async function verify(file) {
     );
     get(change("recover", doc, { versionId: old, revision: read(doc).revision }));
     assert.ok(read(doc).body.includes("PLC_1"));
-    assert.ok(get(n.readEntry(w, doc, history()[0].id)).body.includes("第二版"));
+    assert.ok(get(n.readEntry(doc, history()[0].id)).body.includes("第二版"));
     for (let i = 0; i < 52; i++) {
         time++;
         get(write("数据" + i, true));
@@ -289,11 +309,13 @@ async function verify(file) {
     assert.equal(history().length, 50);
     get(change("trash", folder));
     assert.ok(entry(doc).trashId === folder && entry(duplicate).trashId === folder);
-    assert.equal(n.readEntry(w, doc).ok, false);
-    assert.deepEqual(get(n.searchEntries(w, "数据")), []);
+    assert.deepEqual(entry(doc).pins, []);
+    assert.equal(n.readEntry(doc).ok, false);
+    assert.deepEqual(get(n.searchEntries("数据")), []);
     create("设备", "folder");
     get(change("restore", folder));
     assert.equal(entry(folder).title, "设备 2");
+    assert.deepEqual(entry(doc).pins, []);
     assert.equal(entry(doc).parentId, nested);
     get(change("trash", doc));
     get(change("trash", folder));
@@ -306,7 +328,7 @@ async function verify(file) {
     n.maintainNotebook();
     assert.equal(entry(folder), undefined);
     assert.ok(fs.existsSync(original));
-    assert.deepEqual(Array.from(get(await n.readBookFile(w, photo.id)).bytes), Array.from(bytes));
+    assert.deepEqual(Array.from(get(await n.readBookFile(photo.id)).bytes), Array.from(bytes));
     const archive = path.join(dir, "copy");
     const oldDir = path.join(dir, "migration-input");
     fs.mkdirSync(oldDir);
@@ -319,28 +341,52 @@ async function verify(file) {
     time += 30 * 86400000;
     n.maintainNotebook();
     // 运行时其他页面的撤销栈仍可能使用该文件。启动时没有存活的编辑器。
-    assert.ok((await n.readBookFile(w, photo.id)).ok);
+    assert.ok((await n.readBookFile(photo.id)).ok);
     n.maintainNotebook(true);
-    assert.ok(!(await n.readBookFile(w, photo.id)).ok);
-    const newFile = get(await n.uploadBookFile({ workspaceId: w, name: "记录.txt", mime: "text/plain", bytes }));
+    assert.ok(!(await n.readBookFile(photo.id)).ok);
+    const newFile = get(await n.uploadBookFile({ name: "记录.txt", mime: "text/plain", bytes }));
+    get(
+        write("保留附件", true, {
+            id: tmp,
+            revision: 0,
+            inline: [],
+            links: [chart],
+            body: JSON.stringify({
+                version: 1,
+                kind: "document",
+                data: [{ type: "file", props: { url: "mpimg://notebook/" + newFile.id } }],
+            }),
+        }),
+    );
+    pin(tmp, w);
+    pin(tmp, b);
+    pin(tmp, null);
     get(n.deleteWorkspace(w));
-    assert.ok(get(n.readEntry(b, other)));
-    assert.equal(get(n.countEntries(temp)), 1);
+    assert.deepEqual(new Set(entry(tmp).pins), new Set([b, null]));
+    assert.deepEqual(read(tmp).assets, [newFile]);
+    assert.deepEqual(read(tmp).links, [chart]);
+    assert.equal(get(n.versions(tmp)).length, 1);
+    assert.equal(change("pin", tmp, { workspaceId: w, value: true }).ok, false);
+    assert.deepEqual(
+        get(n.listEntries()).targets.map((row) => row.id),
+        [b],
+    );
+    n.maintainNotebook(true);
     assert.deepEqual(db.pragma("foreign_key_check"), []);
     assert.equal(db.pragma("quick_check")[0].quick_check, "ok");
     await new Promise((done) => setTimeout(done, 170));
     assert.equal(fs.existsSync(original), false);
-    assert.equal(fs.existsSync(path.join(dir, n.BOOK_ASSETS_NAME, newFile.id)), false);
+    assert.equal(fs.existsSync(path.join(dir, n.BOOK_ASSETS_NAME, newFile.id)), true);
     db.close();
     for (const result of [
-        await n.readBookFile(b, photo.id),
-        await n.openBookFile(b, photo.id),
-        await n.uploadBookFile({ workspaceId: b, name: "空", mime: "", bytes }),
+        await n.readBookFile(photo.id),
+        await n.openBookFile(photo.id),
+        await n.uploadBookFile({ name: "空", mime: "", bytes }),
     ]) {
         assert.equal(result.ok, false);
         assert.equal(result.error.kind, "notebook");
     }
-    console.log("笔记隔离、目录、检索、版本、回收站和附件检查通过");
+    console.log("全局笔记、多处固定、删区保留、检索、版本、回收站和附件检查通过");
 }
 if (process.versions.electron) void verify(process.argv[2]);
 else void run();

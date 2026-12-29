@@ -20,7 +20,8 @@ export default defineConfig({
     renderer: {
         // 多维表格的关系图 Worker 会被 Vite 拆分，需使用支持分块的 ES 模块。
         worker: { format: "es" },
-        optimizeDeps: { include: ["onnxruntime-web/wasm"] },
+        // 文档编辑器按需加载，提前预构建占位符插件，避免首次打开后重载正在编辑的窗口。
+        optimizeDeps: { include: ["onnxruntime-web/wasm", "@blocknote/core/extensions"] },
         plugins: [react(), tailwindcss()],
         base: "./",
         resolve: {
@@ -35,6 +36,7 @@ export default defineConfig({
             rollupOptions: {
                 input: {
                     index: fileURLToPath(new URL("./src/renderer/index.html", import.meta.url)),
+                    notebook: fileURLToPath(new URL("./src/renderer/notebook.html", import.meta.url)),
                     shot: fileURLToPath(new URL("./src/renderer/shot.html", import.meta.url)),
                 },
             },

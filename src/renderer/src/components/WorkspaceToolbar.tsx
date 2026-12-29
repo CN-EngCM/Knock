@@ -1,9 +1,7 @@
 import type { RefObject } from "react";
 import { FolderTree, Plus } from "lucide-react";
-import { api } from "@/api/client";
-import { useToastManager } from "@/components/ui/toast";
-import { message } from "@/tools/notebook/actions";
-import { catalogChanged, noteIcons, type BookEntry } from "@/tools/notebook/catalog";
+import type { PinnedBook } from "@/tools/notebook/catalog";
+import { PinnedBookMenu } from "./PinnedBookMenu";
 import { Button } from "@/components/ui/button";
 import { Scopebar } from "@/components/ui/toolbar";
 import {
@@ -24,10 +22,8 @@ const ITEM_CLASS =
     "flex h-7 max-w-[180px] flex-none items-center gap-2 rounded-lg px-2 text-xs text-sidebar-foreground select-none hover:bg-(--state-hover)";
 
 type Props = {
-    /** 当前区内的目录与固定笔记。 */
-    books: BookEntry[];
-    /** 只在当前工作区打开指定笔记。 */
-    openBook: (id: number) => void;
+    /** 固定到当前普通工作区的笔记。 */
+    books: PinnedBook[];
     /** 当前工作区的文件夹；空串表示旧库还没补过目录，此时不渲染固定按钮 */
     folder: string;
     /** 已按显示顺序排列的当前工作区条目。 */
@@ -64,7 +60,6 @@ type Props = {
  */
 export function WorkspaceToolbar({
     books,
-    openBook,
     folder,
     items,
     dirIds,
@@ -84,15 +79,6 @@ export function WorkspaceToolbar({
     onMoveItem,
 }: Props) {
     const { t } = useI18n();
-    const { toast } = useToastManager();
-    /** @param id 从当前工作区快捷栏移除的笔记。 */
-    async function unpin(id: number) {
-        const result = await api
-            .notebookChange({ workspaceId: currentWorkspaceId, id, action: "pin", value: false })
-            .catch(() => null);
-        if (result?.ok) void catalogChanged(currentWorkspaceId);
-        else toast({ title: t(message(result?.error)), variant: "error" });
-    }
     // 只让中间的条目横向滚动，文件树和添加按钮始终可见。
     return (
         <Scopebar
@@ -129,35 +115,33 @@ export function WorkspaceToolbar({
                         <TooltipContent className="max-w-64 break-all font-mono text-caption">{folder}</TooltipContent>
                     </Tooltip>
                 )}
-                {books
-                    .filter((n) => n.pinned && !n.trashId)
-                    .map((entry) => {
-                        const Icon = noteIcons[entry.kind];
-                        return (
-                            <ContextMenu key={entry.id}>
-                                <ContextMenuTrigger asChild>
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className={ITEM_CLASS}
-                                        type="button"
-                                        onClick={() => openBook(entry.id)}
-                                    >
-                                        <Icon className="size-4 shrink-0 text-primary" />
-                                        <span className="min-w-0 truncate">{entry.title}</span>
-                                    </Button>
-                                </ContextMenuTrigger>
-                                <ContextMenuContent>
-                                    <ContextMenuItem onSelect={() => openBook(entry.id)}>
-                                        {t("book.open")}
-                                    </ContextMenuItem>
-                                    <ContextMenuItem onSelect={() => void unpin(entry.id)}>
-                                        {t("book.unpin")}
-                                    </ContextMenuItem>
-                                </ContextMenuContent>
-                            </ContextMenu>
-                        );
-                    })}
+                {books.map((entry) => {
+                    const Icon = entry.Icon;
+                    return (
+                        <ContextMenu key={entry.id}>
+                            <ContextMenuTrigger asChild>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className={ITEM_CLASS}
+                                    type="button"
+                                    onClick={() => window.knock.openBook(entry.id)}
+                                >
+                                    <Icon className="size-4 shrink-0 text-primary" />
+                                    <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <span className="min-w-0 truncate">{entry.title}</span>
+                                        </TooltipTrigger>
+                                        <TooltipContent className="max-w-64 break-all text-caption">
+                                            {entry.title + " · " + (entry.target || t("book.rootName"))}
+                                        </TooltipContent>
+                                    </Tooltip>
+                                </Button>
+                            </ContextMenuTrigger>
+                            <PinnedBookMenu id={entry.id} workspaceId={currentWorkspaceId} />
+                        </ContextMenu>
+                    );
+                })}
                 {items.map((item) => (
                     <WorkspaceToolbarItem
                         key={item.id}

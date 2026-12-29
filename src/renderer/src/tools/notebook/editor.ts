@@ -9,15 +9,15 @@ const missingImage =
     encodeURIComponent(
         '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64"><path fill="none" stroke="gray" stroke-width="2" d="M2 2h92v60H2zM2 2l92 60M2 62L94 2"/></svg>',
     );
-/** @param ws 文件归属。@param initial 这份快照引用的文件。@returns 只在本编辑器中存活的预览地址和上传方法。 */
-export function createFiles(ws: number, initial: BookFile[]) {
+/** @param initial 这份快照引用的文件。@returns 只在本编辑器中存活的预览地址和上传方法。 */
+export function createFiles(initial: BookFile[]) {
     const base64 = new Map<string, string>();
     const urls = new Map<string, string>();
     const loading = new Map<string, Promise<boolean>>();
     const files = new Map(initial.map((file) => [assetPrefix + file.id, file]));
     let closed = false;
     let pending = 0;
-    /** @param file 本区附件。@param bytes 图片内容。 */
+    /** @param file 附件。@param bytes 图片内容。 */
     function preview(file: BookFile, bytes: Uint8Array) {
         if (!closed && file.mime.startsWith("image/"))
             urls.set(
@@ -25,7 +25,7 @@ export function createFiles(ws: number, initial: BookFile[]) {
                 URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: file.mime })),
             );
     }
-    /** @param ref 块或节点携带的附件地址。@returns 能否在本区使用该文件。 */
+    /** @param ref 块或节点携带的附件地址。@returns 能否在笔记库中使用该文件。 */
     async function include(ref: string) {
         if (!ref.startsWith(assetPrefix)) return false;
         const known = files.get(ref);
@@ -41,12 +41,12 @@ export function createFiles(ws: number, initial: BookFile[]) {
             loading.delete(ref);
         }
     }
-    /** @param ref 本区附件地址。@returns 读取完成且页面仍然打开。 */
+    /** @param ref 附件地址。@returns 读取完成且页面仍然打开。 */
     async function read(ref: string) {
         const id = ref.slice(assetPrefix.length);
         pending++;
         try {
-            const r = await api.notebookFile(ws, id).catch(() => null);
+            const r = await api.notebookFile(id).catch(() => null);
             if (!r?.ok || closed) return false;
             const { file, bytes } = r.data;
             files.set(ref, file);
@@ -61,7 +61,7 @@ export function createFiles(ws: number, initial: BookFile[]) {
         include,
         /** 当前编辑器仍在读取或提交文件。 */
         busy: () => pending > 0,
-        /** @param ref 持久标识。@returns 仅返回本区已加载的预览地址。 */
+        /** @param ref 持久标识。@returns 仅返回已加载的预览地址。 */
         resolve: (ref: string) => urls.get(ref) ?? "",
         /** @returns 所有图片是否完整。单张失败仍允许查看正文和历史。 */
         async load() {
@@ -82,7 +82,6 @@ export function createFiles(ws: number, initial: BookFile[]) {
             try {
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 const response = await api.notebookUpload({
-                    workspaceId: ws,
                     bytes,
                     mime: file.type,
                     name: file.name || "file",
@@ -131,7 +130,7 @@ export type Files = ReturnType<typeof createFiles>;
 export interface Snapshot {
     /** 可再次编辑的原生数据。 */
     data: unknown;
-    /** 工作区搜索文本。 */
+    /** 笔记搜索文本。 */
     text: string;
     /** 正文引用的笔记。 */
     inline?: number[];
@@ -163,13 +162,13 @@ export interface EditorProps {
     connect: (port: Port | null) => void;
     /** 通知当前笔记页内容变动。 */
     change: () => void;
-    /** 编辑器自带保存按钮。 */
-    manual: () => void;
+    /** @param manual 是否主动留版。@param finish 是否提交编辑框。@returns 当前草稿是否全部落库。 */
+    save: (manual: boolean, finish?: boolean) => Promise<boolean>;
     /** 编辑器上报错误。 */
     error: (reason?: Parameters<I18n["t"]>[0]) => void;
-    /** 只读当前区的目录和链接。 */
+    /** 所有工作区共享的笔记目录和链接。 */
     entries: BookEntry[];
-    /** 跳转到同区笔记。 */
+    /** 跳转到关联笔记。 */
     open: (id: number) => void;
     /** 用户请求打开一个附件。 */
     openFile: (file: BookFile) => void;

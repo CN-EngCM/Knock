@@ -74,7 +74,7 @@ function ApiWorkspace({ workspaceId }: { workspaceId: number }) {
         },
         [collection.select],
     );
-    useApiEditGuard(workspaceId, dirty.has(current.id) ? current.id : dirty.values().next().value, selectRequest);
+    useApiEditGuard(workspaceId, current.id, dirty, selectRequest);
 
     useLayoutEffect(() => {
         const el = root.current;

@@ -5,6 +5,7 @@ import {
     DB_NAME,
     defaultDataRoot,
     migrateDataFiles,
+    pendingLegacyDataDir,
     readPointer,
     removeDataFiles,
     samePath,
@@ -12,7 +13,7 @@ import {
     upgradeLegacyData,
     writePointer,
 } from "./server/util/dataLocation";
-import { checkExistingDataDir } from "./server/util/existingDataDir";
+import { checkExistingDataDir, hasProtectedNotebook } from "./server/util/existingDataDir";
 
 // ── 启动引导：开库前确定数据目录 ──
 // server 侧模块在 import 求值链上同步打开 SQLite，因此本文件必须先于
@@ -23,8 +24,11 @@ import { checkExistingDataDir } from "./server/util/existingDataDir";
 
 export async function resolveDataDirOnBoot(): Promise<boolean> {
     const zh = app.getLocale().startsWith("zh");
-    // 一次性升级：默认根旧名 MyPage → Knock（有旧数据则已在此时迁移并落好指针）
-    upgradeLegacyData();
+    // 检查必须早于写指针和搬动源文件。空的工作区笔记表在正式开库时按事务重建。
+    const pending = pendingLegacyDataDir();
+    const source = readPointer() ?? pending ?? defaultDataRoot();
+    if (existsSync(join(source, DB_NAME)) && hasProtectedNotebook(source)) return recoverUnavailable(zh, source, true);
+    if (pending) upgradeLegacyData(pending);
     const dir = readPointer();
 
     // 无指针 = 从未启动过：问一次「存哪里」，选默认也写指针，一生只弹一次
@@ -77,6 +81,9 @@ async function chooseExistingDataDir(zh: boolean): Promise<boolean> {
         unavailable: zh
             ? "请检查目录和 mypage.db 的读写权限。"
             : "Check read and write access to the folder and mypage.db.",
+        legacyNotebook: zh
+            ? "该目录含工作区笔记，数据已保留。请另选目录，或使用支持工作区笔记的版本打开这份数据。"
+            : "This folder contains workspace notes. Choose another folder or open this data with a version that supports workspace notes. Your data is unchanged.",
         invalid: zh
             ? "无法读取有效的敲敲数据库，请检查 mypage.db。"
             : "Could not read a valid Knock database. Check mypage.db.",
@@ -173,17 +180,23 @@ async function firstBoot(zh: boolean): Promise<void> {
     }
 }
 
-/** 恢复旧库，或由用户确认在上次引导留下的空目录中完成初始化。 */
-async function recoverUnavailable(zh: boolean, dir: string): Promise<boolean> {
+/** @param zh 系统语言。@param dir 需要重新选择的目录。@param protectedNotes 有工作区内容时保留原库。@returns 是否已选好可用目录。 */
+async function recoverUnavailable(zh: boolean, dir: string, protectedNotes = false): Promise<boolean> {
     app.focus(); // 同 firstBoot：无父窗口的弹窗在 mac 要先抢前台才可见
     for (;;) {
-        const canInitialize = existsSync(dir) && targetIsEmpty(dir);
+        const canInitialize = !protectedNotes && existsSync(dir) && targetIsEmpty(dir);
         const buttons = [zh ? "选择其他目录" : "Choose another folder", zh ? "退出" : "Quit"];
         if (canInitialize) buttons.push(zh ? "在此新建数据库" : "Create a new database here");
         const { response } = await dialog.showMessageBox({
             type: "warning",
             message: zh ? `数据目录不可用：${dir}` : `Data directory unavailable: ${dir}`,
-            detail: zh ? "目录不存在，或里面没有 mypage.db。" : "The folder is missing, or contains no mypage.db.",
+            detail: protectedNotes
+                ? zh
+                    ? "此目录含工作区笔记，原数据已保留。请选择其他已有数据目录，或退出后用支持工作区笔记的版本打开。"
+                    : "This folder contains workspace notes. Choose another existing data folder or quit and use a version that supports workspace notes. Your data is unchanged."
+                : zh
+                  ? "目录不存在，或里面没有 mypage.db。"
+                  : "The folder is missing, or contains no mypage.db.",
             buttons,
             cancelId: 1, // Esc = 退出：没有可用数据就无法继续
             noLink: true,

@@ -124,7 +124,8 @@ export const TOOLS: readonly ToolMeta[] = [
         nameKey: "tool.notebook.name",
         descKey: "tool.notebook.desc",
         Icon: NotebookTabs,
-        Component: lazy(() => import("./NotebookTool")),
+        // 笔记由独立窗口加载，不进入工作区停靠布局。
+        Component: null,
     },
     {
         id: "screenshot",

@@ -33,6 +33,11 @@ export function setApiPrompt(prompt: Prompt | null): void {
     apiPrompt = prompt;
 }
 
+/** @returns 当前待确认的接口草稿提示，供异步保存结束后核对是否多了新的草稿。 */
+export function currentApiPrompt() {
+    return apiPrompt;
+}
+
 /** 退出事件必须当场决定是否取消，数据目录迁移也要在复制数据库前完成确认。
  * @param action 引发确认的操作，供返回编辑时恢复界面。
  * @returns 没有未保存的接口，或用户明确选择放弃。

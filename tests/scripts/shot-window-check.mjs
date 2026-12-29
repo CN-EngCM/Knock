@@ -1,7 +1,7 @@
 // pnpm exec electron tests/scripts/shot-window-check.mjs，短暂显示测试窗口。只使用独立数据目录和合成图。
 import { app, BrowserWindow, clipboard, globalShortcut, nativeImage, screen, Tray, Menu } from "electron";
 import { strict as assert } from "node:assert";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,7 +9,9 @@ import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 
 const root = resolve(import.meta.dirname, "../..");
-const base = join(root, "test-output", "shot-windows");
+const parent = join(root, "test-output");
+mkdirSync(parent, { recursive: true });
+const base = mkdtempSync(join(parent, "shot-windows-"));
 const out = resolve(root, process.argv[2] || "out");
 process.env.APPDATA = process.env.XDG_CONFIG_HOME = process.env.HOME = base;
 const folder =

@@ -40,6 +40,7 @@ dialog.showErrorBox = (title, message) => {
 const errors = [],
     network = [];
 let opened = "";
+let blockEntry = false;
 shell.openPath = async (path) => {
     opened = path;
     return "";
@@ -54,7 +55,12 @@ app.on("web-contents-created", (_event, page) => {
     page.on("console-message", (event) => {
         if (event.level === "error") errors.push(event.message.slice(0, 240));
     });
-    page.session.webRequest.onBeforeRequest({ urls: ["https://*/*", "http://*/*"] }, (details, done) => {
+    page.session.webRequest.onBeforeRequest({ urls: ["https://*/*", "http://*/*", "file://*/*"] }, (details, done) => {
+        if (blockEntry && details.url.includes("/assets/notebook-") && details.url.endsWith(".js")) {
+            blockEntry = false;
+            return done({ cancel: true });
+        }
+        if (details.url.startsWith("file:")) return done({});
         if (devUrl && new URL(details.url).origin === devUrl) return done({});
         network.push(details.url.split("?")[0]);
         done({ cancel: true });
@@ -70,6 +76,7 @@ let slowId = 0,
     resume;
 let listCalls = 0,
     rejectList = false,
+    rejectMainList = false,
     rejectImage = false,
     rejectDeletion = false;
 /** @param id 需要模拟慢写的页面。 */
@@ -84,9 +91,11 @@ function finishSave() {
 }
 ipcMain.handle = (channel, handler) =>
     register(channel, (event, ...args) => {
-        if (channel === "notebookList") listCalls++;
+        const catalog = channel === "notebookList" && event.sender.getURL().endsWith("notebook.html");
+        if (catalog) listCalls++;
         if (
-            (channel === "notebookList" && rejectList) ||
+            (catalog && rejectList) ||
+            (!catalog && channel === "notebookList" && rejectMainList) ||
             (channel === "notebookFile" && rejectImage) ||
             (channel === "deleteWorkspace" && rejectDeletion)
         )
@@ -120,10 +129,12 @@ async function check() {
             ),
         "没有主窗口",
     );
-    const web = main.webContents;
+    let web = main.webContents;
+    let notebook;
+    const mainRun = (code) => main.webContents.executeJavaScript(code, true);
     if (web.isLoadingMainFrame()) await once(web, "did-finish-load");
     const run = (code) => web.executeJavaScript(code, true);
-    const api = (key, ...args) => run("window.knock.invoke(..." + JSON.stringify([key, ...args]) + ")");
+    const api = (key, ...args) => mainRun("window.knock.invoke(..." + JSON.stringify([key, ...args]) + ")");
     const find = (selector) => "document.querySelector(" + JSON.stringify(selector) + ")";
     const see = (selector) => until(() => run("!!" + find(selector)), selector);
     const click = async (selector) => {
@@ -141,9 +152,25 @@ async function check() {
         await done;
         await see("button[data-tool=notebook]");
     };
+    const bookWindows = () =>
+        BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().endsWith("notebook.html"));
     const openTool = async () => {
-        await click("button[data-tool=notebook]");
+        await mainRun(find("button[data-tool=notebook]") + ".click()");
+        notebook = await until(
+            () => bookWindows().find((w) => w.isVisible() && !w.isMinimized()),
+            "未打开独立笔记窗口",
+        );
+        web = notebook.webContents;
+        if (!web.debugger.isAttached()) {
+            web.debugger.attach("1.3");
+            await web.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+        }
         await see(".nb-root");
+        assert.equal(bookWindows().length, 1);
+        assert.equal(await mainRun("!!document.querySelector('.nb-root')"), false);
+        assert.equal(await run("typeof window.knock.openBook"), "undefined");
+        assert.equal(await run("typeof window.knock.hideWindow"), "undefined");
+        assert.equal(await run('window.knock.invoke("getDataDir").then(r=>r.error.kind)'), "unauthorized");
     };
     const key = async (key, modifiers = 0) => {
         for (const type of ["keyDown", "keyUp"])
@@ -151,7 +178,7 @@ async function check() {
                 type,
                 key,
                 modifiers,
-                windowsVirtualKeyCode: key === "Enter" ? 13 : key.toUpperCase().charCodeAt(0),
+                windowsVirtualKeyCode: key === "Escape" ? 27 : key === "Enter" ? 13 : key.toUpperCase().charCodeAt(0),
             });
     };
     const input = (text) => web.debugger.sendCommand("Input.insertText", { text });
@@ -172,20 +199,68 @@ async function check() {
     const disposable = (await api("createWorkspace", "删除演练", folder)).data.id;
     const scratch = (await api("getWorkspaces")).data.workspaces.find((w) => w.builtin).id;
     await api("setActiveWorkspace", ws);
+    assert.ok((await api("createItem", { kind: "command", title: "普通启动项", target: "echo sample" })).ok);
     await run('localStorage.setItem("mypage-lang","zh");window.knock.setPinned(true)');
     main.setSize(1250, 815);
     main.show();
     main.focus();
     await reload();
-    web.debugger.attach("1.3");
-    await web.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    if (!devUrl) {
+        blockEntry = true;
+        await mainRun(find("button[data-tool=notebook]") + ".click()");
+        await until(() => !blockEntry && !bookWindows().length, "入口失败后仍有隐藏窗口");
+        await until(() => mainRun('document.body.innerText.includes("笔记窗口加载失败")'), "未收到入口失败提示");
+    }
     await openTool();
+    notebook.setSize(1180, 780);
+    const notebookSize = notebook.getSize();
+    assert.equal(await run("document.title"), "敲敲 · 笔记");
+    assert.equal(await run("!!document.querySelector('aside [data-tool],.gan-dockview')"), false);
+    await screenshot("empty");
+    await click('[data-slot="titlebar"] [data-action="minimize"]');
+    await until(() => notebook.isMinimized(), "无法最小化");
+    const firstWindow = notebook.id;
+    await openTool();
+    assert.equal(notebook.id, firstWindow);
+    await mainRun('localStorage.setItem("mypage-lang","en");window.knock.setTheme("light")');
+    await until(
+        () => run('document.title==="Knock · Notebook" && !document.documentElement.classList.contains("dark")'),
+        "未同步语言或主题",
+    );
+    await mainRun('localStorage.setItem("mypage-lang","zh");window.knock.setTheme("dark")');
+    await until(
+        () => run('document.title==="敲敲 · 笔记" && document.documentElement.classList.contains("dark")'),
+        "未恢复语言或主题",
+    );
+    assert.ok(main.isVisible());
+    main.focus();
+    await until(() => main.isFocused(), "主窗口未激活");
+    await mainRun("window.knock.setPinned(false)");
+    await openTool();
+    await until(() => !main.isVisible(), "未钉住的主窗口没有收起");
+    await key("Escape");
+    await delay(250);
+    assert.ok(notebook.isVisible());
+    await mainRun("window.knock.setPinned(true)");
+    main.show();
+    const mainBounds = main.getBounds();
+    await click('[data-slot="titlebar"] [data-action="maximize"]');
+    await until(() => notebook.isMaximized(), "无法最大化");
+    await click('[data-slot="titlebar"] [data-action="close"]');
+    await until(() => notebook.isDestroyed(), "未释放空白笔记窗口");
+    await openTool();
+    await until(() => notebook.isMaximized(), "最大化状态未恢复");
+    await click('[data-slot="titlebar"] [data-action="maximize"]');
+    await until(() => !notebook.isMaximized(), "无法还原");
+    assert.deepEqual(notebook.getSize(), notebookSize);
+    assert.deepEqual(main.getBounds(), mainBounds);
+    console.log("通过 单窗唤起、最小化、主窗隐藏、Esc、独立记忆大小及最大化、主题语言同步和接口权限");
     assert.equal(await run('document.querySelectorAll("[data-create]").length'), 5);
     const current = ".nb-page[data-active=true]";
     const save = current + ' button[aria-label="保存"]';
-    const read = async (id) => (await api("notebookRead", ws, id)).data;
-    const versions = async (id) => (await api("notebookVersions", ws, id)).data;
-    const lookup = async (q) => (await api("notebookSearch", ws, q)).data;
+    const read = async (id) => (await api("notebookRead", id)).data;
+    const versions = async (id) => (await api("notebookVersions", id)).data;
+    const lookup = async (q) => (await api("notebookSearch", q)).data;
     const treeRow = (id) => '.nb-tree [id$="-' + id + '"][role=treeitem]';
     const open = async (id) => {
         await click(treeRow(id));
@@ -207,7 +282,7 @@ async function check() {
         await until(() => run("!" + find("[role=menuitem]")), "目录菜单未关闭");
     };
     const create = async (kind, title) =>
-        (await api("notebookChange", { workspaceId: ws, action: "create", parentId: null, kind, title })).data;
+        (await api("notebookChange", { action: "create", parentId: null, kind, title })).data;
     /** @param id 笔记标识。等待保存和卸载都完成。 */
     const closePage = async (id) => {
         await click(treeRow(id) + ' button[aria-label^="关闭笔记 "]');
@@ -219,6 +294,7 @@ async function check() {
         drawing = await create("drawing", "接线图"),
         pasted = await create("document", "附件接收页"),
         late = await create("document", "等待期间打开");
+    await see(treeRow(late));
     listCalls = 0;
     rejectList = true;
     await click("[data-create=document]");
@@ -244,6 +320,22 @@ async function check() {
     await delay(100);
     assert.deepEqual(await versions(doc), []);
     await run(find(current + " .ProseMirror") + ".focus()");
+    await mainRun('localStorage.setItem("mypage-lang","en")');
+    await until(
+        () =>
+            run(
+                `document.querySelector(".bn-has-placeholder")?.style.getPropertyValue("--bn-placeholder").includes("Enter")`,
+            ),
+        "已打开文档的占位符未切换为英文",
+    );
+    await mainRun('localStorage.setItem("mypage-lang","zh")');
+    await until(
+        () =>
+            run(
+                `document.title==="敲敲 · 笔记" && !document.querySelector(".bn-has-placeholder")?.style.getPropertyValue("--bn-placeholder").includes("Enter")`,
+            ),
+        "文档语言未还原",
+    );
     await input("产线温度 32 ");
     await input("@");
     await click(".bn-suggestion-menu [role=option]");
@@ -356,6 +448,12 @@ async function check() {
     await see('.nb-page[data-side="right"] .fg-toolbar');
     await open(doc);
     assert.equal(await run('document.querySelectorAll(".nb-page:not([data-side=hidden])").length'), 2);
+    await mainRun("window.knock.openBook(" + grid + ")");
+    await see(current + '[data-side="right"][data-page-id="' + grid + '"]');
+    await mainRun("window.knock.openBook(" + pasted + ")");
+    await see(current + '[data-side="left"][data-page-id="' + pasted + '"]');
+    await see('.nb-page[data-side="right"][data-page-id="' + grid + '"]');
+    await open(doc);
     await screenshot("split");
     await click('button[aria-label="合并分栏"]');
     await see('.nb-root[data-split="false"] .nb-page[data-side="left"][data-page-id="' + grid + '"]');
@@ -400,7 +498,6 @@ async function check() {
     assert.ok(
         (
             await api("notebookSave", {
-                workspaceId: ws,
                 id: drawing,
                 body: JSON.stringify({ version: 1, kind: "drawing", data: xml }),
                 text: "控制单元",
@@ -418,22 +515,48 @@ async function check() {
         );
         return child?.executeJavaScript(code);
     };
-    const point = await until(
-        () =>
-            inside(
-                '[...document.querySelectorAll(".geDiagramContainer div")].find(e=>!e.children.length&&e.innerText==="控制单元")?.getBoundingClientRect().toJSON()',
-            ),
-        "画板未显示",
-    );
+    /** @param label 当前图元文字。@param text 保持编辑状态的新文字。 */
+    async function editShape(label, text) {
+        await see(current + " iframe:not([inert])");
+        // 从隐藏标签切回来时，等子帧完成布局，避免双击落在旧位置。
+        await inside("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(()=>resolve(true))))");
+        const point = await until(
+            () =>
+                inside(`[...document.querySelectorAll(".geDiagramContainer div")]
+                .find(e=>!e.children.length && e.innerText===${JSON.stringify(label)} && e.getBoundingClientRect().width)
+                ?.getBoundingClientRect().toJSON()`),
+            "画板未显示 " + label,
+        );
+        const frame = await run(find(current + " iframe") + ".getBoundingClientRect().toJSON()");
+        await press(frame.x + point.x + point.width / 2, frame.y + point.y + point.height / 2, 2);
+        await until(() => inside("document.activeElement.isContentEditable"), "图形未进入编辑 " + label);
+        await key("a", 2);
+        await input(text);
+    }
+    await editShape("控制单元", "车间交流柜");
     assert.equal(await inside("typeof window.knock"), "undefined");
     assert.equal(await inside("isLocalStorage"), false);
     assert.equal(await inside("Editor.enableCustomLibraries"), false);
-    const frame = await run(find(current + " iframe") + ".getBoundingClientRect().toJSON()");
-    await press(frame.x + point.x + point.width / 2, frame.y + point.y + point.height / 2, 2);
-    await until(() => inside("document.activeElement.isContentEditable"), "图形未进入编辑");
-    await key("a", 2);
-    await input("车间交流柜");
-    await key("s", 2);
+    // 保持图元处于输入状态切换语言，确认重新加载的画板显示的是刚编辑的内容。
+    for (const [lang, label, add] of [
+        ["en", "File", "Add child"],
+        ["zh", "文件", "新增子节点"],
+    ]) {
+        await mainRun(`localStorage.setItem("mypage-lang","${lang}")`);
+        // 等宿主收到新页面的 load 回执，避免在导航中的旧子帧里执行脚本。
+        await see(current + ` iframe[src*="lang=${lang}"]:not([inert])`);
+        await until(
+            () =>
+                inside(`document.querySelector(".geMenubar")?.innerText.includes("${label}") &&
+            document.querySelector(".geDiagramContainer")?.innerText.includes("车间交流柜")`).catch(() => false),
+            "画板语言或最新图元文字丢失 " + lang,
+        );
+        assert.ok(await run(`document.querySelector(".context-menu")?.textContent.includes("${add}")`));
+    }
+    assert.ok((await read(drawing)).body.includes("车间交流柜"));
+    assert.deepEqual(await versions(drawing), []);
+    await click(save);
+    console.log("通过 文档、导图和画板跟随语言切换并保留输入");
     await until(async () => (await versions(drawing)).length === 1, "画板未手动保存");
     const saved = await read(drawing);
     assert.equal(saved.assets.length, 1);
@@ -467,12 +590,39 @@ async function check() {
         await run(find(current + " .ProseMirror") + ".focus()");
         await input(value);
     };
-    const rootSelector = '.nb-root[data-notebook="' + ws + '"]';
+    const rootSelector = ".nb-root";
+    const closeWindow = '[data-slot="titlebar"] [data-action="close"]';
+    // 等文档写入时，画板图元可能正在输入，主窗口也可能刚出现新的接口草稿。
+    delaySave(doc);
+    await typeDoc("等待时校验其他编辑器 ");
+    let newDraftAsked = false;
+    dialog.showMessageBoxSync = () => {
+        newDraftAsked = true;
+        return 0;
+    };
+    app.quit();
+    await Promise.race([
+        waiting.promise,
+        delay(3000).then(() => {
+            throw Error("没有等待文档保存");
+        }),
+    ]);
+    await open(drawing);
+    await editShape("车间交流柜", "慢写期间图元输入");
+    await mainRun("window.knock.setApiPrompt({title:'API',message:'新增草稿',cancel:'返回',discard:'放弃'})");
+    finishSave();
+    await until(() => newDraftAsked, "退出未确认新出现的 API 草稿");
+    await mainRun("window.knock.setApiPrompt(null)");
+    await until(() => run("!document.body.inert"), "取消退出未能恢复编辑");
+    assert.ok((await read(drawing)).body.includes("慢写期间图元输入"));
+    console.log("通过 退出等待期间保留画板输入和新增接口草稿");
+    await open(doc);
+
     // 目录里先打开的文档完成保存后，另一篇笔记仍在等磁盘。此时新输入不能被批量关闭丢弃。
     await open(grid);
     delaySave(grid);
     await chooseView("列表");
-    await click(".gan-tab-close");
+    await click(closeWindow);
     await Promise.race([
         waiting.promise,
         delay(3000).then(() => {
@@ -488,7 +638,7 @@ async function check() {
     console.log("通过 批量关闭等待期间的新输入保留并落库");
     delaySave(doc);
     await typeDoc("原页写入 ");
-    await click(".gan-tab-close");
+    await click(closeWindow);
     await Promise.race([
         waiting.promise,
         delay(3000).then(() => {
@@ -497,10 +647,10 @@ async function check() {
     ]);
     await open(late);
     await see(current + " .ProseMirror");
-    await typeDoc("关面板期间新开的文档");
+    await typeDoc("关窗期间新开的文档");
     await see(current + " [data-save=dirty]");
     finishSave();
-    await until(async () => (await lookup("关面板期间新开的文档")).includes(late), "新笔记输入丢失");
+    await until(async () => (await lookup("关窗期间新开的文档")).includes(late), "新笔记输入丢失");
     await see(rootSelector);
     await closePage(late);
     await open(doc);
@@ -518,7 +668,7 @@ async function check() {
     await typeDoc("保留草稿 ");
     await see(treeRow(doc) + ' [aria-label="待保存"]');
     await failing(() => treeAction(doc, "关闭笔记"), "关闭笔记未等待保存");
-    await failing(() => click(".gan-tab-close"), "关闭笔记面板未等待保存");
+    await failing(() => click(closeWindow), "关闭笔记窗口未等待保存");
     const destination = join(base, "blocked");
     await failing(async () => assert.equal((await api("changeDataDir", destination)).ok, false), "迁移未等待保存");
     assert.equal(existsSync(destination), false);
@@ -526,11 +676,19 @@ async function check() {
     rejectId = 0;
     await click(current + ' button[aria-label="重试保存"]');
     await until(async () => (await lookup("保留草稿")).includes(doc), "重试失败");
-    console.log("通过 写入失败阻止关页、关闭面板、迁移和退出，恢复后可重试");
+    console.log("通过 写入失败阻止关页、关闭窗口、迁移和退出，恢复后可重试");
 
-    await click(".gan-tab-close");
-    await until(() => run("!" + find(rootSelector)), "保存后仍不能关闭面板");
+    db.exec(`CREATE TRIGGER fail_geometry BEFORE INSERT ON settings WHEN NEW.key='notebook_window_state'
+        BEGIN SELECT RAISE(FAIL,'模拟窗口位置写入失败'); END;`);
+    await typeDoc("位置异常也要保存 ");
+    await click(closeWindow);
+    await until(() => notebook.isDestroyed(), "保存后仍不能关闭窗口");
+    db.exec("DROP TRIGGER fail_geometry");
+    assert.ok((await read(doc)).body.includes("位置异常也要保存"));
+    console.log("通过 窗口位置写入失败时先保存正文");
     await openTool();
+    assert.notEqual(notebook.id, firstWindow);
+    assert.deepEqual(notebook.getSize(), notebookSize);
     assert.equal(await run('document.querySelectorAll(".nb-page").length'), 0);
     await open(doc);
     await until(() => run(find(current + " .ProseMirror") + '?.innerText.includes("保留草稿")'), "文档未重开");
@@ -552,7 +710,7 @@ async function check() {
     assert.deepEqual((await read(pasted)).inline, [sheet]);
     assert.deepEqual((await read(pasted)).assets, [attachment]);
     const firstVersion = (await versions(pasted))[0];
-    assert.deepEqual((await api("notebookRead", ws, pasted, firstVersion.id)).data.assets, [attachment]);
+    assert.deepEqual((await api("notebookRead", pasted, firstVersion.id)).data.assets, [attachment]);
     await closePage(pasted);
     await open(pasted);
     await click(current + ' [data-content-type="file"]');
@@ -591,7 +749,7 @@ async function check() {
     await until(() => run(find(current + " .ProseMirror") + "?.isContentEditable"), "恢复后不可编辑");
     rejectImage = false;
     await closePage(pasted);
-    console.log("通过 同区附件粘贴、登记、重开及缺图时恢复历史");
+    console.log("通过 笔记附件粘贴、登记、重开及缺图时恢复历史");
     await open(grid);
     await until(() => run(find(".nb-table-bar") + '?.innerText.includes("第二张表")'), "数据表未恢复");
     await click(".nb-table-bar button");
@@ -625,62 +783,217 @@ async function check() {
     assert.equal((await read(sheet)).body, savedSheet.body);
     console.log("通过 空闲表格重建、已操作的表格保留实例");
 
-    const switchWorkspace = async (name) => {
-        await run(
+    // 切区与删除工作区不接管独立窗口中的草稿。
+    const switchWorkspace = async (name, id) => {
+        await mainRun(
             'Array.from(document.querySelectorAll("aside button")).find(b=>b.innerText.startsWith(' +
                 JSON.stringify(name) +
                 ")).click()",
         );
-        await delay(200);
+        await until(async () => (await api("getWorkspaces")).data.activeId === id, "没有切换到" + name);
     };
-    await switchWorkspace("删除演练");
-    await openTool();
-    const drop = '.nb-root[data-notebook="' + disposable + '"]';
-    await click(drop + " [data-create=document]");
-    await pasteBlocks(drop);
-    const copyId = Number(await run(find(drop + " .nb-page") + ".dataset.pageId"));
-    await click(drop + ' button[aria-label="保存"]');
-    const readCopy = async () => (await api("notebookRead", disposable, copyId)).data;
-    await until(async () => (await readCopy()).revision > 0, "外区引用阻止保存");
-    const copied = await readCopy();
-    assert.deepEqual(copied.inline, []);
-    assert.deepEqual(copied.assets, []);
-    assert.ok(copied.body.includes("@原料清单") && copied.body.includes("规格.txt"));
-    await run(find(drop + " .ProseMirror") + ".focus()");
-    rejectId = copyId;
-    await input("删除失败也保留草稿");
-    await see(drop + " [data-save=error]");
-    const deleteZone = async () => {
-        await run(`Array.from(document.querySelectorAll("aside button")).find(b=>b.innerText.startsWith("删除演练"))
-            .dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:80,clientY:180}))`);
-        await see("[role=menuitem]");
-        await run(
-            'Array.from(document.querySelectorAll("[role=menuitem]")).find(e=>e.innerText.trim()==="删除").click()',
+    // 右键实际勾选同一笔记的三个入口，检查窗口间的双向刷新。
+    const sidebarRows = "aside [role=listbox] [role=option]";
+    const pinned = (selector, title) =>
+        "Array.from(document.querySelectorAll(" +
+        JSON.stringify(selector) +
+        ")).find(e=>e.innerText.trim()===" +
+        JSON.stringify(title) +
+        ")";
+    const toolbar = "[role=toolbar] button";
+    const pinTitle = "等待期间打开";
+    await run(
+        find(treeRow(late)) +
+            '.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:180,clientY:290}))',
+    );
+    await click("[data-slot=context-menu-sub-trigger]");
+    await see("[role=menuitemcheckbox]");
+    const targetLabels = await run(
+        'Array.from(document.querySelectorAll("[role=menuitemcheckbox]"), e=>e.innerText.trim())',
+    );
+    assert.deepEqual(targetLabels, ["左侧快捷启动", "工程核对", "删除演练"]);
+    for (const label of targetLabels) {
+        const target = pinned("[role=menuitemcheckbox]", label);
+        await run(target + ".click()");
+        await until(() => run(target + '?.getAttribute("aria-checked")==="true"'), "固定失败 " + label);
+    }
+    await screenshot("pin-menu");
+    await key("Escape");
+    await key("Escape");
+    await until(() => run('!document.querySelector("[role=menu]")'), "多选菜单未关闭");
+    const inSidebar = pinned(sidebarRows, pinTitle);
+    const inToolbar = pinned(toolbar, pinTitle);
+    await until(() => mainRun("!!" + inSidebar + " && !!" + inToolbar), "未同步主窗两处入口");
+    main.show();
+    main.focus();
+    await delay(180);
+    writeFileSync(join(base, "shortcuts.png"), (await main.webContents.capturePage()).toPNG());
+    await api("notebookChange", { action: "pin", id: sheet, workspaceId: null, value: true });
+    const rename = (id, title) => api("notebookChange", { action: "rename", id, title });
+    const retryCatalog = 'aside [role=alert] button[aria-label*="笔记目录读取失败"]';
+    rejectMainList = true;
+    await rename(late, "验证重试");
+    await until(() => mainRun("!!" + find(retryCatalog)), "主窗口没有重试入口");
+    assert.ok(await mainRun("!!" + inSidebar));
+    rejectMainList = false;
+    await mainRun(find(retryCatalog) + ".click()");
+    await until(() => mainRun("!!" + pinned(sidebarRows, "验证重试")), "重试未恢复主窗目录");
+    rejectMainList = true;
+    await rename(late, pinTitle);
+    await until(() => mainRun("!!" + find(retryCatalog)), "主窗口没有再次提示");
+    rejectMainList = false;
+    main.hide();
+    main.show();
+    main.focus();
+    await until(() => mainRun("!!" + inSidebar + " && !" + find(retryCatalog)), "唤起主窗口未自动恢复目录");
+    console.log("通过 主窗口目录读失败后保留列表，支持手动重试和唤起重试");
+    await rename(sheet, "01 原料清单");
+    await rename(late, "02 等待期间打开");
+    const titles = () =>
+        mainRun("Array.from(document.querySelectorAll(" + JSON.stringify(sidebarRows) + "),e=>e.innerText.trim())");
+    await until(
+        async () => (await titles()).join() === "01 原料清单,02 等待期间打开,普通启动项",
+        "侧栏没有按标题排序或固定项覆盖了普通条目",
+    );
+    await until(() => mainRun("!!" + pinned(toolbar, "02 等待期间打开")), "工作区标题未同步");
+    await mainRun('document.querySelector("button[aria-label=收起侧栏]").click()');
+    const collapsed = 'aside [role=listbox] [role=option][aria-label="02 等待期间打开"]';
+    await until(() => mainRun("!!" + find(collapsed)), "收起后缺少可访问标题");
+    const launcherKey = (key) =>
+        mainRun(
+            'document.querySelector("aside [role=listbox]").dispatchEvent(new KeyboardEvent("keydown",{key:' +
+                JSON.stringify(key) +
+                ",bubbles:true,cancelable:true}))",
         );
-        await see("[role=alertdialog]");
-        assert.ok(await run(find("[role=alertdialog]") + '.innerText.includes("永久删除 1 篇笔记")'));
-        await click('[data-slot="alert-dialog-action"]');
-        await until(() => run("!" + find("[role=alertdialog]")), "工作区确认框未关闭");
+    await mainRun('document.querySelector("aside [role=listbox]").focus()');
+    await launcherKey("Home");
+    await launcherKey("ArrowDown");
+    await until(() => mainRun(find(collapsed) + '.getAttribute("aria-selected")==="true"'), "不能用键盘选中笔记");
+    await launcherKey("Enter");
+    await see(current + '[data-page-id="' + late + '"]');
+    await mainRun('document.querySelector("button[aria-label=展开侧栏]").click()');
+    await rename(sheet, "原料清单");
+    await rename(late, pinTitle);
+    await api("notebookChange", { action: "pin", id: sheet, workspaceId: null, value: false });
+    await until(() => mainRun("!!" + inSidebar + " && !!" + inToolbar), "重命名后快捷入口未恢复");
+    await open(sheet);
+    console.log("通过 左栏笔记按标题置前、改名同步、折叠键盘打开和同编号普通条目共存");
+    await mainRun(inSidebar + ".click()");
+    await see(current + '[data-page-id="' + late + '"]');
+    assert.equal(bookWindows().length, 1);
+    await open(doc);
+    await treeAction(late, "在右侧打开");
+    await see('.nb-page[data-side="right"] .ProseMirror');
+    await web.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await run('document.querySelector(".nb-page[data-side=left] .ProseMirror").focus()');
+    await see(current + '[data-side="left"]');
+    main.focus();
+    await until(() => main.isFocused(), "快捷栏未获得焦点");
+    const before = await read(doc);
+    const rightVersions = (await versions(late)).length;
+    await mainRun(inSidebar + ".click()");
+    await until(
+        () => run(`document.hasFocus() && document.activeElement.closest(".nb-page")?.dataset.pageId==="${late}"`),
+        "实际焦点没有进入右栏",
+    );
+    await input("仅右栏接收 ");
+    await key("s", 2);
+    await until(async () => (await versions(late)).length === rightVersions + 1, "Ctrl+S 未保存右栏");
+    assert.ok((await read(late)).body.includes("仅右栏接收"));
+    assert.equal((await read(doc)).body, before.body);
+    await web.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await click('button[aria-label="合并分栏"]');
+    console.log("通过 固定入口选中右栏，键入和 Ctrl+S 仅作用于右栏");
+    await switchWorkspace("删除演练", disposable);
+    await until(() => mainRun("!!" + inToolbar), "没有在第二个工作区固定");
+    await open(doc);
+    await mainRun(inToolbar + ".click()");
+    await see(current + '[data-page-id="' + late + '"]');
+    await mainRun(
+        inToolbar +
+            '.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:365,clientY:90}))',
+    );
+    const unpin = pinned("[role=menuitem]", "取消固定");
+    await until(() => mainRun("!!" + unpin), "工作区未提供取消固定");
+    await mainRun(unpin + ".click()");
+    await until(() => mainRun("!" + inToolbar + " && !!" + inSidebar), "取消工作区固定影响其他入口");
+    const pins = async () => (await api("notebookList")).data.rows.find((n) => n.id === late).pins;
+    assert.deepEqual(new Set(await pins()), new Set([null, ws]));
+    await switchWorkspace("临时工作区", scratch);
+    await until(() => mainRun("!!" + inSidebar), "临时工作区未显示全局入口");
+    await open(sheet);
+    main.focus();
+    await until(() => mainRun("document.hasFocus() && !document.querySelector('[role=menu]')"), "主窗口未获得焦点");
+    await mainRun(`(()=>{const input=document.querySelector("header input[role=combobox]");input.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"等待期间");
+        input.dispatchEvent(new Event("input",{bubbles:true}))})()`);
+    const results = '[data-search-candidate][aria-label*="等待期间打开"]';
+    await until(() => mainRun("!!" + find(results)), "临时工作区未查到全局笔记");
+    assert.equal(await mainRun("document.querySelectorAll(" + JSON.stringify(results) + ").length"), 1);
+    await mainRun(
+        "Promise.all(document.getAnimations().filter(a=>a.effect.getTiming().iterations !== Infinity).map(a=>a.finished.catch(()=>{}))).then(()=>true)",
+    );
+    writeFileSync(join(base, "search.png"), (await main.webContents.capturePage()).toPNG());
+    await mainRun(find(results) + ".click()");
+    await see(current + '[data-page-id="' + late + '"]');
+    await mainRun(
+        inSidebar +
+            '.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:95,clientY:320}))',
+    );
+    await until(() => mainRun("!!" + unpin), "左侧未提供取消固定");
+    assert.deepEqual(await mainRun('Array.from(document.querySelectorAll("[role=menuitem]"), e=>e.innerText.trim())'), [
+        "打开",
+        "取消固定",
+    ]);
+    await mainRun(unpin + ".click()");
+    await until(() => mainRun("!" + inSidebar), "仍显示取消固定的左侧入口");
+    assert.deepEqual(await pins(), [ws]);
+    await switchWorkspace("工程核对", ws);
+    await until(() => mainRun("!!" + inToolbar), "取消左侧固定影响工作区入口");
+    console.log("通过 多处勾选固定、跨区唯一搜索、两个快捷栏单独取消及打开定位");
+    const pinTo = (workspaceId) => api("notebookChange", { id: late, action: "pin", workspaceId, value: true });
+    await pinTo(disposable);
+    await pinTo(null);
+    rejectId = late;
+    await typeDoc("删区保留笔记 ");
+    await see(current + " [data-save=error]");
+    const deleteZone = async () => {
+        await mainRun(`Array.from(document.querySelectorAll("aside button")).find(b=>b.innerText.startsWith("删除演练"))
+            .dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:80,clientY:180}))`);
+        const del = pinned("[role=menuitem]", "删除");
+        await until(() => mainRun("!!" + del), "未找到删除工作区");
+        await mainRun(del + ".click()");
+        await until(() => mainRun("!!" + find("[role=alertdialog]")), "未打开工作区确认框");
+        assert.equal(await mainRun(find("[role=alertdialog]") + '.innerText.includes("永久删除 1 篇笔记")'), false);
+        await mainRun(find('[data-slot="alert-dialog-action"]') + ".click()");
+        await until(() => mainRun("!" + find("[role=alertdialog]")), "工作区确认框未关闭");
     };
     rejectDeletion = true;
     await deleteZone();
-    assert.ok(await run(find(drop + " .ProseMirror") + '.innerText.includes("删除失败也保留草稿")'));
+    assert.equal((await pins()).length, 3);
     rejectDeletion = false;
     await deleteZone();
-    await until(() => run("!" + find(drop)), "无法确认删除含不可写草稿的工作区");
+    await until(async () => (await pins()).length === 2, "删区没有清理本区固定");
+    assert.ok(await run(find(current + " .ProseMirror") + '.innerText.includes("删区保留笔记")'));
     rejectId = 0;
-    console.log("通过 跨区粘贴引用降级和永久删除前的失败保护");
-    await switchWorkspace("临时工作区");
+    await click(current + ' button[aria-label="重试保存"]');
+    await until(async () => (await lookup("删区保留笔记")).includes(late), "删区后草稿无法保存");
+    await treeAction(late, "移到回收站");
+    await click('[data-slot="alert-dialog-action"]');
+    await until(() => mainRun("!" + inSidebar + " && !" + inToolbar), "移到回收站仍有固定入口");
+    assert.deepEqual(await pins(), []);
+    assert.equal((await api("notebookChange", { action: "restore", id: late })).ok, true);
+    assert.deepEqual(await pins(), []);
+    await see(treeRow(late));
+    await open(sheet);
+    console.log("通过 删除工作区保留未保存草稿，回收站清理所有固定且还原后不重复出现");
+    await switchWorkspace("临时工作区", scratch);
     await openTool();
-    const temp = '.nb-root[data-notebook="' + scratch + '"]';
-    await click(temp + " [data-create=document]");
-    await see(temp + " .ProseMirror");
-    assert.equal(await run(find(temp) + " .innerText.includes('原料清单')"), false);
-    const tempId = Number(await run(find(temp + " .nb-page") + ".dataset.pageId"));
-    await switchWorkspace("工程核对");
+    await see(current + '[data-page-id="' + sheet + '"]');
+    await switchWorkspace("工程核对", ws);
     await open(doc);
     delaySave(doc);
-    await typeDoc("跨区退出等待 ");
+    await typeDoc("退出等待 ");
     let lost = false;
     const preventQuit = (event) => {
         event.preventDefault();
@@ -694,44 +1007,16 @@ async function check() {
             throw Error("未等到退出时的写入");
         }),
     ]);
-    await switchWorkspace("临时工作区");
-    await run(find(temp + " .ProseMirror") + ".focus()");
-    await input("等待期间的跨区输入 ");
-    await see(temp + " [data-save=dirty]");
+    await switchWorkspace("临时工作区", scratch);
+    await open(late);
+    await typeDoc("等待期间的跨区输入 ");
+    await see(current + " [data-save=dirty]");
     finishSave();
-    await until(
-        async () => lost || (await api("notebookRead", scratch, tempId)).data.body.includes("跨区输入"),
-        "跨区退出漏存",
-    );
+    await until(async () => lost || (await read(late)).body.includes("跨区输入"), "跨区退出漏存");
     assert.equal(lost, false);
     app.removeListener("will-quit", preventQuit);
-    await switchWorkspace("工程核对");
-    await open(sheet);
-    await switchWorkspace("临时工作区");
-    console.log("通过 退出等待时复查其他工作区新增的输入");
-    await run(find(temp + " .ProseMirror") + ".focus()");
-    await input("仅在临时区中");
-    // 只缩短临时工作区倒计时，正文的一秒自动保存间隔不变。
-    await run(
-        "(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>timer(fn,ms>=300000?230:ms,...args)})()",
-    );
-    rejectId = Number(await run(find(temp + " .nb-page") + ".dataset.pageId"));
-    const before = denied;
-    await switchWorkspace("工程核对");
-    await until(() => denied > before, "临时区未触发保存");
-    await see(temp + ' [data-save="error"]');
-    assert.ok(await run(find(temp + " .ProseMirror") + '.textContent.includes("仅在临时区中")'));
-    rejectId = 0;
-    await switchWorkspace("临时工作区");
-    await click(temp + ' button[aria-label="重试保存"]');
-    await until(async () => (await api("notebookSearch", scratch, "仅在临时区中")).data.length === 1, "临时区未保存");
-    await switchWorkspace("工程核对");
-    await until(() => run("!" + find(temp)), "重试后临时区面板未自动关闭");
-    assert.deepEqual(await lookup("仅在临时区中"), []);
-    assert.equal(await run(find(rootSelector + " " + current) + ".dataset.pageId"), String(sheet));
-    assert.equal(await run("document.querySelectorAll(" + JSON.stringify(rootSelector + " .nb-page") + ").length"), 4);
-    await see(rootSelector + " " + treeRow(sheet) + ' [aria-current="page"]');
-    console.log("通过 工作区切换保留已打开的笔记、临时区自动关闭失败保护和重试");
+    await switchWorkspace("工程核对", ws);
+    console.log("通过 退出等待期间切换工作区、新开笔记保留输入");
     await open(doc);
     await typeDoc("退出保护 ");
     let quitting = false;
@@ -739,11 +1024,23 @@ async function check() {
         event.preventDefault();
         quitting = true;
     });
+    await mainRun("window.knock.setApiPrompt({title:'API',message:'退出确认',cancel:'返回',discard:'放弃'})");
+    let confirmations = 0;
+    dialog.showMessageBoxSync = () => {
+        confirmations++;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+        return 1;
+    };
+    await run(`setTimeout(() => {
+        document.querySelector(".nb-page[data-active=true] .ProseMirror").focus();
+        document.execCommand("insertText",false,"确认期间输入");
+    }, 140);true`);
     app.quit();
     app.quit();
     await until(() => quitting, "保存成功后未继续退出");
     const last = db.prepare("SELECT plain FROM notebook_content WHERE node_id=? AND archived=0").get(doc);
-    assert.ok(last.plain.includes("退出保护"));
+    assert.equal(confirmations, 1);
+    assert.ok(last.plain.includes("退出保护") && last.plain.includes("确认期间输入"));
     db.close();
     console.log("通过 退出时保护尚未自动保存的输入");
     console.log("隔离检查结果", base);
@@ -754,6 +1051,10 @@ check()
     .then(() => app.exit(0))
     .catch(async (error) => {
         console.error(error, errors, network, base);
+        const launcher = BrowserWindow.getAllWindows().find(
+            (w) => !w.webContents.getURL().endsWith("notebook.html"),
+        )?.webContents;
+        if (launcher) writeFileSync(join(base, "main-failure.png"), (await launcher.capturePage()).toPNG());
         const contents = BrowserWindow.getAllWindows()[0]?.webContents;
         if (contents && !contents.isDestroyed()) {
             console.error(await contents.executeJavaScript("document.body.innerText.slice(-350)").catch(() => ""));

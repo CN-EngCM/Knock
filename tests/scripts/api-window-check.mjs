@@ -2,7 +2,7 @@
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, safeStorage } from "electron";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,7 +11,9 @@ import Database from "better-sqlite3";
 
 const root = resolve(import.meta.dirname, "../..");
 const out = resolve(root, process.argv[2] || "out");
-const base = join(root, "test-output", "api-windows");
+const parent = join(root, "test-output");
+mkdirSync(parent, { recursive: true });
+const base = mkdtempSync(join(parent, "api-windows-"));
 process.env.APPDATA = process.env.XDG_CONFIG_HOME = process.env.HOME = base;
 const folder =
     process.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Knock") : join(base, "Knock");
@@ -39,6 +41,17 @@ async function until(read, label) {
 
 /** @returns 检查草稿是否保留，以及退出时最后一次树操作是否已提交。 */
 async function check() {
+    const holding = Promise.withResolvers();
+    let savingNote = false;
+    const register = ipcMain.handle.bind(ipcMain);
+    ipcMain.handle = (channel, handler) =>
+        register(channel, (event, ...args) => {
+            if (channel === "notebookSave") {
+                savingNote = true;
+                return holding.promise.then(() => handler(event, ...args));
+            }
+            return handler(event, ...args);
+        });
     await import(pathToFileURL(join(out, "main", "index.js")).href);
     const main = await until(
         () => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith("index.html")),
@@ -91,6 +104,38 @@ async function check() {
     assert.equal(await run(`${address}?.value`), draft);
     console.log("通过 删除工作区失败后保留 API 面板和草稿");
 
+    const note = (
+        await invoke("notebookChange", { action: "create", title: "等待写入", kind: "document", parentId: null })
+    ).data;
+    await run(`window.knock.openBook(${note})`);
+    const book = await until(
+        () =>
+            BrowserWindow.getAllWindows().find(
+                (w) => w.webContents.getURL().endsWith("notebook.html") && w.isVisible(),
+            ),
+        "未打开独立笔记",
+    );
+    const edit = (code) => book.webContents.executeJavaScript(code, true);
+    await until(() => edit('!!document.querySelector(".ProseMirror")'), "文档未加载");
+    await edit('document.querySelector(".ProseMirror").focus();document.execCommand("insertText", false, "笔记写入")');
+    let choices = 0;
+    dialog.showMessageBoxSync = () => (++choices === 1 ? 1 : 0);
+    const noExit = (event) => event.preventDefault();
+    app.on("will-quit", noExit);
+    app.quit();
+    await until(() => savingNote, "没有等待笔记写入");
+    assert.equal(choices, 1);
+    const changedDraft = draft + "-new";
+    await fill(changedDraft);
+    await until(() => run(`${address}?.value===${JSON.stringify(changedDraft)}`), "同一草稿未收到输入");
+    holding.resolve();
+    await until(() => choices === 2, "同一草稿有新增输入时未重新确认");
+    await until(() => edit("!document.body.inert"), "取消退出后笔记仍不可编辑");
+    assert.equal(await run(`${address}?.value`), changedDraft);
+    app.removeListener("will-quit", noExit);
+    book.close();
+    await until(() => book.isDestroyed(), "笔记窗口未正常关闭");
+    console.log("通过 等待笔记保存期间继续修改同一接口，重新确认并保留新输入");
     await fill("");
     await until(() => run('!document.querySelector(".api-dirty")'), "未清除空草稿");
     const encrypt = safeStorage.encryptStringAsync.bind(safeStorage);
