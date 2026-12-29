@@ -21,7 +21,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tree, type TreeNode, type TreeHandle } from "@/components/ui/tree";
 import { Toolbar, ToolbarGroup, ToolbarSearch } from "@/components/ui/toolbar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
     ContextMenu,
     ContextMenuTrigger,
@@ -393,18 +392,13 @@ export function Directory({
                                             return (
                                                 <>
                                                     <Icon className={"nb-symbol nb-" + n.kind} />
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            <span
-                                                                className="flex-1 truncate aria-[current=page]:font-medium"
-                                                                data-book-row={n.id}
-                                                                aria-current={active === n.id ? "page" : undefined}
-                                                            >
-                                                                {n.title}
-                                                            </span>
-                                                        </TooltipTrigger>
-                                                        <TooltipContent>{n.title}</TooltipContent>
-                                                    </Tooltip>
+                                                    <span
+                                                        className="flex-1 truncate aria-[current=page]:font-medium"
+                                                        data-book-row={n.id}
+                                                        aria-current={active === n.id ? "page" : undefined}
+                                                    >
+                                                        {n.title}
+                                                    </span>
                                                     {n.pins.length > 0 && (
                                                         <Pin className="size-3 text-muted-foreground" />
                                                     )}
@@ -418,11 +412,10 @@ export function Directory({
                                                         />
                                                     )}
                                                     {openIds.includes(n.id) && (
-                                                        <TipButton
+                                                        <Button
                                                             variant="ghost"
                                                             size="icon-xs"
                                                             className="hidden text-muted-foreground group-hover/tree-row:inline-flex"
-                                                            label={t("book.close")}
                                                             aria-label={t("book.close") + " " + n.title}
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
@@ -430,7 +423,7 @@ export function Directory({
                                                             }}
                                                         >
                                                             <X />
-                                                        </TipButton>
+                                                        </Button>
                                                     )}
                                                 </>
                                             );

@@ -203,7 +203,7 @@ export default function DataTable({ data, files, instance, readOnly, connect, ch
         return {
             id: "knock." + instance + "." + table.id,
             locale: lang === "zh" ? gridZh : defaultLocale,
-            theme: { "--fg-font": "Outfit,system-ui,sans-serif" },
+            theme: { "--fg-font": "var(--font-sans)" },
             // 视图属于笔记快照，浏览器缓存不能覆盖刚恢复的历史版本。
             storage: { get: () => undefined, set: () => {} },
             properties,

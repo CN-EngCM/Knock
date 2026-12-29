@@ -171,6 +171,7 @@ async function check() {
         assert.equal(await run("typeof window.knock.openBook"), "undefined");
         assert.equal(await run("typeof window.knock.hideWindow"), "undefined");
         assert.equal(await run('window.knock.invoke("getDataDir").then(r=>r.error.kind)'), "unauthorized");
+        assert.equal(await run('window.knock.invoke("setFontConfig",{}).then(r=>r.error.kind)'), "unauthorized");
     };
     const key = async (key, modifiers = 0) => {
         for (const type of ["keyDown", "keyUp"])
@@ -248,7 +249,10 @@ async function check() {
     await until(() => notebook.isMaximized(), "无法最大化");
     await click('[data-slot="titlebar"] [data-action="close"]');
     await until(() => notebook.isDestroyed(), "未释放空白笔记窗口");
+    assert.ok((await api("setFontConfig", { uiFont: "Arial", monoFont: "Consolas" })).ok);
     await openTool();
+    const fontOf = (selector) => run("getComputedStyle(" + find(selector) + ").fontFamily");
+    await until(async () => (await fontOf(".nb-nav")).startsWith("Arial"), "开窗未应用界面字体");
     await until(() => notebook.isMaximized(), "最大化状态未恢复");
     await click('[data-slot="titlebar"] [data-action="maximize"]');
     await until(() => !notebook.isMaximized(), "无法还原");
@@ -266,6 +270,11 @@ async function check() {
         await click(treeRow(id));
         await see(current + '[data-page-id="' + id + '"]');
         await see(treeRow(id) + ' [aria-current="page"]');
+        assert.equal(
+            await run(find(current + " .nb-heading .nb-symbol") + ".getAttribute('class')"),
+            await run(find(treeRow(id) + " .nb-symbol") + ".getAttribute('class')"),
+            "正文标题与目录的笔记图标不一致",
+        );
     };
     /** @param id 目录项标识。@param label 要执行的右键操作。 */
     const treeAction = async (id, label) => {
@@ -305,6 +314,28 @@ async function check() {
     await see(current + " .ProseMirror");
     assert.equal(listCalls, 2);
     await until(() => run('document.activeElement.matches(".ProseMirror")'), "新建文档未获得焦点");
+    for (const selector of [".nb-tree [data-book-row]", ".nb-heading", ".bn-editor"]) {
+        assert.ok((await fontOf(selector)).startsWith("Arial"), selector + " 未跟随界面字体");
+    }
+    assert.ok(
+        await run(
+            'getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim().startsWith("Consolas")',
+        ),
+    );
+    assert.ok((await api("setFontConfig", { uiFont: "", monoFont: "" })).ok);
+    await until(async () => (await fontOf(".bn-editor")).startsWith("Outfit"), "正文未即时恢复默认字体");
+    assert.ok(
+        await run(`(() => {
+            const page = document.querySelector(".nb-doc-sheet");
+            const editor = page.querySelector(".bn-editor");
+            const viewport = document.querySelector(".nb-doc-scroll").getBoundingClientRect();
+            return page.querySelector(".nb-doc-title").textContent === document.querySelector(".nb-heading").textContent
+                && editor.isContentEditable && !editor.textContent
+                && editor.getBoundingClientRect().bottom >= viewport.bottom - 1
+                && !document.querySelector(".nb-outline");
+        })()`),
+        "空白文档应显示笔记名，标题下方可直接编辑，正文中没有额外内容",
+    );
     const doc = Number(await run(find(current) + ".dataset.pageId"));
     assert.equal(await run('document.querySelector(".nb-work > [role=toolbar]") === null'), true);
     assert.equal(
@@ -313,8 +344,17 @@ async function check() {
         ),
         true,
     );
-    await click('button[aria-label="收起目录"]');
-    await click('button[aria-label="展开目录"]');
+    await see(current + " .nb-page-title > .nb-heading:first-child");
+    const fullWidth = current + ' button[aria-label="全宽"]';
+    const pageWidth = () => run(find(current + " .nb-doc-sheet") + ".clientWidth");
+    const centeredWidth = await pageWidth();
+    await click(fullWidth);
+    await see(fullWidth + '[aria-pressed="true"]');
+    assert.ok((await pageWidth()) > centeredWidth, "全宽未扩大正文区域");
+    await click(fullWidth);
+    await see(fullWidth + '[aria-pressed="false"]');
+    assert.equal(await pageWidth(), centeredWidth);
+    await see(".nb-nav + .nb-divider");
     await see(treeRow(doc) + ' [aria-current="page"]');
     await click(save);
     await delay(100);
@@ -324,15 +364,17 @@ async function check() {
     await until(
         () =>
             run(
-                `document.querySelector(".bn-has-placeholder")?.style.getPropertyValue("--bn-placeholder").includes("Enter")`,
+                `document.querySelector(".bn-has-placeholder")?.style.getPropertyValue("--bn-placeholder").includes("Enter")
+                && !!document.querySelector('.nb-doc-bar button[aria-label="Bold"]')`,
             ),
-        "已打开文档的占位符未切换为英文",
+        "已打开文档的占位符或格式工具栏未切换为英文",
     );
     await mainRun('localStorage.setItem("mypage-lang","zh")');
     await until(
         () =>
             run(
-                `document.title==="敲敲 · 笔记" && !document.querySelector(".bn-has-placeholder")?.style.getPropertyValue("--bn-placeholder").includes("Enter")`,
+                `document.title==="敲敲 · 笔记" && !document.querySelector(".bn-has-placeholder")?.style.getPropertyValue("--bn-placeholder").includes("Enter")
+                && !!document.querySelector('.nb-doc-bar button[aria-label="加粗"]')`,
             ),
         "文档语言未还原",
     );

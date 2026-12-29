@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { PanelLeftOpen, PanelLeftClose, PanelRightClose, RotateCw } from "lucide-react";
+import { RotateCw } from "lucide-react";
 import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
@@ -7,7 +7,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { ConfirmDialog } from "@/components/dialogs/ConfirmDialog";
 import { useToastManager } from "@/components/ui/toast";
 import { useI18n } from "@/i18n/useI18n";
-import { TipButton } from "./TipButton";
 import { Directory } from "./notebook/Directory";
 import { NotePage, type PageControls } from "./notebook/NotePage";
 import { noteIcons, noteKinds, useNotebookIndex, ancestors, type BookEntry, type BookKind } from "./notebook/catalog";
@@ -36,7 +35,6 @@ export default function NotebookTool() {
     const [selected, select] = useState<number | null>(null);
     const [naming, rename] = useState<number | null>(null);
     const [deleting, trash] = useState<BookEntry>();
-    const [collapsed, collapse] = useState(false);
     const [sidebar, setSidebar] = useState<number>();
     const [ratio, setRatio] = useState(50);
     const [dirty, setDirty] = useState<number[]>([]);
@@ -95,7 +93,6 @@ export default function NotebookTool() {
             ) {
                 event.preventDefault();
                 event.stopPropagation();
-                collapse(false);
                 rename(id);
             }
         }
@@ -195,7 +192,6 @@ export default function NotebookTool() {
         const id = await change({ action: "create", parentId, kind, title: t(`book.untitled.${kind}`) });
         if (!id) return;
         if (kind === "folder") {
-            collapse(false);
             select(id);
             rename(id);
         } else open(id);
@@ -238,23 +234,11 @@ export default function NotebookTool() {
     const currentId = selected ?? notes.active;
     const current = byId.get(currentId ?? 0);
     const parent = parentOf(!current?.trashId ? current : undefined);
-    const directoryToggle = (
-        <TipButton
-            variant="ghost"
-            size="icon"
-            label={t(collapsed ? "book.expand" : "book.collapse")}
-            aria-label={t(collapsed ? "book.expand" : "book.collapse")}
-            onClick={() => collapse(!collapsed)}
-        >
-            {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
-        </TipButton>
-    );
     const empty = (
-        <Empty className="nb-empty relative">
-            <div className="absolute start-2 top-1">{directoryToggle}</div>
+        <Empty className="nb-empty">
             <EmptyHeader>
                 <EmptyTitle className="text-readout leading-tight">{t("book.empty")}</EmptyTitle>
-                {!collapsed && rows.some((row) => !row.trashId && row.kind !== "folder") && (
+                {rows.some((row) => !row.trashId && row.kind !== "folder") && (
                     <EmptyDescription className="text-control">{t("book.hint")}</EmptyDescription>
                 )}
             </EmptyHeader>
@@ -286,38 +270,34 @@ export default function NotebookTool() {
             style={{ "--nb-side": sidebar && sidebar + "px" } as React.CSSProperties}
             ref={root}
         >
-            {!collapsed && (
-                <>
-                    <Directory
-                        {...{
-                            entries: rows,
-                            active: notes.active,
-                            right: notes.right,
-                            openIds: notes.ids,
-                            dirty,
-                            toggleSplit,
-                            close,
-                            targets,
-                            selected: currentId,
-                            select,
-                            naming,
-                            named,
-                            open,
-                            create,
-                            change,
-                            copy: duplicate,
-                            trash,
-                        }}
-                    />
-                    <div
-                        className="nb-divider"
-                        role="separator"
-                        aria-label={t("book.resize")}
-                        onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-                        onPointerMove={(e) => resizing(e, true)}
-                    />
-                </>
-            )}
+            <Directory
+                {...{
+                    entries: rows,
+                    active: notes.active,
+                    right: notes.right,
+                    openIds: notes.ids,
+                    dirty,
+                    toggleSplit,
+                    close,
+                    targets,
+                    selected: currentId,
+                    select,
+                    naming,
+                    named,
+                    open,
+                    create,
+                    change,
+                    copy: duplicate,
+                    trash,
+                }}
+            />
+            <div
+                className="nb-divider"
+                role="separator"
+                aria-label={t("book.resize")}
+                onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+                onPointerMove={(e) => resizing(e, true)}
+            />
             <section className="nb-work">
                 {failed && (
                     <div className="flex items-center gap-2 p-2 text-destructive" role="alert">
@@ -355,29 +335,12 @@ export default function NotebookTool() {
                             lang={lang}
                             active={row.id === notes.active}
                             side={row.id === notes.left ? "left" : row.id === notes.right ? "right" : null}
-                            navigation={
-                                row.id === notes.left ? (
-                                    directoryToggle
-                                ) : row.id === notes.right ? (
-                                    <TipButton
-                                        variant="ghost"
-                                        size="icon"
-                                        label={t("book.merge")}
-                                        aria-label={t("book.merge")}
-                                        onClick={() => toggleSplit(row.id)}
-                                    >
-                                        <PanelRightClose />
-                                    </TipButton>
-                                ) : null
-                            }
+                            onMerge={() => toggleSplit(row.id)}
                             controls={pages.current}
                             dirty={changeDirty}
                             open={open}
                             change={change}
-                            onRename={() => {
-                                collapse(false);
-                                rename(row.id);
-                            }}
+                            onRename={() => rename(row.id)}
                         />
                     ))}
                 </div>

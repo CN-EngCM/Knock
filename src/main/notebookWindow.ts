@@ -2,6 +2,7 @@ import { app, BrowserWindow, protocol, shell } from "electron";
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, restoreWindowState, trackWindowState } from "./windowState";
 import { readFile } from "node:fs/promises";
 import { join, extname } from "node:path";
+import { readFontConfig } from "./server/util/settings";
 
 /** 画板脚本与宿主使用不同来源，只提供随包静态文件。 */
 export function registerDrawing() {
@@ -123,6 +124,7 @@ export function openBookWindow(id: number | undefined, backgroundColor: string, 
     win.on("unmaximize", updateMaximized);
     page.ipc.on("mp:book-ready", (event) => {
         if (event.senderFrame !== page.mainFrame) return;
+        page.send("mp:book-fonts", readFontConfig());
         if (!ready) {
             clearTimeout(startup);
             ready = true;

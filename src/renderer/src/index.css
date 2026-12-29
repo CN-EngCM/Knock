@@ -674,8 +674,7 @@
     --bubble-tinted: oklch(0.3 0.0822 255.49);
 }
 
-/* 拖拽投放反馈令牌：上游 src/components/ui/drag.tsx 的 useDropTarget 设置 data-drop-state / data-insertion，
-   颜色与插入线统一走令牌，深浅主题自动跟随。本项目暂未复制 drag.tsx，令牌先随默认主题带过来。 */
+/* 拖拽投放反馈令牌：useDropTarget 设置 data-drop-state / data-insertion，颜色与插入线跟随主题。 */
 :root {
     --drop-target: rgb(79 70 229 / 10%);
     --drop-target-border: rgb(79 70 229 / 45%);

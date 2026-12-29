@@ -15,7 +15,7 @@ import { launchItem } from "./launcher";
 import { getPinState as readPinState } from "./pin";
 import { killSession, readTermConfig, resizeSession, sessionGeneration, spawnSession, writeSession } from "./pty";
 import { scanShortcuts, type Shortcut } from "./shortcuts";
-import { getSetting, setSetting } from "./util/settings";
+import { getSetting, readFontConfig, setSetting } from "./util/settings";
 import { dataDir } from "./util/dataDir";
 import { checkExistingDataDir } from "./util/existingDataDir";
 import { confirmApiDiscard, currentApiPrompt, withNativeDialog } from "./util/nativeDialog";
@@ -649,7 +649,9 @@ export const apiHandlers: ApiHandlers = {
         if (!v) return badRequest;
         if (v.uiFont !== undefined) setSetting("uiFont", v.uiFont);
         if (v.monoFont !== undefined) setSetting("monoFont", v.monoFont);
-        return { ok: true, data: readFontConfig() };
+        const fonts = readFontConfig();
+        bookWindow()?.webContents.send("mp:book-fonts", fonts);
+        return { ok: true, data: fonts };
     },
 
     // ── 工具别名：每工具一条 settings 记录（toolAlias:<id>），空串 = 清除 ──
@@ -1133,11 +1135,6 @@ function readToolAliases(): ToolAliases {
         if (v) out[id] = v;
     }
     return out;
-}
-
-// 字体设置读回：空串 = 用默认字体栈（拼接在渲染端 fonts.ts 做）
-function readFontConfig(): FontConfig {
-    return { uiFont: getSetting("uiFont", ""), monoFont: getSetting("monoFont", "") };
 }
 
 // 主题读回：脏值（手改库）一律回落深色

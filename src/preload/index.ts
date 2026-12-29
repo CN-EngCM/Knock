@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { PtyEvent } from "../main/server/pty";
 import type { AiEvent } from "../main/server/ai";
-import type { ApiDiscardAction, ApiDiscardPrompt, AppShortcut } from "../main/server/schemas";
+import type { ApiDiscardAction, ApiDiscardPrompt, AppShortcut, FontConfig } from "../main/server/schemas";
 import type { ShotBridge } from "../main/shot/protocol";
 
 // ── 渲染进程的唯一暴露面：进程边界即安全边界 ──
@@ -39,6 +39,8 @@ export interface NotebookBridge {
     onMaximized: (update: (maximized: boolean) => void) => () => void;
     /** @param update 接收主窗口的深浅主题。@returns 解除主题监听。 */
     onTheme: (update: (theme: "light" | "dark") => void) => () => void;
+    /** @param update 接收开窗和设置变更时的界面与等宽字体。@returns 解除字体监听。 */
+    onFonts: (update: (fonts: FontConfig) => void) => () => void;
     /** @param action 只操作发送消息的笔记窗口。 */
     control: (action: "minimize" | "maximize" | "close") => void;
 }
@@ -118,6 +120,11 @@ if (process.isMainFrame && process.argv.includes("--knock-shot")) {
             const handler = (_event: unknown, value: "light" | "dark") => update(value);
             ipcRenderer.on("mp:book-theme", handler);
             return () => ipcRenderer.removeListener("mp:book-theme", handler);
+        },
+        onFonts: (update) => {
+            const handler = (_event: unknown, fonts: FontConfig) => update(fonts);
+            ipcRenderer.on("mp:book-fonts", handler);
+            return () => ipcRenderer.removeListener("mp:book-fonts", handler);
         },
         control: (action) => ipcRenderer.send("mp:book-control", action),
     };

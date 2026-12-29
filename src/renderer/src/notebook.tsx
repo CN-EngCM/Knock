@@ -1,7 +1,8 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nProvider } from "./i18n";
 import { useI18n } from "./i18n/useI18n";
+import { applyFonts } from "./lib/fonts";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Titlebar } from "./components/ui/titlebar";
 import { ToastManagerProvider } from "./components/ui/toast";
@@ -14,6 +15,8 @@ function NotebookWindow() {
     const { t } = useI18n();
     const [maximized, setMaximized] = useState(false);
     const title = t("book.window");
+    // 在笔记工具通知主进程窗口就绪前订阅，确保能收到首次下发的字体。
+    useLayoutEffect(() => window.book.onFonts(({ uiFont, monoFont }) => applyFonts(uiFont, monoFont)), []);
     useEffect(() => {
         document.title = title;
     }, [title]);

@@ -152,6 +152,8 @@ export interface EditorProps {
     instance: string;
     /** 当前页面标题。 */
     title: string;
+    /** 通过笔记目录重命名当前文档。 */
+    onRename: () => void;
     /** 解码后的组件自有数据。 */
     data: unknown;
     /** 当前稿和快照分别持有的文件。 */

@@ -103,6 +103,40 @@
 .nb-tree {
     margin-top: var(--space-md);
 }
+/* 预览框参与落点计算，只横向移出目录，纵向与树行保持一致。 */
+.nb-tree [data-slot="drag-preview"] {
+    translate: calc(100% + var(--space-xl)) 0;
+    height: 100%;
+    pointer-events: none;
+}
+.nb-tree [data-slot="drag-preview"] span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* 树行的 ::before 留给选中标记，插入线画在行内，避免被虚拟列表裁掉。 */
+.nb-tree [data-insertion="before"]::after,
+.nb-tree [data-insertion="after"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    height: 2px;
+    background: var(--drop-target-line);
+    pointer-events: none;
+}
+.nb-tree [data-insertion="before"]::after {
+    top: 0;
+}
+.nb-tree [data-insertion="after"]::after {
+    bottom: 0;
+}
+.nb-tree [data-insertion="inside"] {
+    background: var(--drop-target);
+    box-shadow: inset 0 0 0 2px var(--drop-target-line);
+}
+.nb-tree [data-drop-state="invalid"] {
+    background: var(--drop-target-invalid);
+}
 .nb-favorites {
     max-height: 24%;
     overflow: auto;
@@ -385,6 +419,9 @@ button.nb-result:enabled:hover {
     scrollbar-width: thin;
 }
 
+.nb-map .map-container {
+    font-family: var(--font-sans);
+}
 .nb-table .fg-root {
     --fg-bg: var(--canvas);
     --fg-border: var(--line);

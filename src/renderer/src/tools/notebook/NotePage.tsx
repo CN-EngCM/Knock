@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
     Star,
     History,
@@ -10,6 +10,7 @@ import {
     Paperclip,
     Plus,
     ArrowLeft,
+    PanelRightClose,
     RotateCw,
     ArrowUpRight,
     Pencil,
@@ -55,8 +56,8 @@ type Props = {
     active: boolean;
     /** 同时存在于同一个网格中，切栏不销毁组件。 */
     side: "left" | "right" | null;
-    /** 左栏控制目录，右栏可合并分栏。 */
-    navigation: ReactNode;
+    /** 合并分栏，单独显示右侧笔记。 */
+    onMerge: () => void;
     /** 笔记窗口在关闭之前等待这里的每一页。 */
     controls: Map<number, PageControls>;
     /** 未保存时在目录项上显示提示。 */
@@ -85,7 +86,7 @@ export function NotePage({
     dirty,
     open,
     side,
-    navigation,
+    onMerge,
     active,
     change,
     onRename,
@@ -186,6 +187,7 @@ export function NotePage({
     }, [id, kind, version, showError]);
     if (kind === "folder") return null;
     const Editor = editors[kind];
+    const TitleIcon = noteIcons[kind];
     const image = file && (preview?.session ?? session)?.files.resolve(assetPrefix + file.id);
     const label = version
         ? "book.preview"
@@ -295,6 +297,7 @@ export function NotePage({
                         noteId={id}
                         data={source.data}
                         title={row.title}
+                        onRename={onRename}
                         files={source.files}
                         connect={source.connect}
                         change={source.change}
@@ -316,6 +319,7 @@ export function NotePage({
             className="nb-page outline-none"
             tabIndex={-1}
             data-page-id={id}
+            data-note-kind={kind}
             data-side={side ?? "hidden"}
             data-active={active}
             data-preview={!!version}
@@ -323,7 +327,17 @@ export function NotePage({
         >
             <Toolbar className="nb-bar nb-page-bar">
                 <div className="nb-page-title">
-                    {navigation}
+                    {side === "right" && (
+                        <TipButton
+                            variant="ghost"
+                            size="icon"
+                            label={t("book.merge")}
+                            aria-label={t("book.merge")}
+                            onClick={onMerge}
+                        >
+                            <PanelRightClose />
+                        </TipButton>
+                    )}
                     {version && (
                         <TipButton
                             variant="ghost"
@@ -342,6 +356,7 @@ export function NotePage({
                         onClick={onRename}
                         disabled={!!version}
                     >
+                        <TitleIcon className={"nb-symbol nb-" + kind} />
                         <span className="truncate">{row.title}</span>
                         {!version && (
                             <Pencil className="size-3 text-muted-foreground opacity-0 group-focus-visible:opacity-100 group-hover:opacity-100" />
