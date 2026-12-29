@@ -7,8 +7,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { ConfirmDialog } from "@/components/dialogs/ConfirmDialog";
 import { useToastManager } from "@/components/ui/toast";
 import { useI18n } from "@/i18n/useI18n";
+import { matchesShortcut } from "@/lib/shortcut";
 import { Directory } from "./notebook/Directory";
-import { NotePage, type PageControls } from "./notebook/NotePage";
+import { focusPage, NotePage, type PageControls } from "./notebook/NotePage";
 import { noteIcons, noteKinds, useNotebookIndex, ancestors, type BookEntry, type BookKind } from "./notebook/catalog";
 import { message, parentOf, type Mutate, type CreateNote } from "./notebook/actions";
 import "./notebook/notebook.css";
@@ -67,10 +68,7 @@ export default function NotebookTool() {
             if (notes.active !== target.id) return;
             // 两栏都能接收键盘输入。先等目标页显示，再把光标移出旧分栏。
             const page = root.current?.querySelector<HTMLElement>(`.nb-page[data-page-id="${target.id}"]`);
-            const editor = page?.querySelector<HTMLElement>(
-                '.nb-surface:not([hidden]) :is(.ProseMirror[contenteditable="true"], iframe)',
-            );
-            (editor ?? page)?.focus({ preventScroll: true });
+            focusPage(page ?? null);
         }
         setRequest(undefined);
     }, [rows, loaded, failed, request, notes.active, open, toast, t]);
@@ -80,6 +78,16 @@ export default function NotebookTool() {
         // 表格的输入框由独立的 React 根挂载，合成键盘事件不一定到达外层组件。
         function shortcut(event: KeyboardEvent) {
             if (event.isComposing || !(event.target instanceof Element)) return;
+            if (matchesShortcut(event, "mod+shift+f")) {
+                if (!panel?.contains(event.target) && event.target !== document.body) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const search = panel?.querySelector<HTMLInputElement>("#nb-search");
+                search?.focus();
+                search?.select();
+                return;
+            }
+            if (!panel?.contains(event.target)) return;
             const page = event.target.closest<HTMLElement>(".nb-page");
             const id = page ? Number(page.dataset.pageId) : notes.active;
             if (!id || page?.dataset.side === "hidden" || page?.dataset.preview === "true") return;
@@ -93,7 +101,8 @@ export default function NotebookTool() {
             ) {
                 event.preventDefault();
                 event.stopPropagation();
-                rename(id);
+                const note = page ?? panel.querySelector<HTMLElement>(".nb-page[data-active=true]");
+                note?.querySelector<HTMLButtonElement>(".nb-heading")?.click();
             }
         }
         function activate(event: Event) {
@@ -102,11 +111,11 @@ export default function NotebookTool() {
             if (page && page.dataset.side !== "hidden" && page.dataset.active !== "true")
                 open(Number(page.dataset.pageId));
         }
-        panel.addEventListener("keydown", shortcut, true);
+        window.addEventListener("keydown", shortcut, true);
         panel.addEventListener("pointerdown", activate, true);
         panel.addEventListener("focusin", activate, true);
         return () => {
-            panel.removeEventListener("keydown", shortcut, true);
+            window.removeEventListener("keydown", shortcut, true);
             panel.removeEventListener("pointerdown", activate, true);
             panel.removeEventListener("focusin", activate, true);
         };
@@ -285,6 +294,7 @@ export default function NotebookTool() {
                     naming,
                     named,
                     open,
+                    openResult: setRequest,
                     create,
                     change,
                     copy: duplicate,
@@ -340,7 +350,6 @@ export default function NotebookTool() {
                             dirty={changeDirty}
                             open={open}
                             change={change}
-                            onRename={() => rename(row.id)}
                         />
                     ))}
                 </div>

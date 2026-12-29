@@ -1,6 +1,7 @@
-import { useEffect, useState, useRef, useMemo } from "react";
+import { useEffect, useState, useRef, useMemo, type KeyboardEvent } from "react";
 import {
     ChevronRight,
+    CornerDownLeft,
     Plus,
     FolderPlus,
     FolderOpen,
@@ -16,6 +17,7 @@ import {
     X,
 } from "lucide-react";
 import { useI18n } from "@/i18n/useI18n";
+import { formatShortcut } from "@/lib/shortcut";
 import { api } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,7 +38,7 @@ import { MenuTrigger, MenuContent, MenuItem } from "@/components/ui/menu";
 import { Spinner } from "@/components/ui/spinner";
 import { TipButton } from "../TipButton";
 import { noteKinds, noteIcons, ancestors, type BookCatalog, type BookEntry } from "./catalog";
-import { parentOf, type CreateNote, type Mutate } from "./actions";
+import { parentOf, titleError, type CreateNote, type Mutate } from "./actions";
 
 type Props = {
     /** 笔记及目录，不含正文。 */
@@ -65,6 +67,8 @@ type Props = {
     named: () => void;
     /** 打开指定笔记。 */
     open: (id: number) => void;
+    /** 从搜索或收藏进入笔记，并把输入焦点交给目标页。 */
+    openResult: (id: number) => void;
     /** 新建到指定目录。 */
     create: CreateNote;
     /** 修改目录。 */
@@ -118,6 +122,7 @@ export function Directory({
     naming,
     named,
     open,
+    openResult,
     create,
     change,
     copy,
@@ -128,11 +133,17 @@ export function Directory({
     const tree = useRef<TreeHandle>(null);
     const byId = useMemo(() => new Map(entries.map((n) => [n.id, n])), [entries]);
     const [q, setQ] = useState("");
+    const query = q.trim();
     const [hits, setHits] = useState<number[] | null>(null);
     const [error, setError] = useState(false);
+    const [retry, setRetry] = useState(0);
+    const [focused, setFocused] = useState(false);
+    const [cursor, setCursor] = useState<number>();
+    const enterPending = useRef(false);
     const [favorites, setFavorites] = useState(true);
     const [trashView, setTrashView] = useState(false);
     const [expanded, setExpanded] = useState<string[]>([]);
+    const [treeActive, setTreeActive] = useState<string | null>(null);
     const [menuId, setMenuId] = useState<number>();
     const menu = byId.get(menuId ?? 0),
         current = byId.get(selected ?? 0);
@@ -151,21 +162,64 @@ export function Directory({
         return root;
     }, [visible]);
     useEffect(() => {
-        if (!q.trim()) return;
+        if (!query) return;
         let alive = true;
-        setHits(null);
-        setError(false);
         const timer = setTimeout(async () => {
-            const r = await api.notebookSearch(q.trim()).catch(() => null);
+            const r = await api.notebookSearch(query).catch(() => null);
             if (!alive) return;
             setError(!r?.ok);
-            setHits(r?.ok ? r.data : []);
-        }, 300);
+            setHits((previous) => {
+                if (!r?.ok) return [];
+                if (!previous) return r.data;
+                // 检索按修改时间排序。同一次搜索只增减匹配项，避免自动保存把正在看的行移到顶部。
+                const matches = new Set(r.data);
+                const known = new Set(previous);
+                return [...previous.filter((id) => matches.has(id)), ...r.data.filter((id) => !known.has(id))];
+            });
+            // 快速输入后直接回车，只打开这次查询的首条结果。
+            if (enterPending.current && r?.ok && r.data.length) openResult(r.data[0]);
+            enterPending.current = false;
+        }, 160);
         return () => {
             alive = false;
             clearTimeout(timer);
         };
-    }, [q, entries]);
+    }, [query, entries, retry, openResult]);
+    const results = (query && hits ? hits : []).flatMap((id) => {
+        const row = byId.get(id);
+        return row && !row.trashId ? [row] : [];
+    });
+    const index = Math.max(
+        0,
+        results.findIndex((n) => n.id === cursor),
+    );
+    const highlighted = focused && query ? results[index]?.id : undefined;
+    useEffect(() => {
+        if (highlighted) document.getElementById(`nb-hit-${highlighted}`)?.scrollIntoView({ block: "nearest" });
+    }, [highlighted, index]);
+    /** @param e 方向键只移动候选行，输入法选词不触发打开。 */
+    function searchKey(e: KeyboardEvent<HTMLInputElement>) {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Escape") {
+            e.preventDefault();
+            setQ("");
+            enterPending.current = false;
+            if (active && selected === active) openResult(active);
+            else if (selected && !trashView)
+                requestAnimationFrame(() =>
+                    document.querySelector<HTMLElement>(".nb-tree [role=tree]")?.focus({ preventScroll: true }),
+                );
+            else e.currentTarget.blur();
+        } else if (query && e.key === "Enter") {
+            e.preventDefault();
+            if (!hits) enterPending.current = true;
+            else if (highlighted) openResult(highlighted);
+        } else if (query && results.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            e.preventDefault();
+            const next = index + (e.key === "ArrowDown" ? 1 : -1);
+            setCursor(results[Math.max(0, Math.min(next, results.length - 1))].id);
+        }
+    }
     const focus = byId.get(naming ?? active ?? 0);
     const path = focus
         ? ancestors(entries, focus)
@@ -174,7 +228,12 @@ export function Directory({
         : "";
     useEffect(() => {
         if (path) setExpanded((old) => [...new Set([...old, ...path.split(",")])]);
-    }, [path]);
+    }, [path, focus?.id]);
+    // 虚拟树在可见时才能定位。搜索期间保留原来的行，退出搜索后再定位新打开的笔记。
+    const treeTarget = selected && byId.has(selected) ? String(selected) : null;
+    useEffect(() => {
+        if (!query && !trashView) setTreeActive(treeTarget);
+    }, [query, trashView, treeTarget]);
     useEffect(() => {
         if (!naming || !byId.has(naming)) return;
         setQ("");
@@ -187,6 +246,8 @@ export function Directory({
     }, [naming, byId, named]);
 
     const favoritesList = visible.filter((n) => n.favorite);
+    const favoriteNames = new Map<string, number>();
+    for (const n of favoritesList) favoriteNames.set(n.title, (favoriteNames.get(n.title) ?? 0) + 1);
     const removed = entries.filter((n) => n.trashId === n.id).sort((a, b) => b.deletedAt! - a.deletedAt!);
     const createAt: CreateNote = (kind, id) => {
         setQ("");
@@ -209,9 +270,15 @@ export function Directory({
         );
     }
 
-    /** @param row 搜索结果或收藏。@returns 快速打开行和同名笔记的目录。 */
-    function quickRow(row: BookEntry) {
+    /** @param row 搜索结果或收藏。@param hit 是否参与本次搜索。@returns 快速打开行和同名笔记的目录。 */
+    function quickRow(row: BookEntry, hit: boolean) {
         const Icon = noteIcons[row.kind];
+        const location =
+            hit || (favoriteNames.get(row.title) ?? 0) > 1
+                ? ancestors(entries, row)
+                      .map((n) => n.title)
+                      .join(" / ") || t("book.rootName")
+                : "";
         return (
             <Button
                 variant="ghost"
@@ -219,20 +286,27 @@ export function Directory({
                 type="button"
                 key={row.id}
                 className="nb-result"
+                id={hit ? `nb-hit-${row.id}` : undefined}
+                role={hit ? "option" : undefined}
+                tabIndex={hit ? -1 : undefined}
+                aria-selected={hit ? highlighted === row.id : undefined}
                 aria-current={row.id === active ? "page" : undefined}
-                onClick={() => open(row.id)}
+                title={location ? row.title + " · " + location : row.title}
+                onClick={() => {
+                    if (hit) setCursor(row.id);
+                    openResult(row.id);
+                }}
             >
                 <Icon className={"nb-symbol nb-" + row.kind} />
-                <span className="min-w-0">
+                <span className="min-w-0 flex-1">
                     <span className="line-clamp-2 wrap-anywhere">{row.title}</span>
-                    {q.trim() && (
-                        <small>
-                            {ancestors(entries, row)
-                                .map((n) => n.title)
-                                .join(" / ") || t("book.rootName")}
-                        </small>
-                    )}
+                    {location && <small>{location}</small>}
                 </span>
+                {hit && (
+                    <CornerDownLeft
+                        className={highlighted === row.id ? "size-3.5 text-muted-foreground" : "invisible size-3.5"}
+                    />
+                )}
             </Button>
         );
     }
@@ -257,25 +331,75 @@ export function Directory({
                 <ToolbarSearch
                     className="w-full"
                     value={q}
+                    role="combobox"
+                    id="nb-search"
+                    aria-expanded={!!query && results.length > 0}
+                    aria-controls={query && results.length ? "nb-search-results" : undefined}
+                    aria-activedescendant={highlighted ? `nb-hit-${highlighted}` : undefined}
+                    aria-autocomplete="list"
                     aria-label={t("book.search")}
                     placeholder={t("book.search")}
+                    title={t("book.search") + " · " + formatShortcut("mod+shift+f")}
+                    onKeyDown={searchKey}
+                    onFocus={(e) => {
+                        setFocused(true);
+                        // 目录改名失焦提交后会把焦点还给树。用户已转到搜索时，继续让搜索框接收按键。
+                        if (e.relatedTarget instanceof Element && e.relatedTarget.matches(".nb-tree input")) {
+                            const search = e.target;
+                            requestAnimationFrame(() => {
+                                if (document.activeElement?.matches(".nb-tree [role=tree]")) search.focus();
+                            });
+                        }
+                    }}
+                    onBlur={() => {
+                        enterPending.current = false;
+                        setFocused(false);
+                    }}
                     onChange={(e) => {
+                        // 改搜索词时才清空候选，正文自动保存引起的刷新保留列表位置。
+                        if (e.target.value.trim() !== query) {
+                            setHits(null);
+                            setCursor(undefined);
+                            enterPending.current = false;
+                        }
                         setTrashView(false);
                         setQ(e.target.value);
                     }}
                 />
             </div>
-            {q.trim() ? (
-                <div className="nb-result-list">
+            {query ? (
+                <div
+                    className="nb-result-list"
+                    id="nb-search-results"
+                    role={results.length ? "listbox" : undefined}
+                    aria-label={t("search.results")}
+                    aria-busy={!hits}
+                >
                     {!hits ? (
-                        <Spinner />
-                    ) : hits.length === 0 ? (
-                        <p>{t(error ? "book.failed" : "book.noMatch")}</p>
+                        <Spinner label={t("common.loading")} />
+                    ) : error ? (
+                        <>
+                            <p role="alert">{t("book.failed")}</p>
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                    setHits(null);
+                                    setRetry((v) => v + 1);
+                                    document.getElementById("nb-search")?.focus();
+                                }}
+                            >
+                                {t("book.searchRetry")}
+                            </Button>
+                        </>
+                    ) : !results.length ? (
+                        <p role="status">{t("book.noMatch")}</p>
                     ) : (
-                        hits.map((id) => byId.get(id)).map((n) => (n && !n.trashId ? quickRow(n) : null))
+                        results.map((n) => quickRow(n, true))
                     )}
                 </div>
-            ) : trashView ? (
+            ) : null}
+            {trashView ? (
                 <div className="nb-result-list">
                     <p>{t("book.binHint")}</p>
                     {!removed.length ? (
@@ -305,7 +429,7 @@ export function Directory({
                     )}
                 </div>
             ) : (
-                <>
+                <div className={query ? "hidden" : "contents"}>
                     <Button
                         variant="ghost"
                         className="mx-1 justify-start px-2"
@@ -320,12 +444,15 @@ export function Directory({
                         </Badge>
                     </Button>
                     {favorites && favoritesList.length > 0 && (
-                        <div className="nb-favorites">{favoritesList.map(quickRow)}</div>
+                        <div className="nb-favorites">{favoritesList.map((n) => quickRow(n, false))}</div>
                     )}
                     <ContextMenu>
                         <ContextMenuTrigger asChild onContextMenu={(e) => setMenuId(rowId(e.target))}>
                             <div
                                 className="nb-tree"
+                                onKeyDownCapture={(e) => {
+                                    if (e.nativeEvent.isComposing) e.stopPropagation();
+                                }}
                                 onAuxClick={(e) => {
                                     if (e.button !== 1) return;
                                     const id = rowId(e.target);
@@ -344,6 +471,8 @@ export function Directory({
                                         rowHeight={30}
                                         indent={13}
                                         indentGuides
+                                        activeId={treeActive}
+                                        onActiveChange={setTreeActive}
                                         selectedIds={selected ? [String(selected)] : []}
                                         onSelectedChange={(ids) => select(Number(ids[0]) || null)}
                                         expandedIds={expanded}
@@ -359,7 +488,14 @@ export function Directory({
                                         }}
                                         rename={{
                                             enabled: true,
-                                            validate: (v) => (v.trim() ? null : t("book.invalid")),
+                                            validate: (v, n) => {
+                                                const error = titleError(visible, byId.get(Number(n.id))!, v);
+                                                // 虚拟树行高固定，校验提示只占一行。
+                                                if (!error) return null;
+                                                return t(
+                                                    error === "book.invalid" ? "book.treeEmpty" : "book.treeTaken",
+                                                );
+                                            },
                                             onRename: (n, v) =>
                                                 void change({ action: "rename", id: Number(n.id), title: v.trim() }),
                                         }}
@@ -538,7 +674,7 @@ export function Directory({
                             )}
                         </ContextMenuContent>
                     </ContextMenu>
-                </>
+                </div>
             )}
             <Button
                 variant="ghost"

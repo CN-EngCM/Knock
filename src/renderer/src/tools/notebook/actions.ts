@@ -17,3 +17,15 @@ export function message(failure?: ApiError): MessageKey {
 export function parentOf(node?: BookEntry) {
     return node?.kind === "folder" ? node.id : (node?.parentId ?? null);
 }
+
+/** @param entries 目录。@param row 正在改名的节点。@param value 输入的名称。@returns 提交前能发现的错误，保留输入供用户修正。 */
+export function titleError(entries: BookEntry[], row: BookEntry, value: string) {
+    const title = value.trim();
+    if (!title) return "book.invalid";
+    if (title === row.title) return;
+    // 和目录的 SQLite NOCASE 比较保持一致，只折叠 ASCII 大写字母。
+    const key = (name: string) => name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const next = key(title);
+    if (entries.some((n) => !n.trashId && n.id !== row.id && n.parentId === row.parentId && key(n.title) === next))
+        return "book.duplicate";
+}

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
     Star,
     History,
@@ -29,6 +29,7 @@ import { ConfirmDialog } from "@/components/dialogs/ConfirmDialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/dialogs/dialog";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { TipButton } from "../TipButton";
+import { TitleInput, type TitleEdit } from "./TitleInput";
 import { readSession, type BookSession, type Status } from "./session";
 import { assetPrefix } from "./editor";
 import { noteIcons, type BookEntry, type BookFile, type BookSaved, type BookVersion } from "./catalog";
@@ -66,8 +67,6 @@ type Props = {
     open: (id: number) => void;
     /** 修改目录或恢复历史。 */
     change: Mutate;
-    /** 在左栏开始改名。 */
-    onRename: () => void;
 };
 type Pane = "links" | "history" | "assets";
 type Display = {
@@ -76,6 +75,14 @@ type Display = {
     /** 历史稿标识。 */
     version: number;
 };
+
+/** @param page 当前显示的笔记。编辑器尚未加载时由页面先接收焦点，避免按键落到旧分栏。 */
+export function focusPage(page: HTMLElement | null) {
+    const editor = page?.querySelector<HTMLElement>(
+        '.nb-surface:not([hidden]) :is(.ProseMirror[contenteditable="true"], iframe)',
+    );
+    (editor ?? page)?.focus({ preventScroll: true });
+}
 
 /** @param props 当前页的元数据和关闭保护。@returns 编辑器、状态与版本预览。 */
 export function NotePage({
@@ -89,7 +96,6 @@ export function NotePage({
     onMerge,
     active,
     change,
-    onRename,
     lang,
 }: Props) {
     const { t } = useI18n();
@@ -97,6 +103,10 @@ export function NotePage({
     const { id, kind } = row;
     const [status, setStatus] = useState<Status>("saved");
     const [session, setSession] = useState<BookSession>();
+    const page = useRef<HTMLElement>(null);
+    const titleEdit = useRef<TitleEdit>(null);
+    const resumeEditing = useRef(false);
+    const [renaming, setRenaming] = useState<"bar" | "document">();
     const [failed, setFailed] = useState(false);
     const [attempt, retry] = useState(0);
     const [pane, setPane] = useState<Pane>();
@@ -148,7 +158,6 @@ export function NotePage({
                     return;
                 }
                 loaded = value;
-                controls.set(id, value);
                 setSession(value);
             })
             .catch(() => {
@@ -156,10 +165,28 @@ export function NotePage({
             });
         return () => {
             closed = true;
-            controls.delete(id);
             loaded?.dispose();
         };
-    }, [id, contentSaved, kind, attempt, controls, dirty, saveErrorId]);
+    }, [id, contentSaved, kind, attempt, dirty, saveErrorId]);
+    // 标题与正文分开存储。即使正文还在加载，也不能丢掉用户输入的名称。
+    const save = useCallback(
+        async (manual: boolean) => {
+            const [named, written] = await Promise.all([titleEdit.current?.save(), session?.save(manual)]);
+            return named !== false && written !== false;
+        },
+        [session],
+    );
+    useLayoutEffect(() => {
+        if (kind === "folder") return;
+        controls.set(id, {
+            kind,
+            save,
+            pending: () => !!titleEdit.current?.pending() || !!session?.pending(),
+        });
+        return () => {
+            controls.delete(id);
+        };
+    }, [controls, id, kind, save, session]);
     useEffect(() => {
         if (!version || kind === "folder") return;
         let live = true,
@@ -185,9 +212,30 @@ export function NotePage({
             setPreview(undefined);
         };
     }, [id, kind, version, showError]);
+    useLayoutEffect(() => {
+        if (renaming || !resumeEditing.current) return;
+        resumeEditing.current = false;
+        if (active && document.activeElement === document.body) focusPage(page.current);
+    }, [renaming, active]);
     if (kind === "folder") return null;
     const Editor = editors[kind];
     const TitleIcon = noteIcons[kind];
+    /** @param site 改名入口。两个入口共用一份输入，避免报错时点另一处丢掉草稿。 */
+    function editTitle(site: "bar" | "document") {
+        if (renaming) page.current?.querySelector<HTMLInputElement>(".nb-title-edit input")?.focus();
+        else setRenaming(site);
+    }
+    const titleInput = (
+        <TitleInput
+            ref={titleEdit}
+            row={row}
+            entries={entries}
+            onDone={(returnFocus) => {
+                resumeEditing.current = returnFocus;
+                setRenaming(undefined);
+            }}
+        />
+    );
     const image = file && (preview?.session ?? session)?.files.resolve(assetPrefix + file.id);
     const label = version
         ? "book.preview"
@@ -204,7 +252,7 @@ export function NotePage({
             setPane(undefined);
             return;
         }
-        if (!session || !(await session.save(false))) return;
+        if (!session || !(await save(false))) return;
         if (view === "history") {
             const r = await api.notebookVersions(id);
             if (!r.ok) {
@@ -218,7 +266,7 @@ export function NotePage({
     }
     /** 恢复前保存其他入口产生的修改，恢复后重新创建当前编辑器。 */
     async function recover() {
-        if (!session || !version || !(await session.save(false))) return;
+        if (!session || !version || !(await save(false))) return;
         if (await change({ action: "recover", id, versionId: version, revision: session.revision() })) {
             selectVersion(undefined);
             setPane(undefined);
@@ -297,7 +345,8 @@ export function NotePage({
                         noteId={id}
                         data={source.data}
                         title={row.title}
-                        onRename={onRename}
+                        titleInput={!readonly && renaming === "document" ? titleInput : null}
+                        onRename={() => editTitle("document")}
                         files={source.files}
                         connect={source.connect}
                         change={source.change}
@@ -316,6 +365,7 @@ export function NotePage({
     }
     return (
         <article
+            ref={page}
             className="nb-page outline-none"
             tabIndex={-1}
             data-page-id={id}
@@ -349,20 +399,27 @@ export function NotePage({
                             <ArrowLeft />
                         </TipButton>
                     )}
-                    <TipButton
-                        variant="ghost"
-                        className="nb-heading group justify-start"
-                        label={row.title + " · " + t("book.rename")}
-                        onClick={onRename}
-                        disabled={!!version}
-                    >
-                        <TitleIcon className={"nb-symbol nb-" + kind} />
-                        <span className="truncate">{row.title}</span>
-                        {!version && (
-                            <Pencil className="size-3 text-muted-foreground opacity-0 group-focus-visible:opacity-100 group-hover:opacity-100" />
-                        )}
-                    </TipButton>
-                    {session && (!session.incomplete || version) && (
+                    {renaming === "bar" ? (
+                        <>
+                            <TitleIcon className={"nb-symbol nb-" + kind} />
+                            {titleInput}
+                        </>
+                    ) : (
+                        <TipButton
+                            variant="ghost"
+                            className="nb-heading group justify-start"
+                            label={row.title + " · " + t("book.rename")}
+                            onClick={() => editTitle("bar")}
+                            disabled={!!version}
+                        >
+                            <TitleIcon className={"nb-symbol nb-" + kind} />
+                            <span className="truncate">{row.title}</span>
+                            {!version && (
+                                <Pencil className="size-3 text-muted-foreground opacity-0 group-focus-visible:opacity-100 group-hover:opacity-100" />
+                            )}
+                        </TipButton>
+                    )}
+                    {session && (!session.incomplete || version) && (!renaming || status !== "saved") && (
                         <span className="nb-save-state" data-save={status} role="status">
                             {!version && status === "saved" && <Check className="size-3.5" />}
                             {t(label)}
@@ -432,7 +489,7 @@ export function NotePage({
                             disabled={!session || session.incomplete}
                             label={t(status === "error" ? "book.retry" : "common.save")}
                             aria-label={t(status === "error" ? "book.retry" : "common.save")}
-                            onClick={() => void session?.save(true)}
+                            onClick={() => void save(true)}
                         >
                             {status === "error" ? <RotateCw className="text-destructive" /> : <Save />}
                         </TipButton>

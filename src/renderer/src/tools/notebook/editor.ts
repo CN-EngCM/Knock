@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { api } from "@/api/client";
 import type { BookEntry, BookFile } from "./catalog";
 import type { I18n } from "@/i18n";
@@ -152,7 +153,9 @@ export interface EditorProps {
     instance: string;
     /** 当前页面标题。 */
     title: string;
-    /** 通过笔记目录重命名当前文档。 */
+    /** 文档顶部正在编辑的笔记名。 */
+    titleInput: ReactNode;
+    /** 从文档大标题开始改名。 */
     onRename: () => void;
     /** 解码后的组件自有数据。 */
     data: unknown;

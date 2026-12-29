@@ -326,6 +326,7 @@ function describe(nodes: (typeof schema.Block)[]) {
 export default function DocumentEditor({
     data,
     title,
+    titleInput,
     onRename,
     entries,
     files,
@@ -594,15 +595,17 @@ export default function DocumentEditor({
                         }}
                     >
                         <div className="nb-doc-sheet">
-                            {!meta.startsWithTitle && (
+                            {/* 首段切为一级标题时，先保留还需要用户修正的笔记名。 */}
+                            {(titleInput || !meta.startsWithTitle) && (
                                 <h1 className="nb-doc-title">
-                                    {readOnly ? (
-                                        title
-                                    ) : (
-                                        <button type="button" title={t("book.rename")} onClick={onRename}>
-                                            {title}
-                                        </button>
-                                    )}
+                                    {titleInput ??
+                                        (readOnly ? (
+                                            title
+                                        ) : (
+                                            <button type="button" title={t("book.rename")} onClick={onRename}>
+                                                {title}
+                                            </button>
+                                        ))}
                                 </h1>
                             )}
                             <BlockNoteViewEditor>

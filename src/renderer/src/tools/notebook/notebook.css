@@ -175,6 +175,10 @@ button.nb-result:enabled:hover {
 .nb-favorites .nb-result[aria-current="page"] {
     background: var(--state-selected-inactive);
 }
+.nb-result[role="option"][aria-selected="true"] {
+    outline: 1px solid var(--primary);
+    outline-offset: -1px;
+}
 .nb-result small {
     display: block;
     color: var(--muted-foreground);
@@ -255,6 +259,26 @@ button.nb-result:enabled:hover {
 }
 .nb-heading:disabled {
     opacity: 1;
+}
+.nb-title-edit {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    gap: var(--space-xs);
+}
+.nb-title-edit input {
+    cursor: text;
+    font: inherit;
+}
+.nb-title-edit input:read-only {
+    padding-inline-end: var(--space-3xl);
+}
+.nb-title-edit [role="alert"] {
+    font-size: var(--text-xs);
+    font-weight: 400;
+    color: var(--destructive);
+    overflow-wrap: anywhere;
 }
 .nb-save-state {
     display: inline-flex;

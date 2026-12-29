@@ -169,6 +169,18 @@
 .nb-doc-title button:hover {
     color: var(--dim-foreground);
 }
+.nb-doc-title .nb-title-edit input {
+    height: 1.3em;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+    border-radius: 0;
+    outline: none;
+    border-bottom: 1px solid var(--primary);
+}
+.nb-doc-title .nb-title-edit input[aria-invalid="true"] {
+    border-color: var(--destructive);
+}
 .nb-doc-sheet .bn-editor {
     flex: 1;
     min-width: 0;

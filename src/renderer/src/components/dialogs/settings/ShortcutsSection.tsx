@@ -1,5 +1,6 @@
 import { FieldDescription } from "@/components/ui/field";
 import { Kbd } from "@/components/ui/kbd";
+import { formatShortcut } from "@/lib/shortcut";
 import { useI18n } from "@/i18n/useI18n";
 import type { MessageKey } from "@/i18n";
 
@@ -37,6 +38,7 @@ const GROUPS: { title: MessageKey; rows: Row[] }[] = [
             { keys: ["Ctrl+Enter"], desc: "shortcut.files" },
             { keys: ["Ctrl+S"], desc: "shortcut.apiSave" },
             { keys: ["Ctrl+S"], desc: "book.shortcut.save" },
+            { keys: [formatShortcut("mod+shift+f")], desc: "book.shortcut.search" },
             { keys: ["F2"], desc: "book.shortcut.rename" },
             { keys: ["Ctrl+Enter"], desc: "shortcut.apiSend" },
             { keys: ["F2"], desc: "shortcut.apiRename" },

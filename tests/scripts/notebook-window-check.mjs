@@ -174,12 +174,13 @@ async function check() {
         assert.equal(await run('window.knock.invoke("setFontConfig",{}).then(r=>r.error.kind)'), "unauthorized");
     };
     const key = async (key, modifiers = 0) => {
+        const codes = { Escape: 27, Enter: 13, ArrowDown: 40, ArrowUp: 38, F2: 113 };
         for (const type of ["keyDown", "keyUp"])
             await web.debugger.sendCommand("Input.dispatchKeyEvent", {
                 type,
                 key,
                 modifiers,
-                windowsVirtualKeyCode: key === "Escape" ? 27 : key === "Enter" ? 13 : key.toUpperCase().charCodeAt(0),
+                windowsVirtualKeyCode: codes[key] ?? key.toUpperCase().charCodeAt(0),
             });
     };
     const input = (text) => web.debugger.sendCommand("Input.insertText", { text });
@@ -400,6 +401,52 @@ async function check() {
     assert.ok(!opened.startsWith(folder));
     assert.equal(readFileSync(opened, "utf8"), "check");
     console.log("通过 文档自动保存、行内关联、历史和附件副本");
+
+    const bookSearch = ".nb-nav input[type=search]";
+    const searchMod = process.platform === "darwin" ? 12 : 10;
+    const renameField = current + " .nb-title-edit input";
+    const editorFocused = () => run('document.activeElement.matches(".nb-page[data-active=true] .ProseMirror")');
+    await run(find(current + " .ProseMirror") + ".focus()");
+    await key("f", searchMod);
+    await input("产线温度");
+    await key("Enter");
+    await see(".nb-result-list [aria-current=page]");
+    await until(editorFocused, "输入后立即回车没有打开正文匹配的笔记");
+    await click(current + " .nb-doc-title button");
+    await see(renameField);
+    await input("原料清单");
+    await key("Enter");
+    await see(renameField + '[aria-invalid="true"]');
+    assert.equal(await run(find(renameField) + ".value"), "原料清单");
+    await run(find(renameField) + ".select()");
+    await input("交接清单");
+    await key("Enter");
+    await until(editorFocused, "改名后未回到正文");
+    assert.equal(await run(find(bookSearch) + ".value"), "产线温度");
+    await until(() => run(find(current + " .nb-heading") + '?.innerText==="交接清单"'), "标题栏未同步");
+    await until(
+        () => run(find(".nb-result-list [aria-current=page]") + '?.innerText.includes("交接清单")'),
+        "搜索结果未同步",
+    );
+    await key("f", searchMod);
+    await input("清单");
+    await see(".nb-result-list [role=option]:nth-child(2)");
+    const highlighted = () => run(find(bookSearch) + '.getAttribute("aria-activedescendant")');
+    const firstHit = await highlighted();
+    await key("ArrowDown");
+    assert.notEqual(await highlighted(), firstHit);
+    assert.equal(await run(find(current) + ".dataset.pageId"), String(doc));
+    await key("ArrowUp");
+    assert.equal(await highlighted(), firstHit);
+    await key("Escape");
+    await until(editorFocused, "退出搜索未回到正文");
+    await key("F2");
+    await see(renameField);
+    await input("取消输入");
+    await key("Escape");
+    await until(editorFocused, "取消改名未回到正文");
+    assert.deepEqual(await lookup("交接清单"), [doc]);
+    console.log("通过 目录键盘检索、原地改名、重名保留输入、取消和正文焦点");
 
     // 使用编辑器真实的内部复制格式，不覆盖用户系统剪贴板。
     await run(find(current + " .ProseMirror") + ".focus()");
@@ -723,11 +770,15 @@ async function check() {
     db.exec(`CREATE TRIGGER fail_geometry BEFORE INSERT ON settings WHEN NEW.key='notebook_window_state'
         BEGIN SELECT RAISE(FAIL,'模拟窗口位置写入失败'); END;`);
     await typeDoc("位置异常也要保存 ");
+    await click(current + " .nb-heading");
+    await see(renameField);
+    await input("关窗交接记录");
     await click(closeWindow);
     await until(() => notebook.isDestroyed(), "保存后仍不能关闭窗口");
     db.exec("DROP TRIGGER fail_geometry");
     assert.ok((await read(doc)).body.includes("位置异常也要保存"));
-    console.log("通过 窗口位置写入失败时先保存正文");
+    assert.deepEqual(await lookup("关窗交接记录"), [doc]);
+    console.log("通过 窗口位置写入失败时先保存正文和正在编辑的标题");
     await openTool();
     assert.notEqual(notebook.id, firstWindow);
     assert.deepEqual(notebook.getSize(), notebookSize);
